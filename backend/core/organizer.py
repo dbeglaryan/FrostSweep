@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import stat
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -752,7 +753,7 @@ def build_plan(
     # Each leader brings its followers, so a follower is planned with it and not on its own.
     groups = families.groups() if families is not None else {}
     carried = {f for followers in groups.values() for f in followers}
-    for fp in files:
+    for fp in _originals_first(files):
         if fp in carried:
             continue
         job.look(fp)
@@ -775,6 +776,29 @@ def build_plan(
             why = f"Could not be planned: {explain(e)}"
             skipped.append(PlanSkip(source, why, code='not_planned'))
     return Plan(items, skipped + left_alone_rows(left_alone), folder_id)
+
+
+# What browsers and file managers add to the name of a copy: "a (1)", "a - Copy", "a - Copy (2)",
+# "a copy" and "a copy 2".
+_COPY_MARK = re.compile(r'(?: \(\d+\)| - copy| copy(?: \d+)?)$', re.IGNORECASE)
+
+
+def _originals_first(files: list[str]) -> list[str]:
+    """The files in their order, but each copy after the file it is named after, if that is here
+    too. When both hold the same, the first one planned moves and the other stays, and the one
+    to move is report.pdf, not report (1).pdf. The name decides only this order."""
+    at = {path: n for n, path in enumerate(files)}
+
+    def place(path: str) -> tuple[int, int, int]:
+        stem, suffix = os.path.splitext(path)
+        while mark := _COPY_MARK.search(stem):
+            stem = stem[:mark.start()]
+            original = at.get(stem + suffix)
+            if original is not None:
+                return original, 1, at[path]
+        return at[path], 0, 0
+
+    return sorted(files, key=place)
 
 
 def _why_not_now(item: PlanItem) -> str | None:

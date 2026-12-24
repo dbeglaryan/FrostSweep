@@ -201,3 +201,25 @@ def test_a_rule_there_is_not_cannot_be_left_out(box, url):
         'detail': "There is no category named 'Gone', 'frostsweep:defaults'.",
         'code': 'unknown_category'})
     assert (src / 'a.pdf').exists()
+
+
+# --- Which of two identical files moves ---
+
+@pytest.mark.parametrize('copy', ['trip (1).pdf', 'trip - Copy.pdf', 'trip - Copy (2).pdf',
+                                  'trip copy.pdf', 'trip copy 2.pdf', 'trip (1) (1).pdf'])
+def test_of_two_identical_files_the_one_with_the_plain_name_moves(box, copy):
+    src, _, client = box
+    put(src, {copy: PDF, 'trip.pdf': PDF})
+    plan = preview(client, src, dup_strategy='Skip duplicates')
+    assert moves(plan) == ['trip.pdf']
+    assert stays(plan) == {copy: 'identical'}
+
+
+def test_a_name_like_a_copy_decides_nothing_but_the_order(box):
+    src, _, client = box
+    # Different content, a copy without its original, and an original in another folder.
+    put(src, {'a.pdf': PDF, 'a (1).pdf': PDF + b'other', 'b (1).pdf': PDF + b'b',
+              'c (1).pdf': PDF + b'c', 'sub/c.pdf': PDF + b'cc'})
+    plan = preview(client, src, dup_strategy='Skip duplicates', recursive=True)
+    assert moves(plan) == ['a (1).pdf', 'a.pdf', 'b (1).pdf', 'c (1).pdf', 'c.pdf']
+    assert not plan['skipped']

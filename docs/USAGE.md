@@ -267,6 +267,7 @@ plan, makes the old one out of date: FrostSweep then says "This plan is out of d
 When a file with the same name is already in the folder a file goes to, FrostSweep compares their
 content. An exact copy stays where it is, and the plan counts it under **Stay where they are**, as
 "exact copies already there". So does a file whose exact copy goes to that folder in the same plan.
+Of `report.pdf` and an identical `report (1).pdf`, the one that moves is `report.pdf`.
 A file with the same name but other content moves and gets the next free name: `report_1.pdf`,
 `report_2.pdf` and so on. Names that differ only in capital letters count as the same name. Empty
 files always move. Links, hidden files and cloud-only files are never opened to compare. This is not
