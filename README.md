@@ -27,8 +27,8 @@ A cross-platform file organizer that scans, categorizes, and moves files into or
 
 ```bash
 # Clone the repository
-git clone https://github.com/frostsweep/frostsweep.git
-cd frostsweep
+git clone https://github.com/dbeglaryan/FrostSweep.git
+cd FrostSweep
 
 # Install Python backend dependencies
 cd backend
