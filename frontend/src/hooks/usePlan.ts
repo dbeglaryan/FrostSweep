@@ -3,7 +3,7 @@ import * as api from '../api/client';
 import type { CategoryData, Plan } from '../types';
 import { DEFAULT_OPTIONS, moveUnknownFor, ruleFilters, type TidyOptions } from '../lib/filters';
 import {
-  START, askForPlan, choiceKey, countsKey, failureOf, needsPlan, planReducer, readyPlan, tidiedWhen, waitingFor,
+  START, askForPlan, choiceKey, countsKey, endPlanning, failureOf, needsPlan, planReducer, readyPlan, tidiedWhen, waitingFor,
   type Choice, type Shown,
 } from '../lib/planQueue';
 
@@ -120,6 +120,7 @@ export function usePlan({ rules, paused, events }: Inputs) {
     // The answer on its way is for the look that stopped, so it will not be kept.
     setTarget(before);
     setBefore(null);
+    if (state.sent !== null) void endPlanning(api);
   };
 
   // A plan for anything else that is shown here is for another folder or an earlier look.

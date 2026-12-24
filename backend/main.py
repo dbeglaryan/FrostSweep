@@ -173,7 +173,7 @@ _jobs = JobSlot()
 # How long a job waits for the undo record while another FrostSweep, or a look at what Undo would
 # do, has it. A second job in this backend does not wait: _jobs refuses it at once.
 JOB_WAIT_SECONDS = 2.0
-# How long a new plan waits for the older one it replaces to stop, which takes a moment only.
+# How long a job waits for the plan being made to stop, which takes a moment only.
 PLAN_WAIT_SECONDS = 5.0
 STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron's 2 second limit
 # The most files /api/origins reads in one call. Each is read, and the plan shows its rows 200
@@ -715,7 +715,7 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
         raise ApiError(400, 'plan_with_dry_run',
                        "Send plan_id or dry_run, not both. A plan already shows what would move.")
     if req.plan_id is not None:
-        with _jobs.run('organize') as job:
+        with _jobs.run('organize', PLAN_WAIT_SECONDS) as job:
             return _carry_out(req, '', job)
     folder = _validate_folder(req.folder)
     if req.dry_run:
@@ -724,7 +724,7 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
             plan, left_alone = _plan_in_one_step(req, folder, job)
             job.check()
         return {**dry_run_result(plan), 'left_alone': left_alone}
-    with _jobs.run('organize') as job:
+    with _jobs.run('organize', PLAN_WAIT_SECONDS) as job:
         return _carry_out(req, folder, job)
 
 
@@ -797,7 +797,8 @@ def undo_status() -> dict[str, Any]:
 
 @app.post("/api/undo")
 def undo(req: UndoRequest | None = None) -> dict[str, Any]:
-    with _jobs.run('undo') as job, _undo_record(JOB_WAIT_SECONDS, _NOT_PUT_BACK) as runs:
+    with (_jobs.run('undo', PLAN_WAIT_SECONDS) as job,
+          _undo_record(JOB_WAIT_SECONDS, _NOT_PUT_BACK) as runs):
         run = journal.newest_undoable(runs)
         if run is None:
             return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [],
@@ -811,7 +812,7 @@ def undo(req: UndoRequest | None = None) -> dict[str, Any]:
 @app.post("/api/duplicates")
 def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
     folder = _validate_folder(req.folder)
-    with _jobs.run('duplicates') as job:
+    with _jobs.run('duplicates', PLAN_WAIT_SECONDS) as job:
         found = scanner.scan_folder(folder, req.recursive, job=job)
         return {**duplicates.detect_duplicates(found.files, job), "left_alone": found.summary()}
 

@@ -160,9 +160,9 @@ def hold_job(kind, src, monkeypatch):
     ('organize', 'FrostSweep is already moving files.'),
     ('undo', 'FrostSweep is putting files back.'),
     ('duplicates', 'FrostSweep is looking for copies.'),
-    ('preview', 'FrostSweep is looking through a folder.'),
 ])
 def test_a_second_job_is_told_busy_at_once(box, monkeypatch, running, said):
+    """A plan being made is the exception: it makes way (see The newest plan wins)."""
     src, out = box
     put(src, {'a.pdf': 'same', 'b.pdf': 'same'})
     plan = preview(src)
@@ -175,10 +175,9 @@ def test_a_second_job_is_told_busy_at_once(box, monkeypatch, running, said):
             ('/api/organize', 'folder'): {'folder': str(src)},
             ('/api/undo', ''): {},
             ('/api/duplicates', ''): {'folder': str(src)},
+            ('/api/preview', ''): {'folder': str(src)},
+            ('/api/organize', 'dry'): {'folder': str(src), 'dry_run': True},
         }
-        if running != 'preview':  # a newer plan takes the place of an older one
-            others['/api/preview', ''] = {'folder': str(src)}
-            others['/api/organize', 'dry'] = {'folder': str(src), 'dry_run': True}
         if running in ('organize', 'undo'):
             others['/api/export-log', ''] = {'save_path': str(src / 'log.csv')}
         before = tree(src), tree(out)
@@ -753,6 +752,116 @@ def test_a_plan_that_does_not_stop_in_time_makes_the_newer_one_busy(box, monkeyp
         gate.open()
     assert older.result(409)['code'] == 'stopped'
     assert preview(src)['total'] == 1
+
+
+# --- A plan makes way for what is asked next ---
+
+def wait_until(true):
+    deadline = time.monotonic() + 10
+    while not true():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize('asked', ['undo', 'plan', 'folder', 'duplicates'])
+def test_a_plan_being_made_makes_way(box, monkeypatch, tmp_path, asked):
+    """Nobody may want that plan any more, and a large folder takes minutes. Undo must not wait
+    for it, least of all with a word about files that are being moved."""
+    src, out = box
+    put(src, {'a.pdf': '1', 'b.pdf': '2'})
+    put(tmp_path / 'large', {f'{n}.pdf': str(n) for n in range(20)})
+    before = tree(src)
+    plan = preview(src)
+    if asked == 'undo':
+        move(plan).result()
+    gate = Gate(monkeypatch, scanner.safety, 'file_skip_reason', n=5)
+    unwanted = Call('POST', '/api/preview', {'folder': str(tmp_path / 'large')})
+    gate.wait()
+    path, body = {
+        'undo': ('/api/undo', {}), 'plan': ('/api/organize', {'plan_id': plan['plan_id']}),
+        'folder': ('/api/organize', {'folder': str(src)}),
+        'duplicates': ('/api/duplicates', {'folder': str(src)}),
+    }[asked]
+    call = Call('POST', path, body)
+    wait_until(lambda: job()['cancelled'])
+    gate.open()
+    result = call.result()
+    assert unwanted.result(409)['code'] == 'stopped'
+    if asked == 'undo':
+        assert result['success'] == 2 and tree(src) == before and not out.exists()
+    elif asked != 'duplicates':
+        assert result['total_moved'] == 2
+    assert len(tree(tmp_path / 'large')) == 20
+    assert job() == IDLE
+
+
+def test_undo_comes_before_every_plan_that_waits_or_is_asked_for(box, monkeypatch, tmp_path):
+    src, _ = box
+    put(src, {'a.pdf': '1'})
+    put(tmp_path / 'large', {'x.pdf': 'x'})
+    move(preview(src)).result()
+    body = {'folder': str(tmp_path / 'large')}
+    gate = Gate(monkeypatch, app_module, 'build_plan')
+    made = Call('POST', '/api/preview', body)
+    gate.wait()
+    waiting = Call('POST', '/api/preview', body)
+    wait_until(lambda: job()['cancelled'])
+    undo = Call('POST', '/api/undo')
+    try:
+        assert waiting.result(409)['code'] == 'stopped'  # at once, not when the first one ends
+        wait_until(lambda: app_module._jobs._next == 'undo')
+        for path, sent in (('/api/preview', body), ('/api/duplicates', body), ('/api/undo', {})):
+            assert at_once('POST', path, sent).json() == {
+                'detail': 'FrostSweep is putting files back. Try again when it has finished.',
+                'code': 'busy'}
+    finally:
+        gate.open()
+    assert undo.result()['success'] == 1
+    assert made.result(409)['code'] == 'stopped'
+    assert preview(tmp_path / 'large')['total'] == 1
+
+
+def test_a_plan_that_does_not_stop_leaves_undo_for_later(box, monkeypatch):
+    src, _ = box
+    put(src, {'a.pdf': '1'})
+    move(preview(src)).result()
+    monkeypatch.setattr(app_module, 'PLAN_WAIT_SECONDS', 0.2)
+    gate = Gate(monkeypatch, app_module, 'build_plan')
+    stuck = Call('POST', '/api/preview', {'folder': str(src)})
+    gate.wait()
+    try:
+        assert at_once('POST', '/api/undo').json() == {
+            'detail': 'FrostSweep is looking through a folder. Try again when it has finished.',
+            'code': 'busy'}
+    finally:
+        gate.open()
+    stuck.result(409)
+    assert ok(api_client().post('/api/undo'))['success'] == 1
+
+
+def test_a_waiting_plan_gives_way_to_a_newer_one_that_got_the_slot_first():
+    """The plan both waited for has ended, and the newer one was quicker to take its place. The
+    older one must not stop it."""
+    slot, ended = JobSlot(), []
+    first = slot.run('preview')
+    first.__enter__()
+
+    def older():
+        try:
+            with slot.run('preview', 10):
+                ended.append('ran')
+        except Stopped:
+            ended.append('stopped')
+    thread = threading.Thread(target=older)
+    thread.start()
+    wait_until(lambda: slot.status()['cancelled'])
+    with slot._changed:  # held, so the older one cannot wake up in between
+        first.__exit__(None, None, None)
+        newer = slot.run('preview')
+        running = newer.__enter__()
+    thread.join(10)
+    assert ended == ['stopped'] and not running.stopping()
+    newer.__exit__(None, None, None)
 
 
 def test_many_callers_never_get_two_jobs():

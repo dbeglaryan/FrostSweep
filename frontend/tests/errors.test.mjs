@@ -71,6 +71,11 @@ test('busy', () => {
   const p = reply(409, 'FrostSweep is already moving files. Try again when it has finished.', { doing: 'move' });
   assert.deepEqual(shown(p), ['FrostSweep is already moving files.', 'Try again when it has finished.', null]);
   assert.equal(p.tone, 'warn');
+  // Moving is not the only thing it does. The title must not say so when no file moves.
+  for (const doing of ['is putting files back', 'is looking for copies', 'is looking through a folder']) {
+    assert.equal(coded(409, 'busy', `FrostSweep ${doing}. Try again when it has finished.`).title, `FrostSweep ${doing}.`);
+  }
+  assert.equal(coded(409, 'busy', 'Something new.').title, 'FrostSweep is busy with something else.');
 });
 
 test('a plan that is out of date', () => {
@@ -386,7 +391,7 @@ test('every code of the engine has its words, and none shows the engine\'s own t
     [400, 'reserved_name', 'folder-name'], [400, 'bad_destination', 'destination'], [400, 'bad_category_name', 'rule-name'],
     [400, 'catch_all_category', 'rule-name'], [400, 'plan_with_dry_run', 'other'], [400, 'nothing_to_export', 'receipt'],
     [400, 'export_folder_missing', 'receipt'], [400, 'export_file_type', 'receipt'], [403, 'protected_folder', 'protected'],
-    [409, 'busy', 'busy'], [409, 'plan_out_of_date', 'out-of-date'], [409, 'categories_changed', 'out-of-date'],
+    [409, 'busy', 'busy'], [409, 'stopped', 'stopped'], [409, 'plan_out_of_date', 'out-of-date'], [409, 'categories_changed', 'out-of-date'],
     [409, 'newer_run', 'newer-run'], [500, 'journal_write_failed', 'journal'], [403, 'export_failed', 'receipt'],
     [500, 'export_failed', 'receipt'], [422, 'invalid_request', 'other'], [404, 'not_found', 'other'],
     [405, 'method_not_allowed', 'other'], [500, 'internal_error', 'other'], [418, 'http_error', 'other'],

@@ -173,7 +173,7 @@ Without `FROSTSWEEP_TOKEN`, a backend run from the source starts in development 
 
 Making a plan, moving files, putting them back and looking for copies are jobs, and the backend does one at a time. A second one gets 409 `busy` at once, and `detail` says what is running. A plan is not used up by that. Settings, recent folders, `/api/health`, `/api/job` and `GET /api/undo` answer at once while a job runs. `GET /api/undo` then says `"busy": true` while files move or go back, and the export gives 409 `busy`.
 
-One job makes way for another: a new `/api/preview` (or a dry run) stops an older one that is still being made, because only the newest choice matters. The older request gets 409 `stopped`, and so does any other that waited in between. Another FrostSweep that uses the same settings folder still counts too: when it moves files, a run or an Undo here waits up to 2 seconds and then gives 409 `busy`.
+Only a plan that is being made makes way, because it changes nothing and can be made again. A new `/api/preview` (or a dry run), a run, an Undo and a search for copies each stop it and take its place, which takes a moment, so nobody waits for a large folder to get files back. The older request gets 409 `stopped`, and so does any other plan that waited in between. A plan that does not stop within 5 seconds, for example on a network drive that does not answer, gives the new job 409 `busy`. Another FrostSweep that uses the same settings folder still counts too: when it moves files, a run or an Undo here waits up to 2 seconds and then gives 409 `busy`.
 
 `GET /api/job` says how far the job is:
 
@@ -400,7 +400,7 @@ Every error reply has `detail` and `code`. `detail` is the same text as before: 
 | 403 | `wrong_host` | The `Host` header is not `127.0.0.1` or `localhost` |
 | 403 | `wrong_origin` | A web page that is not the app's own made the call |
 | 409 | `busy` | Another job is running, and `detail` says which, or another FrostSweep with the same settings folder is moving files. See [Jobs](#jobs) |
-| 409 | `stopped` | A plan, a dry run or a search for copies was stopped, or made way for a newer plan. Nothing was moved |
+| 409 | `stopped` | A plan, a dry run or a search for copies was stopped, or a plan made way for what was asked next. Nothing was moved |
 | 409 | `plan_out_of_date` | The plan is not the newest, has run already, or the categories changed after it was made |
 | 409 | `categories_changed` | The categories changed while the plan was being made. No plan is kept |
 | 409 | `newer_run` | Undo was asked for a run that is no longer the latest |

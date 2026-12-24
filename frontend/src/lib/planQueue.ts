@@ -7,8 +7,9 @@
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { FilterParams, Plan } from '../types';
+import type { JobStatus } from '../api/client.ts';
 import type { PlanFilters } from './filters.ts';
-import { describeError, rulesChanged } from './errors.ts';
+import { describeError, planStopped, rulesChanged } from './errors.ts';
 
 /** Everything a plan is made from: what POST /api/preview is sent. */
 export interface Choice {
@@ -69,8 +70,8 @@ export type PlanAction =
   | { type: 'sent'; key: string }
   // wanted: the key of the choice on screen when the answer came
   | { type: 'planned'; key: string; choice: Choice; plan: Plan; wanted: string | null; counts: string; ticked: string[] }
-  // again: the request is to be made again, as when the rules changed meanwhile or the file service
-  // did not answer, so the problem is not kept
+  // again: the request is to be made again, as when the rules changed meanwhile, the plan made way
+  // for an Undo or the file service did not answer, so the problem is not kept
   | { type: 'failed'; key: string; wanted: string | null; again: boolean; error: unknown }
   // The file service holds no plan now: a run used it, or the rules were saved.
   | { type: 'used' }
@@ -139,17 +140,35 @@ export async function askForPlan(r: PlanRequest, make: (c: Choice) => Promise<Pl
     plan = await make(r.choice);
   } catch (err) {
     const now = to.wanted();
-    // Rules saved meanwhile mean a new plan with them. A file service that does not answer is
-    // asked again once it does. Neither is kept as the problem of this choice.
-    const newRules = rulesChanged(err);
-    const again = newRules || describeError(err, { doing: 'look' }).kind === 'service';
+    // Rules saved meanwhile mean a new plan with them. A plan that made way for something else, such
+    // as Undo, is made after it. A file service that does not answer is asked again once it does.
+    // None of them is kept as the problem of this choice.
+    const quiet = rulesChanged(err) || planStopped(err);
+    const again = quiet || describeError(err, { doing: 'look' }).kind === 'service';
     to.dispatch({ type: 'failed', key: r.key, wanted: now, again, error: err });
-    if (now === r.key && !newRules) to.onProblem(err, r.choice);
+    if (now === r.key && !quiet) to.onProblem(err, r.choice);
     return;
   }
   const now = to.wanted();
   to.dispatch({ type: 'planned', key: r.key, choice: r.choice, plan, wanted: now, counts: r.counts, ticked: r.ticked });
   if (now === r.key) to.onPlan(plan, r.choice, r.mode);
+}
+
+/**
+ * End the plan the file service is making, which nobody waits for any more: a large folder would
+ * keep the disk busy, and the next plan would wait for it. Only that one: a job that moves files
+ * goes on. When this does not work, the plan just ends later, and its answer is dropped as before.
+ */
+export async function endPlanning(service: {
+  getJob: () => Promise<JobStatus>;
+  cancelJob: (id: string) => Promise<unknown>;
+}): Promise<void> {
+  try {
+    const { id, kind } = await service.getJob();
+    if (kind === 'preview' && id !== null) await service.cancelJob(id);
+  } catch {
+    // The file service does not answer: the next request says so
+  }
 }
 
 /** Why the plan for the choice on screen could not be made, or null if nothing went wrong. */

@@ -1,8 +1,9 @@
 """The one job this backend does at a time, how far it is, and Stop.
 
 Moving, putting back, looking for copies and making a plan are jobs. A second job is refused at
-once instead of waiting, so a caller always knows where it stands. The one exception is a new
-plan while an older one is being made: only the newest choice matters, so the older one stops.
+once instead of waiting, so a caller always knows where it stands. The one exception is a plan
+that is being made: it changes nothing and can be made again, so it stops for whatever is asked
+next. Undo, above all, must not wait for a large folder that nobody wants to see any more.
 
 The work itself gets a Watch. It says through it which file it is at, and asks whether it was
 told to stop. A job that only looks stops wherever it is (check). A job that moves files asks
@@ -32,7 +33,8 @@ class JobBusy(Exception):
 
 
 class Stopped(Exception):
-    """A job that only looks was told to stop, or made way for a newer plan. It has no result."""
+    """A job that only looks was told to stop, or a plan made way for another job. It has no
+    result."""
 
 
 class Watch:
@@ -104,19 +106,21 @@ class JobSlot:
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._job: Job | None = None
-        self._newest_plan = 0  # goes up with each plan asked for
+        self._newest_plan = 0  # goes up with each job that a plan makes way for
+        self._next: Kind | None = None  # a job that waits for the plan being made to end
 
     @contextmanager
     def run(self, kind: Kind, plan_wait: float = 0) -> Iterator[Job]:
-        """Hold the slot for a job. Raises JobBusy when another job has it.
+        """Hold the slot for a job. Raises JobBusy when another job has it, or waits for it.
 
-        A preview takes the place of an older preview: that one is told to stop, and this waits
-        up to plan_wait seconds for it to end. When a still newer one is asked for meanwhile,
-        this one gives way and raises Stopped.
+        A preview that has the slot is told to stop, and this waits up to plan_wait seconds for
+        it to end. Only a preview gives way while it waits: when anything else is asked for
+        meanwhile, it raises Stopped.
         """
         with self._changed:
-            if kind == 'preview':
-                self._replace_older_plan(plan_wait)
+            if self._next is not None:
+                raise JobBusy(self._next)
+            self._end_plan(kind, plan_wait)
             if self._job is not None:
                 raise JobBusy(self._job.kind)
             job = self._job = Job(kind)
@@ -127,19 +131,33 @@ class JobSlot:
                 self._job = None
                 self._changed.notify_all()
 
-    def _replace_older_plan(self, wait: float) -> None:
-        """Call with the lock held. It is free while this waits."""
+    def _end_plan(self, kind: Kind, wait: float) -> None:
+        """Stop the plan being made, if there is one, for a job of this kind. Call with the lock
+        held. It is free while this waits."""
+        # A preview that waits here sees this and gives way, also when the plan it waited for has
+        # just ended and this job comes first.
         self._newest_plan += 1
         mine = self._newest_plan
+        self._changed.notify_all()
+        if self._job is None or self._job.kind != 'preview':
+            return
+        # A job that is no preview is next for certain: until it has the slot or gives up, all
+        # others are refused, so no newer plan can take the slot before it.
+        if kind != 'preview':
+            self._next = kind
         deadline = time.monotonic() + wait
-        while self._job is not None and self._job.kind == 'preview':
-            self._job.stop()
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return  # it does not answer, such as on a drive that hangs: then it is busy
-            self._changed.wait(left)
-            if mine != self._newest_plan:
-                raise Stopped()
+        try:
+            while self._job is not None and self._job.kind == 'preview':
+                self._job.stop()
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return  # it does not answer, such as on a drive that hangs: then it is busy
+                self._changed.wait(left)
+                if mine != self._newest_plan:
+                    raise Stopped()
+        finally:
+            if kind != 'preview':
+                self._next = None
 
     def kind(self) -> Kind | None:
         """What is running now, or None."""

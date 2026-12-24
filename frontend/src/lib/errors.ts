@@ -19,7 +19,7 @@ export type ProblemAction =
   | 'show-in-folder';  // Show in folder: the one file that did not move
 
 export type ProblemKind =
-  | 'service' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'out-of-date' | 'journal' | 'newer-run'
+  | 'service' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'stopped' | 'out-of-date' | 'journal' | 'newer-run'
   | 'destination' | 'rule-name' | 'receipt' | 'not-moved' | 'not-put-back' | 'version' | 'other';
 
 export interface Problem {
@@ -129,8 +129,17 @@ function folderNameProblem(ctx: ErrorContext, detail: string): Problem {
     'Rename the folder, then try again, or choose another folder.', 'choose-folder', detail);
 }
 
-function busyProblem(detail: string): Problem {
-  return problem('busy', 'warn', 'FrostSweep is already moving files.', 'Try again when it has finished.', null, detail);
+// What the engine is doing, by the sentence it sends for each job. Moving is not the only one.
+const RUNNING = ['is already moving files', 'is putting files back', 'is looking for copies', 'is looking through a folder'];
+
+function busyProblem(message: string, detail: string): Problem {
+  const doing = RUNNING.find(words => message.startsWith(`FrostSweep ${words}.`)) ?? 'is busy with something else';
+  return problem('busy', 'warn', `FrostSweep ${doing}.`, 'Try again when it has finished.', null, detail);
+}
+
+// Only looking ends this way, so no file has moved.
+function stoppedProblem(detail: string): Problem {
+  return problem('stopped', 'warn', 'FrostSweep stopped before it had finished.', 'Nothing has moved. Try again.', 'try-again', detail);
 }
 
 function outOfDateProblem(detail: string): Problem {
@@ -280,7 +289,7 @@ function otherProblem(ctx: ErrorContext, detail: string, status = 0): Problem {
 export type ErrorCode =
   | 'no_folder' | 'folder_missing' | 'not_a_folder' | 'reserved_name' | 'bad_destination' | 'bad_category_name'
   | 'catch_all_category' | 'plan_with_dry_run' | 'nothing_to_export' | 'export_folder_missing' | 'export_file_type'
-  | 'protected_folder' | 'busy' | 'plan_out_of_date' | 'categories_changed' | 'newer_run' | 'journal_write_failed'
+  | 'protected_folder' | 'busy' | 'stopped' | 'plan_out_of_date' | 'categories_changed' | 'newer_run' | 'journal_write_failed'
   | 'export_failed' | 'invalid_request' | 'not_found' | 'method_not_allowed' | 'internal_error' | 'http_error';
 
 type Handler = (err: ApiError, ctx: ErrorContext, detail: string) => Problem;
@@ -307,7 +316,8 @@ const BY_CODE: Record<ErrorCode, Handler> = {
   export_folder_missing: (err, _ctx, detail) => saveFolderGoneProblem(err.message, detail),
   export_file_type: (_err, _ctx, detail) => saveTypeProblem(detail),
   protected_folder: (err, ctx, detail) => protectedProblem(err.message, ctx, detail),
-  busy: (_err, _ctx, detail) => busyProblem(detail),
+  busy: (err, _ctx, detail) => busyProblem(err.message, detail),
+  stopped: (_err, _ctx, detail) => stoppedProblem(detail),
   plan_out_of_date: (_err, _ctx, detail) => outOfDateProblem(detail),
   categories_changed: (_err, _ctx, detail) => rulesChangedProblem(detail),
   newer_run: (_err, _ctx, detail) => newerRunProblem(detail),
@@ -335,6 +345,14 @@ export function rulesChanged(err: unknown): boolean {
   return /^The categories changed while the plan was being made/.test(err.message);
 }
 
+/**
+ * Whether the file service stopped making a plan, as it does for whatever is asked next, such as
+ * Undo. The Tidy page then asks again once that is done, so nobody needs to be told.
+ */
+export function planStopped(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.code === 'stopped';
+}
+
 // For a reply without a code, from an older engine, or with one this page does not know yet: the
 // status and the start of the message decide, as they did before the codes.
 function byMessage(err: ApiError, ctx: ErrorContext, detail: string): Problem {
@@ -343,7 +361,7 @@ function byMessage(err: ApiError, ctx: ErrorContext, detail: string): Problem {
   if ((status === 400 && /^Invalid folder path/.test(message)) || (status === 404 && message !== 'Not Found')) {
     return missingProblem(ctx.folder, detail);
   }
-  if (status === 409 && /^FrostSweep is already moving files/.test(message)) return busyProblem(detail);
+  if (status === 409 && /^FrostSweep is already moving files/.test(message)) return busyProblem(message, detail);
   if (status === 409 && /^This plan is out of date/.test(message)) return outOfDateProblem(detail);
   if (rulesChanged(err)) return rulesChangedProblem(detail);
   if (status === 409 && /^Another run is now the latest one/.test(message)) return newerRunProblem(detail);

@@ -16,7 +16,7 @@ import {
 } from '../src/lib/folders.ts';
 import { planCounts, planTitle, stayReasonOf } from '../src/lib/plan.ts';
 import {
-  askForPlan, choiceKey, countsKey, failureOf, needsPlan, planReducer, readyPlan, START, tidiedWhen, waitingFor,
+  askForPlan, choiceKey, countsKey, endPlanning, failureOf, needsPlan, planReducer, readyPlan, START, tidiedWhen, waitingFor,
 } from '../src/lib/planQueue.ts';
 import { keyLabel } from '../src/lib/shell.ts';
 import {
@@ -268,6 +268,10 @@ test('only an answer for the choice on screen reaches the page, however late it 
   await askForPlan(request(b), refuse(new ApiError(409, 'anything', 'categories_changed')), to);
   assert.deepEqual(heard, []);
   assert.equal(failureOf(state, choiceKey(b)), null);
+  // The plan made way for an Undo, or a Stop meant for an older one: it is made again too.
+  await askForPlan(request(b), refuse(new ApiError(409, 'anything', 'stopped')), to);
+  assert.deepEqual(heard, []);
+  assert.equal(failureOf(state, choiceKey(b)), null);
   // A file service that does not answer is told, but not kept: the plan is asked again once it answers.
   await askForPlan(request(b), refuse(new ApiError(0, 'Failed to fetch')), to);
   assert.deepEqual(heard, [['problem', 'Failed to fetch']]);
@@ -275,6 +279,20 @@ test('only an answer for the choice on screen reaches the page, however late it 
   await askForPlan(request(b), refuse(refused), to);
   assert.deepEqual(heard.at(-1), ['problem', 'Choose a folder']);
   assert.equal(failureOf(state, choiceKey(b)).error, refused);
+});
+
+test('Stop ends the plan being made, and no other job', async () => {
+  const stopped = [];
+  const service = (id, kind) => ({
+    getJob: async () => ({ running: kind !== null, id, kind }),
+    cancelJob: async job => { stopped.push(job); },
+  });
+  await endPlanning(service('a', 'preview'));
+  assert.deepEqual(stopped, ['a']);
+  for (const kind of ['organize', 'undo', 'duplicates']) await endPlanning(service('b', kind));
+  await endPlanning(service(null, null));
+  assert.deepEqual(stopped, ['a']);
+  await endPlanning({ getJob: async () => { throw new ApiError(0, 'Failed to fetch'); } });
 });
 
 test('looking through a folder is making its plan: the page never asks the old way', () => {
