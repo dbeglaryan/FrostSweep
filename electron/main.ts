@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, nativeTheme, type IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
 import { knownFolders } from './folders';
-import { DEV_URL, UI_FILE, isAppPage } from './page';
+import { DEV_URL, UI_URL, isAppPage } from './page';
 import { callBackend, getApiInfo, startPython, stopPython } from './python';
 import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
 
@@ -122,7 +122,7 @@ async function onBackendCrash(detail: string) {
 
 async function loadUi(win: BrowserWindow) {
   if (app.isPackaged) {
-    await win.loadFile(UI_FILE);
+    await win.loadURL(UI_URL);
     return;
   }
   const html = await fetch(DEV_URL).then(res => res.text(), () => {

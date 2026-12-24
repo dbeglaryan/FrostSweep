@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 
 const DIST = path.join(__dirname, '..', 'dist');
 const page = require(path.join(DIST, 'page.js'));
@@ -18,7 +18,7 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-wind
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
 // main.js with stand-ins for Electron and for the backend, which never starts here.
-function loadMain({ isPackaged = false, python = {}, dialog = {} } = {}) {
+function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST } = {}) {
   const windows = [];
   const handlers = {};
   class BrowserWindow {
@@ -34,7 +34,7 @@ function loadMain({ isPackaged = false, python = {}, dialog = {} } = {}) {
       windows.push(this);
     }
     on(event, fn) { (this.events[event] ??= []).push(fn); }
-    loadURL() { return Promise.resolve(); }
+    loadURL(address) { (this.loaded ??= []).push(address); return Promise.resolve(); }
     setBackgroundColor() {}
     isDestroyed() { return false; }
     close() { this.closed += 1; }
@@ -65,7 +65,7 @@ function loadMain({ isPackaged = false, python = {}, dialog = {} } = {}) {
     return realLoad.call(Module, id, ...rest);
   };
   try {
-    const file = require.resolve(path.join(DIST, 'main.js'));
+    const file = require.resolve(path.join(dist, 'main.js'));
     delete require.cache[file];
     require(file);
   } finally {
@@ -177,6 +177,22 @@ for (const [isPackaged, home] of [[true, UI], [false, 'http://localhost:5173/']]
     assert.deepEqual(webContents.openWindow({ url: home }), { action: 'deny' });
   });
 }
+
+test('the packaged page gets the secret from any folder the app is in', async () => {
+  // Electron's own loadFile leaves a percent sign as it is, and then the address reads as another path
+  for (const folder of ['100% apps', '50%20off', 'C# tools', 'plain']) {
+    const dist = path.join(root, folder, 'electron', 'dist');
+    fs.cpSync(DIST, dist, { recursive: true });
+    const win = await openWindow({
+      dist, isPackaged: true, python: { startPython: () => Promise.resolve(API), getApiInfo: () => API },
+    });
+    await settle();
+    const address = win.loaded.at(-1);
+    assert.equal(fileURLToPath(address), path.join(root, folder, 'frontend', 'dist', 'index.html'));
+    const event = { sender: win.webContents, senderFrame: { url: address, parent: null } };
+    assert.deepEqual(win.handlers['get-api-info'](event), API, folder);
+  }
+});
 
 // Press the X. Gives what was asked, and whether the window then closed.
 async function closeWindow(callBackend, response = 0) {

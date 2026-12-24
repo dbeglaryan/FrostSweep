@@ -1,11 +1,15 @@
 import * as path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 // Which address is the app's own page. The window may show no other one, and only that page is told
 // the secret of the backend.
 
 // Compiled code runs from <root>/electron/dist, so the project root is two folders up.
 export const UI_FILE = path.join(__dirname, '..', '..', 'frontend', 'dist', 'index.html');
+// The address to load it by. Electron's loadFile leaves a percent sign in a folder's name as it is, so
+// in '100% apps' the page would have an address that cannot be read back as a path, and isAppPage
+// would refuse the app's own page.
+export const UI_URL = pathToFileURL(UI_FILE).href;
 export const DEV_URL = 'http://localhost:5173';
 
 /**
