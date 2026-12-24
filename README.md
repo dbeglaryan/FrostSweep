@@ -340,7 +340,7 @@ Every error reply has `detail` and `code`. `detail` is the same text as before: 
 | 409 | `plan_out_of_date` | The plan is not the newest, has run already, or the categories changed after it was made |
 | 409 | `categories_changed` | The categories changed while the plan was being made. No plan is kept |
 | 409 | `newer_run` | Undo was asked for a run that is no longer the latest |
-| 500 | `journal_write_failed` | Nothing moved, because the undo record could not be saved. Has `cause` |
+| 500 | `journal_write_failed` | The undo record could not be saved or opened, for example in a settings folder FrostSweep may not write to. Organize then moves nothing, Undo puts nothing back and the export writes no log. `GET /api/undo` gives it too. Has `cause` |
 | 400 | `nothing_to_export` | No run has a log to export yet |
 | 400 | `export_folder_missing` | The folder to save the log in does not exist |
 | 400 | `export_file_type` | The log cannot be saved as that type of file |

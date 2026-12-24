@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import csv
 import errno
@@ -12,7 +13,7 @@ import os
 import sys
 import threading
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict
 from typing import Any, Literal
 
@@ -189,6 +190,33 @@ def _write_cause(e: OSError) -> str:
     if isinstance(e, PermissionError) or e.errno == errno.EROFS:
         return 'no_permission'
     return 'other'
+
+
+# How each job's reply begins when its undo record cannot be saved or opened.
+_NOT_MOVED = "Nothing was moved, because the undo record could not be saved"
+_NOT_PUT_BACK = "Nothing was put back, because the undo record could not be opened"
+_NOT_EXPORTED = "No log was exported, because the undo record could not be opened"
+_NOT_CHECKED = "The undo record could not be opened"
+
+
+@contextlib.contextmanager
+def _job_slot(wait: float, refusal: str) -> Iterator[list[journal.Run]]:
+    """The job slot, with every run of the undo record, settled (journal.load_all).
+
+    The slot's lock file lives in the runs folder beside the settings. When FrostSweep may not
+    write there, the folder cannot be made or the lock file opened, and loading the runs
+    can fail the same way. That is a 500 journal_write_failed with its cause, beginning with
+    refusal, as a failed save of the record is. Nothing has started then. A busy slot is still
+    journal.Busy, and an error inside the with block is not relabelled.
+    """
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(journal.job_lock(_runs_dir(), wait))
+            runs = journal.load_all(_runs_dir())
+        except OSError as e:
+            raise ApiError(500, 'journal_write_failed', f"{refusal}: {e}",
+                           cause=_write_cause(e)) from e
+        yield runs
 
 
 # --- Path validation ---
@@ -509,9 +537,10 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
         folder = _validate_folder(req.folder)
         with _state_lock:
             config = copy.deepcopy(_app_config)
-    # The job slot is taken before the plan is used up, so a busy answer keeps the plan.
-    with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
-        journal.load_all(_runs_dir())  # settle an interrupted run before its files move again
+    # The job slot is taken before the plan is used up, so a busy answer keeps the plan, and
+    # so does an undo record that cannot be opened. Taking it settles an interrupted run
+    # before its files move again.
+    with _job_slot(JOB_WAIT_SECONDS, _NOT_MOVED):
         if req.plan_id is not None:
             with _state_lock:
                 if _plan is None or _plan[0] != req.plan_id:
@@ -542,8 +571,7 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
         try:
             result = execute_plan(plan, journal_dir=_runs_dir(), folder=folder)
         except OSError as e:
-            raise ApiError(500, 'journal_write_failed',
-                           f"Nothing was moved, because the undo record could not be saved: {e}",
+            raise ApiError(500, 'journal_write_failed', f"{_NOT_MOVED}: {e}",
                            cause=_write_cause(e))
     result['left_alone'] = left_alone
     return result
@@ -553,8 +581,8 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
 def undo_status() -> dict[str, Any]:
     """What Undo would do now. The UI asks on load and after every run."""
     try:
-        with journal.job_lock(_runs_dir(), STATUS_WAIT_SECONDS):
-            run = journal.newest_undoable(journal.load_all(_runs_dir()))
+        with _job_slot(STATUS_WAIT_SECONDS, _NOT_CHECKED) as runs:
+            run = journal.newest_undoable(runs)
     except journal.Busy:
         return {"busy": True, "run": None}
     if run is None:
@@ -567,8 +595,8 @@ def undo_status() -> dict[str, Any]:
 
 @app.post("/api/undo")
 def undo(req: UndoRequest | None = None) -> dict[str, Any]:
-    with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
-        run = journal.newest_undoable(journal.load_all(_runs_dir()))
+    with _job_slot(JOB_WAIT_SECONDS, _NOT_PUT_BACK) as runs:
+        run = journal.newest_undoable(runs)
         if run is None:
             return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [], "remaining": 0}
         if req and req.run_id and req.run_id != run.id:
@@ -620,9 +648,8 @@ def delete_category(name: str) -> dict[str, Any]:
 
 @app.post("/api/export-log")
 def export_log(req: ExportLogRequest) -> dict[str, str]:
-    with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
-        logs = (journal.log_rows(run) for run in journal.load_all(_runs_dir()))
-        log_data = next((rows for rows in logs if rows), None)
+    with _job_slot(JOB_WAIT_SECONDS, _NOT_EXPORTED) as runs:
+        log_data = next((rows for rows in map(journal.log_rows, runs) if rows), None)
     if not log_data:
         raise ApiError(400, 'nothing_to_export', "No log data to export")
 

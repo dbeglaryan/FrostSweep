@@ -5,6 +5,7 @@ rewording a sentence breaks nothing. The backend has one version: the one in pac
 Everything happens under tmp_path. No test here may use the real Downloads folder.
 """
 import ast
+import contextlib
 import errno
 import json
 import os
@@ -605,6 +606,94 @@ def test_an_undo_record_that_cannot_be_saved_says_why(app, monkeypatch, kind, nu
     assert body['detail'].startswith(
         'Nothing was moved, because the undo record could not be saved: ')
     assert (src / 'a.pdf').read_text() == '1' and not out.exists()
+
+
+# A settings folder FrostSweep may not write to (E10). The job slot's lock file is in its runs
+# folder, so no job can take the slot. Each says so with its code and cause.
+CANNOT_OPEN = {
+    'run': 'Nothing was moved, because the undo record could not be saved: ',
+    'undo': 'Nothing was put back, because the undo record could not be opened: ',
+    'check': 'The undo record could not be opened: ',
+    'export': 'No log was exported, because the undo record could not be opened: ',
+}
+
+
+def ask(client, job, src, plan=None):
+    if job == 'run':
+        return approve(client, plan)
+    if job == 'undo':
+        return client.post('/api/undo')
+    if job == 'check':
+        return client.get('/api/undo')  # what Undo would do, as the UI asks on load
+    return client.post('/api/export-log', json={'save_path': str(src / 'log.csv')})
+
+
+@contextlib.contextmanager
+def read_only(path):
+    """path read-only while the block runs, then writable again. Skips the test where that
+    does not stop a write, as for root on Linux."""
+    os.chmod(path, stat.S_IREAD)
+    try:
+        try:
+            open(path, 'a+b').close()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this account may write to a read-only file")
+        yield
+    finally:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_run_whose_undo_record_cannot_be_opened_moves_nothing_and_keeps_its_plan(
+        app, tmp_path):
+    src, out, client = app
+    put(src, {'a.pdf': '1'})
+    plan = make_plan(client, src)
+    lock = tmp_path / 'runs' / 'lock'  # as a job made it before
+    lock.parent.mkdir()
+    lock.write_bytes(b'')
+    with read_only(lock):
+        body = refused(approve(client, plan), 500, 'journal_write_failed')
+    assert body['cause'] == 'no_permission'
+    assert body['detail'].startswith(CANNOT_OPEN['run'])
+    assert (src / 'a.pdf').read_text() == '1' and not out.exists()
+    # Once FrostSweep may write there again, the same plan runs.
+    assert approve(client, plan).json()['total_moved'] == 1
+    assert (out / 'docs' / 'a.pdf').read_text() == '1'
+
+
+@pytest.mark.parametrize('job', ['undo', 'check', 'export'])
+def test_undo_and_export_say_why_the_undo_record_cannot_be_opened(app, tmp_path, job):
+    src, out, client = app
+    put(src, {'a.pdf': '1'})
+    assert approve(client, make_plan(client, src)).json()['total_moved'] == 1
+    with read_only(tmp_path / 'runs' / 'lock'):
+        body = refused(ask(client, job, src), 500, 'journal_write_failed')
+    assert body['cause'] == 'no_permission'
+    assert body['detail'].startswith(CANNOT_OPEN[job])
+    assert (out / 'docs' / 'a.pdf').read_text() == '1' and not (src / 'a.pdf').exists()
+    assert not (src / 'log.csv').exists()
+    assert client.get('/api/undo').json()['run']['count'] == 1  # the run is still there to undo
+    assert client.post('/api/undo').json()['success'] == 1
+    assert (src / 'a.pdf').read_text() == '1'
+
+
+@pytest.mark.parametrize('job', ['run', 'undo', 'check', 'export'])
+def test_a_settings_folder_where_no_runs_folder_can_be_made(app, tmp_path, monkeypatch, job):
+    """The runs folder is made when a job first takes the slot. When that is refused, the job
+    says why too, and a plan it could not run is kept."""
+    src, out, client = app
+    put(src, {'a.pdf': '1'})
+    plan = make_plan(client, src)
+    monkeypatch.setattr(journal, 'os', _Refuses('makedirs', tmp_path / 'runs'))
+    body = refused(ask(client, job, src, plan), 500, 'journal_write_failed')
+    assert body['cause'] == 'no_permission'
+    assert body['detail'].startswith(CANNOT_OPEN[job])
+    assert (src / 'a.pdf').read_text() == '1' and not out.exists()
+    assert not (tmp_path / 'runs').exists() and not (src / 'log.csv').exists()
+    monkeypatch.setattr(journal, 'os', os)
+    assert approve(client, plan).json()['total_moved'] == 1
 
 
 def windows_error(winerror):
