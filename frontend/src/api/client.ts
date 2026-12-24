@@ -3,10 +3,17 @@ import type {
   DuplicateReport, ConfigResponse, FilterParams,
 } from '../types';
 
-const BASE = window.__FROSTSWEEP_API_URL__ || 'http://127.0.0.1:19542';
+// In the desktop app the backend listens on a random port that can change after a restart, so ask
+// for it on each request. In a plain browser there is no bridge and the README port is used.
+async function apiBase(): Promise<string> {
+  if (!window.electronAPI) return 'http://127.0.0.1:19542';
+  const port = await window.electronAPI.getApiPort();
+  if (!port) throw new Error('The FrostSweep backend is not running');
+  return `http://127.0.0.1:${port}`;
+}
 
 async function request<T>(path: string, opts?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${await apiBase()}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
   });

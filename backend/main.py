@@ -8,6 +8,7 @@ import csv
 import io
 import logging
 import os
+import sys
 import threading
 from typing import Any
 
@@ -322,6 +323,9 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=19542)
     parser.add_argument("--config-dir", type=str, default=None)
     args = parser.parse_args()
+    if getattr(sys, 'frozen', False) and not args.config_dir:
+        # Without it, settings would be written inside the program folder.
+        parser.error("--config-dir is required in the packaged backend")
     if args.config_dir:
         CONFIG_DIR = os.path.abspath(args.config_dir)
         os.makedirs(CONFIG_DIR, exist_ok=True)

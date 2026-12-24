@@ -155,20 +155,15 @@ cd frontend && npm run dev
 ### Start as Desktop App
 ```bash
 # After installing all dependencies:
-npm run dev:electron
+npm run dev
 ```
 
 ### Build for Distribution
 ```bash
-# Build frontend + electron
-npm run build
+# Once: tools for building the backend program
+pip install -r backend/requirements-build.txt
 
-# Package backend (requires PyInstaller)
-pip install pyinstaller
-cd backend && pyinstaller --onefile --name frostsweep-backend main.py
-cd ..
-
-# Package as installer
+# Build everything and make the installer
 npm run package
 ```
 

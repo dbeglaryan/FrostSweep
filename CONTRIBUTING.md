@@ -5,7 +5,7 @@ Thank you for your interest in contributing!
 ## Development Setup
 
 1. Fork and clone the repository
-2. Install prerequisites: Python 3.10+, Node.js 18+
+2. Install prerequisites: Python 3.10+, Node.js 22.12+
 3. Follow the [Quick Start](#quick-start) in README.md
 
 ## Code Style
@@ -19,9 +19,10 @@ Thank you for your interest in contributing!
 1. Create a feature branch: `git checkout -b feature/your-feature`
 2. Make your changes
 3. Run the test suite: `cd backend && python -m pytest tests/ -v`
-4. Run the frontend type check: `cd frontend && npx tsc --noEmit`
-5. Commit with a clear message describing the change
-6. Open a Pull Request
+4. Run the desktop shell tests: `npm run test:electron`
+5. Run the frontend type check: `cd frontend && npx tsc --noEmit`
+6. Commit with a clear message describing the change
+7. Open a Pull Request
 
 ## Adding Features
 

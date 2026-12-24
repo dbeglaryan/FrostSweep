@@ -20,7 +20,7 @@ A cross-platform file organizer that scans, categorizes, and moves files into or
 ### Prerequisites
 
 - Python 3.10+
-- Node.js 18+
+- Node.js 22.12+
 - npm
 
 ### Development Setup
@@ -46,26 +46,36 @@ npm install
 
 ### Running in Development
 
-Start all three processes:
+One command starts the page server, the window and the Python backend:
 
 ```bash
-# Terminal 1: Python backend
-cd backend && python main.py --port 19542
-
-# Terminal 2: React frontend
-cd frontend && npm run dev
-
-# Terminal 3: Electron window
-npm run dev:electron
+npm run dev
 ```
 
-Or run the backend and frontend without Electron — open `http://localhost:5173` in your browser.
+Set `FROSTSWEEP_PYTHON` to the full path of an interpreter if `python` (`python3` on macOS and Linux) is not the one with the backend dependencies.
+
+Port 5173 must be free. If another project uses it, the command stops and says so.
+
+To work in a browser instead, run `npm run dev:backend` and `npm run dev:frontend` in two terminals and open `http://localhost:5173`.
+
+### Where settings are stored
+
+| How it runs | Folder |
+|---|---|
+| Installed app | Windows `%APPDATA%\frostsweep`, macOS `~/Library/Application Support/frostsweep`, Linux `~/.config/frostsweep` |
+| `npm run dev` | The same place, in `frostsweep-dev` |
+| Browser mode | `backend/` in the source folder, or the folder given with `--config-dir` |
+
+The files are `frostsweep_config.json` and `recent_folders.json`. To move settings, close the app and copy them.
 
 ### Running Tests
 
 ```bash
 # Backend tests
 cd backend && python -m pytest tests/ -v
+
+# Desktop shell tests
+npm run test:electron
 
 # Frontend type check
 cd frontend && npx tsc --noEmit
@@ -123,17 +133,17 @@ frostsweep/
 ## Building for Distribution
 
 ```bash
-# Build everything
-npm run build
+# Once: tools for building the backend program
+pip install -r backend/requirements-build.txt
 
-# Package as installer (requires PyInstaller for backend)
-pip install pyinstaller
-cd backend && pyinstaller --onefile --name frostsweep-backend main.py
-cd ..
+# Build the UI, the desktop shell and the backend, then make the installer
 npm run package
+
+# Check that the packaged app starts, reaches its backend and keeps settings
+npm run smoke
 ```
 
-Installers are output to the `release/` directory.
+Installers are output to the `release/` directory. Build on the operating system you are building for: the backend program cannot be made on another one. Installers are not signed yet, so Windows and macOS show a warning.
 
 ## License
 

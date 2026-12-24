@@ -3,8 +3,14 @@ import * as path from 'path';
 import * as net from 'net';
 import { app } from 'electron';
 
+// Compiled code runs from <root>/electron/dist, so the project root is two folders up.
+const APP_ROOT = path.join(__dirname, '..', '..');
+const START_TIMEOUT_MS = 60000;
+
 let pythonProcess: ChildProcess | null = null;
-let apiPort = 19542;
+let starting: Promise<number> | null = null;
+let apiPort: number | null = null; // set only while a healthy backend is running
+let stops = 0; // raised by stopPython(), so a start that has not spawned yet can see it
 
 function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -22,64 +28,92 @@ function findFreePort(): Promise<number> {
   });
 }
 
-function getPythonPath(): string {
+function getBackendCommand(port: number): { command: string; args: string[] } {
+  const args = ['--port', String(port), '--config-dir', app.getPath('userData')];
   if (app.isPackaged) {
     const ext = process.platform === 'win32' ? '.exe' : '';
-    return path.join(process.resourcesPath, 'backend', `frostsweep-backend${ext}`);
+    return { command: path.join(process.resourcesPath, 'backend', `frostsweep-backend${ext}`), args };
   }
-  return 'python';
+  const command = process.env.FROSTSWEEP_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  return { command, args: [path.join(APP_ROOT, 'backend', 'main.py'), ...args] };
 }
 
-function getBackendArgs(): string[] {
-  const args = ['--port', String(apiPort)];
-  if (app.isPackaged) {
-    // Settings and undo journals must outlive PyInstaller's temporary folder.
-    args.push('--config-dir', app.getPath('userData'));
-  } else {
-    args.unshift(path.join(__dirname, '..', 'backend', 'main.py'));
+/**
+ * Start the backend and resolve with its port once it answers.
+ * Rejects as soon as the process cannot run or exits, with its last error output.
+ * onCrash is called if a backend that was healthy stops without stopPython().
+ */
+export function startPython(onCrash: (detail: string) => void): Promise<number> {
+  if (apiPort !== null) return Promise.resolve(apiPort);
+  if (!starting) {
+    const mine: Promise<number> = launch(onCrash).finally(() => {
+      if (starting === mine) starting = null;
+    });
+    starting = mine;
   }
-  return args;
+  return starting;
 }
 
-export async function startPython(): Promise<number> {
-  // Guard against double-start
-  if (pythonProcess) {
-    return apiPort;
-  }
+async function launch(onCrash: (detail: string) => void): Promise<number> {
+  const stopsBefore = stops;
+  const port = await findFreePort();
+  if (stops !== stopsBefore) throw new Error('The backend was stopped while it was starting.');
+  const { command, args } = getBackendCommand(port);
+  console.log(`Starting Python backend: ${command} ${args.join(' ')}`);
 
-  apiPort = await findFreePort();
-  const pythonPath = getPythonPath();
-  const args = getBackendArgs();
-
-  console.log(`Starting Python backend: ${pythonPath} ${args.join(' ')}`);
-
-  pythonProcess = spawn(pythonPath, args, {
+  const proc = spawn(command, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true, // the backend is a console program; never show its window
   });
+  pythonProcess = proc;
 
-  pythonProcess.stdout?.on('data', (data: Buffer) => {
+  let errorTail = '';
+  proc.stdout?.on('data', (data: Buffer) => {
     console.log(`[backend] ${data.toString().trim()}`);
   });
-
-  pythonProcess.stderr?.on('data', (data: Buffer) => {
+  proc.stderr?.on('data', (data: Buffer) => {
+    errorTail = (errorTail + data.toString()).slice(-1500);
     console.error(`[backend] ${data.toString().trim()}`);
   });
 
-  pythonProcess.on('exit', (code) => {
-    console.log(`Python backend exited with code ${code}`);
-    pythonProcess = null;
+  const ended = new Promise<never>((_, reject) => {
+    proc.once('error', (err) => reject(new Error(`Could not run ${command}\n${err.message}`)));
+    // 'close' fires after stderr is fully read, so the message has the real cause.
+    proc.once('close', (code, signal) => {
+      console.log(`Python backend exited with code ${code ?? signal}`);
+      reject(new Error(`The backend stopped (exit code ${code ?? signal}).\n\n${errorTail.trim()}`));
+    });
   });
 
-  await waitForHealth(apiPort, 30000);
-  return apiPort;
+  // stopPython() clears or replaces pythonProcess, so this is false after a deliberate stop.
+  const isCurrent = () => pythonProcess === proc;
+
+  try {
+    await Promise.race([waitForHealth(port, isCurrent), ended]);
+  } catch (err) {
+    if (isCurrent()) stopPython();
+    throw err;
+  }
+
+  apiPort = port;
+  ended.catch((err: Error) => {
+    if (!isCurrent()) return;
+    pythonProcess = null;
+    apiPort = null;
+    onCrash(err.message);
+  });
+  return port;
 }
 
 export function stopPython() {
+  stops += 1;
+  starting = null; // a new start must not join the one being stopped
   const proc = pythonProcess;
   if (!proc) return;
 
   console.log('Stopping Python backend...');
   pythonProcess = null;
+  apiPort = null;
 
   if (process.platform === 'win32') {
     // On Windows, kill() always terminates immediately
@@ -99,20 +133,23 @@ export function stopPython() {
   }
 }
 
-export function getApiPort(): number {
+/** Port of the running backend, or null when there is none. */
+export function getApiPort(): number | null {
   return apiPort;
 }
 
-async function waitForHealth(port: number, timeoutMs: number): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+async function waitForHealth(port: number, isCurrent: () => boolean): Promise<void> {
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  while (isCurrent() && Date.now() < deadline) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/health`);
-      if (res.ok) return;
+      const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
+      if (res.ok && isCurrent()) return;
     } catch {
       // Backend not ready yet
     }
-    await new Promise(r => setTimeout(r, 300));
+    await new Promise(r => setTimeout(r, 200));
   }
-  throw new Error(`Backend did not start within ${timeoutMs}ms`);
+  throw new Error(isCurrent()
+    ? `The backend did not answer within ${START_TIMEOUT_MS / 1000} seconds.`
+    : 'The backend was stopped while it was starting.');
 }

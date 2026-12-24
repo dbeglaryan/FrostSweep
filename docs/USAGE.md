@@ -1,28 +1,36 @@
-# FrostSweep – Usage Guide
+# FrostSweep: Usage Guide
 
-## 1) Select Source
-Choose the folder you want to organize. Optionally tick **Include Subdirectories**.
+FrostSweep moves files. Try it on a copy of a folder first.
 
-## 2) Scan File Types
-Click **Scan File Types** to list extensions found under the source.
+## 1) Choose a folder
+Pick the folder at the top of the window, or choose one from the recent list.
+Tick **Subdirectories** to go into the folders inside it.
 
-## 3) Build Categories
-Use **Add Category** to create a new bucket (e.g., Documents, Photos).  
-Define extensions (comma‑separated) and choose a **Destination Folder**.
+## 2) Scan
+Click **Scan**. FrostSweep shows the number of files, their size and the file types it found.
+Switch off any file type you want to leave alone.
 
-- The built‑in `other_files` category acts as a catch‑all (can be empty).
+## 3) Check categories and destinations
+Each category has a list of extensions and a destination folder.
+Click **Add** to make a new one, then **Save Settings**. Changes are not used until they are saved.
+Files that match no category go to **Other Files**.
 
 ## 4) Preview
-Click **Preview Organization** to export a CSV showing:
-- Current Path → Destination Path → Category
-
-Default filename: `frostsweep_preview.csv`
+Click **Preview** to list every planned move in the Activity Log. Nothing is moved.
+Tick **Dry Run** to make the Organize button do the same.
 
 ## 5) Organize
-Click **Organize Files** to move items into their destinations.  
-A summary appears in the Activity panel. You can save the log CSV (default `frostsweep_log.csv`).
+Click **Organize**, read the message, then click **Yes, Organize**.
+A file whose name is already taken gets `_1`, `_2` and so on, unless you choose **Skip Duplicates**.
 
-## Tips
-- Duplicate filenames are auto‑de‑conflicted by appending `_1`, `_2`, etc.
-- Categories and destinations are saved in `frostsweep_config.json`.
-- Application logs are written to `frostsweep.log`.
+## 6) Undo
+**Undo** puts back the files of the latest run. The button shows how many, for example **Undo 12 files**.
+It still works after FrostSweep is closed and opened again.
+If a file's old place is taken, it comes back as `name (restored).ext`, so nothing is replaced.
+
+## Duplicates
+Open **Duplicates** and click **Scan for Duplicates** to list files with the same name or the same content.
+It only reports. It does not delete anything.
+
+## Settings
+Settings are kept in `frostsweep_config.json`. See "Where settings are stored" in the README.

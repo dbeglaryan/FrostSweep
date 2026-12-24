@@ -7,13 +7,17 @@
   "license": "MIT",
   "private": true,
   "scripts": {
+    "dev": "npm run build:electron && node scripts/dev.mjs",
     "dev:backend": "cd backend && python main.py --port 19542",
     "dev:frontend": "cd frontend && npx vite",
     "dev:electron": "npx tsc -p electron/tsconfig.json && npx electron .",
     "build:frontend": "cd frontend && npx vite build",
     "build:electron": "npx tsc -p electron/tsconfig.json",
     "build": "npm run build:frontend && npm run build:electron",
-    "package": "npm run build && npx electron-builder",
+    "build:backend": "cd backend && python -m PyInstaller --noconfirm --clean --onedir --name frostsweep-backend main.py",
+    "package": "npm run build && npm run build:backend && npx electron-builder --publish never",
+    "smoke": "node scripts/smoke.mjs",
+    "test:electron": "npm run build:electron && node --test electron/test/backend.test.js",
     "test:backend": "cd backend && python -m pytest tests/ -v"
   },
   "devDependencies": {
@@ -22,6 +26,7 @@
     "typescript": "^5.6.0"
   },
   "build": {
+    "beforePack": "./scripts/before-pack.js",
     "appId": "com.frostsweep.app",
     "productName": "FrostSweep",
     "directories": {
@@ -33,7 +38,7 @@
     ],
     "extraResources": [
       {
-        "from": "backend/dist/",
+        "from": "backend/dist/frostsweep-backend/",
         "to": "backend/"
       }
     ],
