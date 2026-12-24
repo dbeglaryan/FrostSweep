@@ -27,11 +27,30 @@ export interface ScanStats {
   top_5_largest: { name: string; size_mb: number }[];
 }
 
-export interface PreviewItem {
-  current_path: string;
-  destination_path: string;
+export interface PlanItem {
+  source: string;
+  target: string;
   category: string;
-  duplicate: boolean;
+  size: number;
+  renamed: boolean;
+}
+
+/** A file, or a folder kept whole, that stays where it is. */
+export interface PlanSkip {
+  source: string;
+  reason: string;
+  match: string | null;  // the identical copy, or the name that was taken
+}
+
+export interface Plan {
+  plan_id: string;
+  folder: string;
+  total: number;
+  total_size_bytes: number;
+  filtered_out: number;
+  items: PlanItem[];
+  skipped: PlanSkip[];
+  left_alone: LeftAlone;
 }
 
 export interface OrganizeResult {
@@ -40,10 +59,10 @@ export interface OrganizeResult {
   total_processed: number;
   total_moved: number;
   total_size_bytes: number;
-  already_organized: number;
   log_data: LogEntry[];
   moves: [string, string][];
   created_dirs: string[];
+  skipped: PlanSkip[];  // the plan's own rows first, then those found during the run
   errors: { file: string; error: string }[];
 }
 

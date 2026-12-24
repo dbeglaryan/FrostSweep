@@ -1,10 +1,11 @@
-import { Search, Eye, Play, Undo2, Copy } from 'lucide-react';
+import { Search, ListChecks, Undo2, Copy } from 'lucide-react';
 import type { UndoRun } from '../types';
+import { countFiles } from '../lib/plan';
 
 interface Props {
   onScan: () => void;
-  onPreview: () => void;
-  onOrganize: () => void;
+  onReview: () => void;
+  problem: string | null;
   onUndo: () => void;
   onDetectDuplicates: () => void;
   undoRun: UndoRun | null;
@@ -12,8 +13,6 @@ interface Props {
   onRecursiveChange: (v: boolean) => void;
   moveUnknown: boolean;
   onMoveUnknownChange: (v: boolean) => void;
-  dryRun: boolean;
-  onDryRunChange: (v: boolean) => void;
   dupStrategy: string;
   onDupStrategyChange: (v: string) => void;
   loading: boolean;
@@ -25,15 +24,13 @@ export default function ActionBar(props: Props) {
       <button onClick={props.onScan} disabled={props.loading} className="btn-primary flex items-center gap-1.5">
         <Search size={15} /> Scan
       </button>
-      <button onClick={props.onPreview} disabled={props.loading} className="btn-secondary flex items-center gap-1.5">
-        <Eye size={15} /> Preview
-      </button>
-      <button onClick={props.onOrganize} disabled={props.loading} className="btn-success flex items-center gap-1.5">
-        <Play size={15} /> Organize
+      <button id="review-plan" onClick={props.onReview} disabled={props.loading || props.problem !== null}
+        aria-describedby={props.problem ? 'review-problem' : undefined} className="btn-success flex items-center gap-1.5">
+        <ListChecks size={15} /> Review plan
       </button>
       <button onClick={props.onUndo} disabled={!props.undoRun || props.loading} className="btn-warning flex items-center gap-1.5"
         title={props.undoRun ? `${props.undoRun.folder}, ${new Date(props.undoRun.started).toLocaleString()}` : undefined}>
-        <Undo2 size={15} /> {props.undoRun ? `Undo ${props.undoRun.count} files` : 'Undo'}
+        <Undo2 size={15} /> {props.undoRun ? `Undo ${countFiles(props.undoRun.count)}` : 'Undo'}
       </button>
       <button onClick={props.onDetectDuplicates} disabled={props.loading} className="btn-danger flex items-center gap-1.5">
         <Copy size={15} /> Duplicates
@@ -51,21 +48,19 @@ export default function ActionBar(props: Props) {
           Also move file types that are in no category
         </label>
       )}
-      <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-        <input type="checkbox" checked={props.dryRun} onChange={e => props.onDryRunChange(e.target.checked)} className="accent-sky-500" />
-        Dry Run
-      </label>
 
       <select
+        aria-label="If a file is already there"
         value={props.dupStrategy}
         onChange={e => props.onDupStrategyChange(e.target.value)}
         className="px-2 py-1.5 rounded text-xs"
         style={{ background: 'var(--bg-input)', color: 'var(--text)', border: '1px solid var(--border)' }}
       >
-        <option value="Rename">Rename Duplicates</option>
-        <option value="Skip duplicates">Skip Duplicates</option>
-        <option value="Keep all">Keep All</option>
+        <option value="Rename">Name taken: add a number</option>
+        <option value="Skip duplicates">Leave identical copies behind</option>
       </select>
+      {/* Always on the page: a screen reader announces a live region's new text, not a new region */}
+      <span id="review-problem" role="status" className="text-xs" style={{ color: 'var(--warning)' }}>{props.problem ?? ''}</span>
     </div>
   );
 }

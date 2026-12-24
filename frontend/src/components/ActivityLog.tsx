@@ -16,11 +16,14 @@ interface Props {
 }
 
 export default function ActivityLog({ entries, onClear, onExport }: Props) {
-  const endRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
 
+  // Move the log box only, never the page, and only when the reader is at its end.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [entries.length]);
+    const box = boxRef.current;
+    if (box && atEnd.current) box.scrollTop = box.scrollHeight;
+  }, [entries]);
 
   return (
     <div className="flex flex-col" style={{ minHeight: 0 }}>
@@ -38,6 +41,11 @@ export default function ActivityLog({ entries, onClear, onExport }: Props) {
         </div>
       </div>
       <div
+        ref={boxRef}
+        onScroll={e => {
+          const box = e.currentTarget;
+          atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
+        }}
         className="flex-1 overflow-y-auto rounded-lg p-3 font-mono text-xs leading-relaxed"
         style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)', minHeight: '120px', maxHeight: '300px' }}
       >
@@ -50,7 +58,6 @@ export default function ActivityLog({ entries, onClear, onExport }: Props) {
             <span style={{ color: LEVEL_COLORS[e.level] || 'var(--text)' }}>{e.message}</span>
           </div>
         ))}
-        <div ref={endRef} />
       </div>
     </div>
   );

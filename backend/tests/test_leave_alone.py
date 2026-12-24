@@ -60,6 +60,7 @@ def client(tmp_path, out, monkeypatch):
     monkeypatch.setattr(app_module, '_recent_path', str(tmp_path / 'recent.json'))
     monkeypatch.setattr(app_module, '_app_config', config)
     monkeypatch.setattr(app_module, '_recent_folders', [])
+    monkeypatch.setattr(app_module, '_plan', None)
     # A run that writes relative to the working folder must be visible to the test.
     cwd = tmp_path / 'cwd'
     cwd.mkdir()
@@ -171,7 +172,7 @@ def test_preview_leaves_out_unknown_types_exactly_as_the_run_does(client, tmp_pa
     assert r['total'] == 0 and r['left_alone']['counts'] == {'unknown type': 2}
     r = client.post('/api/preview', json={**body, 'move_unknown': True}).json()
     assert r['left_alone']['counts'] == {}
-    planned = sorted(p['current_path'] for p in r['preview'])
+    planned = sorted(p['source'] for p in r['items'])
     moved = sorted(m[0] for m in organize(client, src, recursive=True, move_unknown=True)['moves'])
     assert planned == moved and len(moved) == 2
 

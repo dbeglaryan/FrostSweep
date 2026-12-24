@@ -22,6 +22,7 @@ def reset_state(tmp_path):
     for key in [k for k in app_module._app_config if k.endswith('_location')]:
         app_module._app_config[key] = str(tmp_path / 'sorted' / key)
     app_module._recent_folders = []
+    app_module._plan = None
     yield
 
 

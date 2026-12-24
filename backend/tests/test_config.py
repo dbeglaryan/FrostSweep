@@ -14,12 +14,13 @@ def test_load_config_defaults(tmp_path):
     assert '.pdf' in config['documents']
 
 
-def test_load_config_merges(tmp_path):
+def test_load_config_keeps_saved_categories_only(tmp_path):
     path = tmp_path / "cfg.json"
     path.write_text(json.dumps({"documents": [".md"]}))
     config = load_config(str(path))
+    assert get_categories(config) == ["documents", "other_files"]
     assert config["documents"] == [".md"]
-    assert "image" in config
+    assert config["documents_location"] and config["other_files_location"]
 
 
 def test_load_config_malformed(tmp_path):

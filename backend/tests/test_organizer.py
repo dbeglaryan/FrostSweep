@@ -98,7 +98,7 @@ def test_organize_skip_duplicates(tmp_path):
     sub = src / "sub"
     sub.mkdir()
     (src / "file.txt").write_text("a")
-    (sub / "file.txt").write_text("b")
+    (sub / "file.txt").write_text("a")
     dest = tmp_path / "dest"
     config = {'documents': ['.txt'], 'documents_location': str(dest), 'other_files': [], 'other_files_location': str(tmp_path / 'other')}
     cats = get_categories(config)
@@ -106,6 +106,18 @@ def test_organize_skip_duplicates(tmp_path):
     result = organize_files(files, config, cats, dup_strategy="Skip duplicates")
     moved = list(dest.iterdir()) if dest.exists() else []
     assert len(moved) == 1
+
+
+def test_preview_names_are_the_real_names(tmp_path):
+    src = tmp_path / "src"
+    for i in range(3):
+        (src / str(i)).mkdir(parents=True)
+        (src / str(i) / "r.pdf").write_text(str(i))
+    config = {'documents': ['.pdf'], 'documents_location': str(tmp_path / 'dest'), 'other_files': [], 'other_files_location': str(tmp_path / 'other')}
+    files = iter_files(str(src), recursive=True)
+    preview = build_preview(files, config, _cats(config))
+    result = organize_files(files, config, _cats(config))
+    assert [(p['current_path'], p['destination_path']) for p in preview] == result['moves']
 
 
 def test_organize_creates_dest(tmp_path):

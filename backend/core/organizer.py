@@ -1,13 +1,16 @@
-"""File organization: matching, preview, organize, undo."""
+"""File organization: matching, planning, carrying out a plan, undo."""
 
 from __future__ import annotations
 
 import logging
 import os
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from . import journal
+from . import duplicates, journal, safety
 from .config import ConfigDict, destination_problems
 from .mover import PART_PREFIX, explain, real_location, remove_empty_dirs, safe_move
 from .scanner import file_ext, known_extensions
@@ -22,6 +25,27 @@ class DestinationError(ValueError):
 ProgressCallback = Callable[[int, int, str], None] | None
 
 MAX_NAME_TRIES = 100
+
+# What to do when a file of the same name is already there. Any other value is refused.
+RENAME = "Rename"
+SKIP_IDENTICAL = "Skip duplicates"
+
+ALREADY_THERE = "Already in the right folder"
+NAME_TAKEN = "Its new name was taken after the plan was made"
+
+# How each reason of the scan reads in the plan. A folder kept whole is one row.
+_LEFT_ALONE = {
+    'project': "Project folder, kept whole",
+    'app': "App folder, kept whole",
+    'link': "Link",
+    'system': "System, program or app data folder",
+    'hidden': "Hidden",
+    'unfinished': "Unfinished download",
+    'cloud-only': "Cloud-only file",
+    'unreadable': "Could not be read",
+    'special': "Special file",
+    'unknown type': "Type in no category",
+}
 
 
 def match_category_and_destination(
@@ -40,7 +64,7 @@ def match_category_and_destination(
             if category == "other_files":
                 subfolder = file_extension.lstrip(".").upper() or "UNKNOWN"
                 destination = os.path.join(
-                    config.get("other_files_location", os.path.expanduser('~/Downloads/Other')),
+                    config.get("other_files_location") or os.path.expanduser('~/Downloads/Other'),
                     subfolder
                 )
             else:
@@ -50,13 +74,14 @@ def match_category_and_destination(
     if not matched:
         subfolder = file_extension.lstrip(".").upper() if file_extension else "UNKNOWN"
         destination = os.path.join(
-            config.get("other_files_location", os.path.expanduser('~/Downloads/Other')),
+            config.get("other_files_location") or os.path.expanduser('~/Downloads/Other'),
             subfolder
         )
     return destination, category_tag
 
 
-def _check_destinations(config: ConfigDict) -> None:
+def check_destinations(config: ConfigDict) -> None:
+    """Raise DestinationError, naming every category, if a saved destination is not safe to use."""
     problems = destination_problems(config)
     if problems:
         raise DestinationError(' '.join(problems))
@@ -76,7 +101,7 @@ def _missing_dirs(path: str) -> list[str]:
 
 
 def _free_path(folder: str, base: str, taken: dict[str, int]) -> str:
-    """A path in folder that is free on disk and not promised to another file in this plan.
+    """A path in folder that is free on disk and not promised to another file. Undo uses it.
 
     taken maps a promised path to the next suffix to try for that name.
     """
@@ -93,148 +118,218 @@ def _free_path(folder: str, base: str, taken: dict[str, int]) -> str:
             return path
 
 
-def _same_folder(a: str, b: str) -> bool:
+@dataclass(frozen=True)
+class PlanItem:
+    source: str
+    target: str
+    category: str
+    size: int
+    mtime_ns: int
+    renamed: bool
+
+
+@dataclass(frozen=True)
+class PlanSkip:
+    source: str
+    reason: str
+    match: str | None = None
+
+
+@dataclass(frozen=True)
+class Plan:
+    items: list[PlanItem]
+    skipped: list[PlanSkip]
+
+
+def _name_key(name: str) -> str:
+    """Two names with one key may be one file on Windows or macOS."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
+def _folder_id(path: str) -> tuple[int, int] | str | None:
+    """Which folder path is, however it is spelled or reached. None if it is not there."""
     try:
-        return os.path.samefile(a, b)
+        st = os.stat(path)
     except OSError:
-        return False  # the destination does not exist yet
+        return None
+    if st.st_ino:
+        return st.st_dev, st.st_ino
+    return real_location(path)  # some network drives give no file numbers
 
 
-def plan_moves(
-    files: list[str],
-    config: ConfigDict,
-    categories: list[str],
-    dup_strategy: str = "Rename",
-) -> dict[str, Any]:
-    """Decide every move without touching the disk. Preview, dry run and the real run share this."""
-    _check_destinations(config)  # one bad destination stops the whole run before it starts
-    known = known_extensions(config)
-    items: list[dict[str, Any]] = []
-    errors: list[dict[str, str]] = []
-    in_place = 0
-    seen_names: set[str] = set()
-    taken: dict[str, int] = {}
-    for fp in files:
-        base = os.path.basename(fp)
-        if base.startswith(PART_PREFIX):
-            continue
+class _Destination:
+    """What one destination folder holds now, plus the names this plan has already given out."""
+
+    def __init__(self, path: str) -> None:
+        self.folder_id = _folder_id(path)
+        self._entries: list[os.DirEntry[str]] = []
         try:
-            destination, category = match_category_and_destination(
-                file_ext(fp, known), config, categories)
-            if not destination:
-                continue
-            if _same_folder(os.path.dirname(fp), destination):
-                in_place += 1
-                continue
-            is_dup = base in seen_names
-            if is_dup and dup_strategy == "Skip duplicates":
-                continue
-            seen_names.add(base)
-            items.append({
-                'src': os.path.abspath(fp),
-                'dst': os.path.abspath(_free_path(destination, base, taken)),
-                'category': category,
-                'duplicate': is_dup,
-            })
-        except Exception as e:
-            logger.error(f"Error planning {fp}: {e}")
-            errors.append({'file': base, 'error': explain(e)})
-    return {'items': items, 'errors': errors, 'in_place': in_place, 'taken': taken}
+            with os.scandir(path) as entries:
+                self._entries = list(entries)
+        except FileNotFoundError:
+            pass  # made when the first file moves in
+        self.taken = {_name_key(entry.name) for entry in self._entries}
+        self._next: dict[str, int] = {}
+        self._by_size: dict[int, list[str]] | None = None
 
+    def reserve(self, base: str) -> str:
+        """Give out a free name. Case is ignored so the plan is the same on every platform."""
+        name = base
+        if _name_key(name) in self.taken:
+            root, ext = os.path.splitext(base)
+            count = self._next.get(_name_key(base), 1)
+            while _name_key(f"{root}_{count}{ext}") in self.taken:
+                count += 1
+            self._next[_name_key(base)] = count + 1
+            name = f"{root}_{count}{ext}"
+        self.taken.add(_name_key(name))
+        return name
 
-def build_preview(
-    files: list[str],
-    config: ConfigDict,
-    categories: list[str],
-    dup_strategy: str = "Rename",
-) -> list[dict[str, Any]]:
-    files = [f for f in files if os.path.isfile(f)]
-    return [
-        {
-            'current_path': i['src'],
-            'destination_path': i['dst'],
-            'category': i['category'],
-            'duplicate': i['duplicate'],
-        }
-        for i in plan_moves(files, config, categories, dup_strategy)['items']
-    ]
+    def files_of_size(self, size: int) -> list[str]:
+        """Files of this size that are here now or that this plan sends here.
 
-
-def organize_files(
-    files: list[str],
-    config: ConfigDict,
-    categories: list[str],
-    dup_strategy: str = "Rename",
-    dry_run: bool = False,
-    progress_callback: ProgressCallback = None,
-    journal_dir: str | None = None,
-    folder: str = "",
-) -> dict[str, Any]:
-    """Move files. With journal_dir, raises OSError before the first move if the journal
-    cannot be written."""
-    only_files = [f for f in files if os.path.isfile(f)]
-    plan = plan_moves(only_files, config, categories, dup_strategy)
-    items: list[dict[str, Any]] = plan['items']
-    errors: list[dict[str, str]] = plan['errors']
-    log_data: list[dict[str, Any]] = []
-    total_size = 0
-
-    run = journal.Run()
-    run.items = dict(enumerate(items))
-    if journal_dir and items and not dry_run:
-        run = journal.start(journal_dir, folder, items)
-    try:
-        for n, item in enumerate(items):
-            if progress_callback:
-                progress_callback(n + 1, len(items), os.path.basename(item['src']))
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            new_path = item['dst']
-            if not dry_run:
+        Only files the scan would move count. A link may lead to the only real copy, and
+        reading a cloud-only file downloads it.
+        """
+        if self._by_size is None:
+            self._by_size = {}
+            siblings = frozenset(entry.name.lower() for entry in self._entries)
+            for entry in self._entries:
                 try:
-                    new_path = _move_item(run, n, item, plan['taken'])
-                except Exception as e:
-                    logger.error(f"Error moving {item['src']}: {e}")
-                    errors.append({'file': os.path.basename(item['src']), 'error': explain(e)})
-                    run.finish(n, 'failed', run.items[n]['dst'])
-                    continue
-                run.finish(n, 'moved', time=now)
-                try:
-                    total_size += os.path.getsize(new_path)
+                    # On Windows this uses data the listing already returned, which is also
+                    # the only place RECALL_ON_OPEN is reported.
+                    st = entry.stat(follow_symlinks=False)
                 except OSError:
-                    pass
-            log_data.append({
-                'time': now,
-                'original_path': item['src'],
-                'new_path': new_path,
-                'category': item['category'],
-                'dry_run': dry_run,
-            })
-    finally:
-        run.close()
-
-    created = run.made_dirs()
-    if errors:
-        # A move that failed may have left one empty.
-        created = remove_empty_dirs(created, run.made_at())
-
-    moves = [] if dry_run else [(e['original_path'], e['new_path']) for e in log_data]
-    return {
-        'dry_run': dry_run,
-        'total_processed': len(only_files),
-        'total_moved': len(moves),
-        'total_size_bytes': total_size,
-        'already_organized': plan['in_place'],
-        'log_data': log_data,
-        'moves': moves,
-        'created_dirs': created,
-        'errors': errors,
-    }
+                    continue
+                if safety.is_link(entry, st) or safety.file_skip_reason(entry.name, st, siblings):
+                    continue
+                self._by_size.setdefault(st.st_size, []).append(entry.path)
+        return self._by_size.setdefault(size, [])
 
 
-def _move_item(run: journal.Run, n: int, item: dict[str, Any], taken: dict[str, int]) -> str:
-    dst: str = item['dst']
-    destination = os.path.dirname(dst)
-    made = _missing_dirs(destination)
+def left_alone_rows(entries: Iterable[dict[str, str]]) -> list[PlanSkip]:
+    """The scan's list of what it left alone, as rows of the plan."""
+    rows: list[PlanSkip] = []
+    for entry in entries:
+        reason = _LEFT_ALONE.get(entry['reason'], entry['reason'])
+        if entry.get('detail'):
+            reason = f"{reason} ({entry['detail']})"
+        rows.append(PlanSkip(entry['path'], reason))
+    return rows
+
+
+def build_plan(
+    files: list[str],
+    config: ConfigDict,
+    categories: list[str],
+    dup_strategy: str = RENAME,
+    left_alone: Iterable[dict[str, str]] = (),
+) -> Plan:
+    """Decide the fate of every file. Moves nothing.
+
+    Every file ends up in items or in skipped, except one that is gone by now. left_alone is
+    what the scan did not return, in the scan's own form; it is added to skipped, so the plan
+    also lists those. Raises DestinationError first if a saved destination is not safe to use.
+    """
+    check_destinations(config)  # one bad destination stops the whole run before it starts
+    known = known_extensions(config)
+    items: list[PlanItem] = []
+    skipped: list[PlanSkip] = []
+    destinations: dict[str, _Destination] = {}
+    source_folders: dict[str, tuple[int, int] | str | None] = {}
+    hashes: dict[str, str | None] = {}
+    promised: dict[str, str] = {}  # source to target, for the files this plan moves
+
+    def digest(path: str) -> str | None:
+        if path not in hashes:
+            hashes[path] = duplicates.file_hash(path)
+        return hashes[path]
+
+    def plan_one(fp: str, source: str) -> None:
+        if not os.path.isfile(fp):
+            return
+        if os.path.basename(source).startswith(PART_PREFIX):
+            skipped.append(PlanSkip(source, "A scratch copy of FrostSweep"))
+            return
+        folder, category = match_category_and_destination(file_ext(fp, known), config, categories)
+        if not isinstance(folder, str) or not folder.strip():
+            skipped.append(PlanSkip(source, f"Category '{category}' has no destination folder"))
+            return
+        # The plan shows where a file really goes, so it holds full paths only.
+        folder = os.path.abspath(os.path.expanduser(folder))
+        try:
+            st = os.stat(fp)
+        except OSError as e:
+            skipped.append(PlanSkip(source, f"Cannot be read: {e.strerror or e}"))
+            return
+        key = os.path.normcase(folder)
+        if key not in destinations:
+            try:
+                destinations[key] = _Destination(folder)
+            except OSError as e:
+                skipped.append(PlanSkip(
+                    source, f"Its destination folder cannot be used: {e.strerror or e}"))
+                return
+        dest = destinations[key]
+
+        # Compared by device and file number, so case and links do not matter.
+        parent = os.path.dirname(source)
+        if parent not in source_folders:
+            source_folders[parent] = _folder_id(parent)
+        if dest.folder_id is not None and dest.folder_id == source_folders[parent]:
+            skipped.append(PlanSkip(source, ALREADY_THERE))
+            return
+
+        # Empty files are all equal, which says nothing, so they are never treated as copies.
+        # A link is never a copy either: it may lead to the only real file.
+        if dup_strategy == SKIP_IDENTICAL and st.st_size > 0 and not os.path.islink(source):
+            same_size = dest.files_of_size(st.st_size)
+            own = digest(source) if same_size else None
+            match = next((c for c in same_size if own is not None and digest(c) == own), None)
+            if match is not None:
+                # A copy this plan moves is named where it will be, which is where to look for it.
+                skipped.append(PlanSkip(
+                    source, "Identical copy", os.path.normpath(promised.get(match, match))))
+                return
+            same_size.append(source)
+
+        base = os.path.basename(source)
+        name = dest.reserve(base)
+        target = os.path.join(folder, name)
+        promised[source] = target
+        items.append(PlanItem(
+            source=source, target=target, category=category,
+            size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != base,
+        ))
+
+    for fp in files:
+        source = os.path.abspath(fp)  # the journal needs full paths whatever the working folder is
+        try:
+            plan_one(fp, source)
+        except Exception as e:  # one odd file or setting must not stop the plan
+            logger.error(f"Error planning {fp}: {e}")
+            skipped.append(PlanSkip(source, f"Could not be planned: {explain(e)}"))
+    return Plan(items, skipped + left_alone_rows(left_alone))
+
+
+def _why_not_now(item: PlanItem) -> str | None:
+    """Why this item can no longer be carried out as planned, or None if it can."""
+    try:
+        st = os.stat(item.source)
+    except FileNotFoundError:
+        return "No longer there"
+    if (st.st_size, st.st_mtime_ns) != (item.size, item.mtime_ns):
+        return "Changed after the plan was made"
+    return None
+
+
+def _late_skip(item: PlanItem, reason: str) -> PlanSkip:
+    """A row for a file that no longer fits the plan. A taken name is named, as a copy is."""
+    return PlanSkip(item.source, reason, item.target if reason == NAME_TAKEN else None)
+
+
+def _make_folder(run: journal.Run, n: int, folder: str) -> None:
+    made = _missing_dirs(folder)
     if made:
         try:
             # On disk before the folders exist, so Undo can remove them even after a crash.
@@ -243,18 +338,158 @@ def _move_item(run: journal.Run, n: int, item: dict[str, Any], taken: dict[str, 
         except (OSError, ValueError) as e:
             # Not a reason to stop: losing this record only leaves empty folders after Undo.
             logger.error(f"Could not record the new folders for Undo: {e}")
-    os.makedirs(destination, exist_ok=True)
-    for _ in range(MAX_NAME_TRIES):
+    os.makedirs(folder, exist_ok=True)
+
+
+def execute_plan(
+    plan: Plan,
+    progress_callback: ProgressCallback = None,
+    journal_dir: str | None = None,
+    folder: str = "",
+) -> dict[str, Any]:
+    """Carry out a plan exactly. It never picks another name or folder: the user approved these.
+
+    A file that no longer fits the plan is left where it is and reported. With journal_dir,
+    raises OSError before the first move if the undo record cannot be written.
+    """
+    # A journal line claims its name for this run: after a crash, recovery takes a file found at
+    # that name for one the run moved, so Undo would move it, and on macOS and Linux an empty one
+    # would be deleted. The plan may have waited on screen for a long time, so only what can
+    # still be carried out now is written down.
+    late: list[PlanSkip] = []
+    todo: list[PlanItem] = []
+    for item in plan.items:
         try:
-            safe_move(item['src'], dst, run.part(n, dst),
-                      lambda: run.mark(n, 'plan', sync=True, copied=True))
-            return dst
-        except FileExistsError:
-            # Someone took the name after we planned it. The new name must be on disk before
-            # the move, or recovery could mistake the other program's file for ours.
-            dst = _free_path(destination, os.path.basename(item['src']), taken)
-            run.mark(n, 'plan', sync=True, dst=dst)
-    raise OSError(f"could not find a free name in {destination}")
+            reason = _why_not_now(item) or (NAME_TAKEN if os.path.lexists(item.target) else None)
+        except (OSError, ValueError):
+            reason = None  # the move below tries it and reports why it failed
+        if reason is None:
+            todo.append(item)
+        else:
+            late.append(_late_skip(item, reason))
+    entries = [{'src': i.source, 'dst': i.target, 'category': i.category} for i in todo]
+    run = journal.Run()
+    run.items = {n: {'s': 'plan', **entry} for n, entry in enumerate(entries)}
+    if journal_dir and entries:
+        run = journal.start(journal_dir, folder, entries)
+    log_data: list[dict[str, Any]] = []
+    moves: list[tuple[str, str]] = []
+    errors: list[dict[str, str]] = []
+    total_size = 0
+    try:
+        for n, item in enumerate(todo):
+            base = os.path.basename(item.source)
+            if progress_callback:
+                progress_callback(n + 1, len(todo), base)
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                reason = _why_not_now(item)
+                if reason is None:
+                    _make_folder(run, n, os.path.dirname(item.target))
+                    if os.path.lexists(item.target):
+                        reason = NAME_TAKEN
+                    else:
+                        try:
+                            safe_move(item.source, item.target, run.part(n, item.target),
+                                      lambda: run.mark(n, 'plan', sync=True, copied=True))
+                        except FileExistsError:
+                            reason = NAME_TAKEN  # taken between the check and the move
+            except Exception as e:
+                logger.error(f"Error moving {item.source}: {e}")
+                errors.append({'file': base, 'error': explain(e)})
+                run.finish(n, 'failed', item.target)
+                continue
+            if reason is not None:
+                late.append(_late_skip(item, reason))
+                # On disk at once: lost to a power cut, this line would leave the item planned,
+                # and recovery could take a file at its name for one the run moved.
+                run.finish(n, 'failed', item.target, sync=True)
+                continue
+            run.finish(n, 'moved', time=now)
+            moves.append((item.source, item.target))
+            log_data.append(_log_entry(item, now, dry_run=False))
+            total_size += item.size
+    finally:
+        run.close()
+
+    created = run.made_dirs()
+    if errors or late:
+        # A file that did not move may have left a new folder empty.
+        created = remove_empty_dirs(created, run.made_at())
+    return {
+        'dry_run': False,
+        'total_processed': len(plan.items) + len(plan.skipped),
+        'total_moved': len(moves),
+        'total_size_bytes': total_size,
+        'log_data': log_data,
+        'moves': moves,
+        'created_dirs': created,
+        # The plan's own rows first, then the ones found during the run. The UI relies on it.
+        'skipped': [asdict(s) for s in [*plan.skipped, *late]],
+        'errors': errors,
+    }
+
+
+def _log_entry(item: PlanItem, time: str, dry_run: bool) -> dict[str, Any]:
+    return {
+        'time': time,
+        'original_path': item.source,
+        'new_path': item.target,
+        'category': item.category,
+        'dry_run': dry_run,
+    }
+
+
+def build_preview(
+    files: list[str],
+    config: ConfigDict,
+    categories: list[str],
+    dup_strategy: str = RENAME,
+) -> list[dict[str, Any]]:
+    """The plan in the shape of the old preview."""
+    return [{
+        'current_path': item.source,
+        'destination_path': item.target,
+        'category': item.category,
+        'duplicate': item.renamed,
+    } for item in build_plan(files, config, categories, dup_strategy).items]
+
+
+def organize_files(
+    files: list[str],
+    config: ConfigDict,
+    categories: list[str],
+    dup_strategy: str = RENAME,
+    dry_run: bool = False,
+    progress_callback: ProgressCallback = None,
+    journal_dir: str | None = None,
+    folder: str = "",
+    left_alone: Iterable[dict[str, str]] = (),
+) -> dict[str, Any]:
+    """Plan and, unless dry_run, carry out in one call. The UI does not use this: it approves a plan.
+
+    With journal_dir, raises OSError before the first move if the journal cannot be written.
+    """
+    plan = build_plan(files, config, categories, dup_strategy, left_alone)
+    if dry_run:
+        return dry_run_result(plan)
+    return execute_plan(plan, progress_callback, journal_dir, folder)
+
+
+def dry_run_result(plan: Plan) -> dict[str, Any]:
+    """The plan in the shape of a run's result. Moves nothing."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return {
+        'dry_run': True,
+        'total_processed': len(plan.items) + len(plan.skipped),
+        'total_moved': 0,
+        'total_size_bytes': 0,
+        'log_data': [_log_entry(item, now, dry_run=True) for item in plan.items],
+        'moves': [],
+        'created_dirs': [],
+        'skipped': [asdict(s) for s in plan.skipped],
+        'errors': [],
+    }
 
 
 def undo_run(run: journal.Run) -> dict[str, Any]:

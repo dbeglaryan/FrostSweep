@@ -114,13 +114,19 @@ def test_undo_of_an_open_file_can_be_retried(api, src, tmp_path):
     assert _tree(src) == {"a.pdf": "a.pdf", "b.pdf": "b.pdf"}
 
 
-def test_one_bad_category_does_not_lose_the_rest_of_the_run(api, src):
-    app_module._app_config['other_files_location'] = None
+def test_one_bad_category_does_not_lose_the_rest_of_the_run(api, src, tmp_path):
+    # A file where the PDF folder should be. A missing or blank destination stops the whole run
+    # before it starts (FS-T3), and a blank catch-all gets its default folder (FS-T4).
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "PDF").write_text("not a folder")
     (src / "a.pdf").write_text("a")
     (src / "b.xyz").write_text("b")
     result = _organize(api, src)
-    assert (result["total_moved"], len(result["errors"])) == (1, 1)
+    assert (result["total_moved"], result["errors"]) == (1, [])
+    assert [(os.path.basename(s["source"]), s["reason"].split(":")[0]) for s in result["skipped"]] == [
+        ("a.pdf", "Its destination folder cannot be used")]
     assert _undo(api)["success"] == 1
+    assert _tree(src) == {"a.pdf": "a", "b.xyz": "b"}
 
 
 def test_two_runs_can_be_undone_newest_first(api, src):
@@ -244,10 +250,13 @@ def test_a_name_taken_at_the_last_moment_is_not_replaced(api, src, tmp_path, mon
         monkeypatch.setattr(os, name, move)
     if os.name != 'nt':
         pytest.skip("on POSIX the name is already claimed here; see test_mover")
-    _organize(api, src)
-    assert _tree(tmp_path / "out") == {"PDF/a.pdf": "rival", "PDF/a_1.pdf": "mine"}
-    assert _undo(api)["success"] == 1
-    assert _tree(tmp_path) .get("src/a.pdf") == "mine"
+    result = _organize(api, src)
+    # The approved name is gone, so the file stays: no other name is picked (FS-T4).
+    assert [(s["reason"], s["match"]) for s in result["skipped"]] == [
+        ("Its new name was taken after the plan was made", str(rival))]
+    assert _tree(tmp_path / "out") == {"PDF/a.pdf": "rival"}
+    assert _tree(src) == {"a.pdf": "mine"}
+    assert _undo(api)["success"] == 0
     assert _tree(tmp_path / "out") == {"PDF/a.pdf": "rival"}
 
 
@@ -283,7 +292,8 @@ def test_a_second_recursive_run_renames_nothing(api, tmp_path):
         body = {"folder": str(downloads), "recursive": True, "move_unknown": True}
         assert api.post("/api/preview", json=body).json()["total"] == 0
         result = _organize(api, downloads, recursive=True, move_unknown=True)
-        assert (result["total_moved"], result["already_organized"]) == (0, 2)
+        in_place = [s for s in result["skipped"] if s["reason"] == "Already in the right folder"]
+        assert (result["total_moved"], len(in_place)) == (0, 2)
         assert _tree(downloads) == tidy
 
 
@@ -292,7 +302,7 @@ def test_preview_shows_the_names_the_run_uses(api, tmp_path, src):
         (src / d).mkdir()
         (src / d / "same.pdf").write_text(d)
     body = {"folder": str(src), "recursive": True}
-    planned = [(p["current_path"], p["destination_path"]) for p in api.post("/api/preview", json=body).json()["preview"]]
+    planned = [(p["source"], p["target"]) for p in api.post("/api/preview", json=body).json()["items"]]
     assert [tuple(m) for m in _organize(api, src, recursive=True)["moves"]] == planned
     assert len({dst for _, dst in planned}) == 2
 

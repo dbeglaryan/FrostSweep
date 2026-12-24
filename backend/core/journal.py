@@ -66,13 +66,14 @@ class Run:
         self.items.setdefault(n, {}).update(fields, s=state)
         self._append([{'n': n, 's': state, **fields}], sync)
 
-    def finish(self, n: int, state: str, target: str | None = None, **fields: Any) -> None:
+    def finish(self, n: int, state: str, target: str | None = None, sync: bool = False,
+               **fields: Any) -> None:
         """Record an outcome. If the write fails, recovery works it out from the disk."""
         part = self.part(n, target) if target else ''
         if part and os.path.lexists(part):
             fields['part'] = part
         try:
-            self.mark(n, state, **fields)
+            self.mark(n, state, sync, **fields)
         except OSError as e:
             logger.error(f"Undo journal write failed: {e}")
 

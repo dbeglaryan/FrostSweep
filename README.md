@@ -6,13 +6,12 @@ A cross-platform file organizer that scans, categorizes, and moves files into or
 
 - **Smart Scanning** — Scan any folder to discover file types, with optional subdirectory recursion
 - **Category System** — Define custom categories with extension rules and destination folders
-- **Preview Mode** — See exactly what will happen before any files move
-- **Dry Run** — Simulate organization without touching files
+- **Review before moving** — **Review plan** lists every file that will move, with its new name and folder, and every file that stays and why. Nothing moves until you click **Move**, and the run does exactly what the plan says: a file that changed, or whose new name was taken in the meantime, stays where it is and is reported
 - **Undo** — Reverse the last organization with one click, also after a restart. Undo never replaces a newer file: it keeps both. Folders the run created are removed once they are empty
 - **Leaves alone what must not move** — Recognised projects (a folder that holds `.git`, `package.json`, `pyproject.toml` or a similar file), app bundles, and program folders with the `.exe` and `.dll` side by side stay whole. Links, hidden items, unfinished downloads and cloud-only files stay where they are. The activity log says what was left alone and why
 - **Protected folders** — System, program and app data folders are refused as a source and as a destination, and skipped inside a subfolder run. A destination must be a full path. [docs/USAGE.md](docs/USAGE.md#what-frostsweep-leaves-alone) lists these rules and what they do not cover
 - **Duplicate Detection** — Find files with identical names or content (MD5 hash)
-- **Filters** — Filter by file size, modification date, extension whitelist/blacklist
+- **Filters** — Filter by file size, modification date, and extensions to include only or to leave out
 - **Statistics** — View file counts, sizes, and category breakdowns after scanning
 - **Dark/Light Theme** — Modern UI with theme toggle
 - **Cross-Platform** — Windows, macOS, and Linux
@@ -22,7 +21,7 @@ A cross-platform file organizer that scans, categorizes, and moves files into or
 ### Prerequisites
 
 - Python 3.10+
-- Node.js 22.12+
+- Node.js 22.18+ (the frontend unit tests read TypeScript directly)
 - npm
 
 ### Development Setup
@@ -70,6 +69,8 @@ To work in a browser instead, run `npm run dev:backend` and `npm run dev:fronten
 
 The files are `frostsweep_config.json` and `recent_folders.json`. To move settings, close the app and copy them.
 
+`frostsweep_config.json` holds the whole list of categories, so a category you delete stays deleted after a restart. A file you write by hand is used as it is: categories it does not list are not added. Without any categories in it, the defaults are used.
+
 ### Running Tests
 
 ```bash
@@ -78,6 +79,9 @@ cd backend && python -m pytest tests/ -v
 
 # Desktop shell tests
 npm run test:electron
+
+# Frontend unit tests
+cd frontend && npm test
 
 # Frontend type check and build
 cd frontend && npm run build
@@ -105,8 +109,8 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | GET | `/api/config` | Get configuration and categories |
 | PUT | `/api/config` | Update configuration |
 | POST | `/api/scan` | Scan a directory |
-| POST | `/api/preview` | Preview file organization |
-| POST | `/api/organize` | Execute file organization |
+| POST | `/api/preview` | Make a plan. Nothing moves |
+| POST | `/api/organize` | Carry out a plan by its id, or plan a folder and move in one step |
 | GET | `/api/undo` | What Undo would restore now |
 | POST | `/api/undo` | Undo the latest run that still has moved files |
 | POST | `/api/duplicates` | Detect duplicate files |
@@ -115,7 +119,11 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | POST | `/api/export-log` | Export operation log to CSV |
 | GET | `/api/recent-folders` | Get recently used folders |
 
-Scan, preview, organize and duplicates also return `left_alone`: a count per reason, the total, and up to 200 of the files and folders left alone, folders first and kept projects and apps at the top. Organize also returns `created_dirs`, the folders the run made. Preview and organize take `move_unknown`: `true` or `false` decides whether file types that are in no category move, and `null` (the default) moves them in a run on one folder only. A folder that may not be organized gives 403. A destination that is not a full path, or is in a protected folder, gives 400 when it is saved. If an older settings file has one, preview and organize give 400 and nothing moves.
+`/api/preview` returns a plan: `plan_id`, `folder`, `total`, `total_size_bytes`, `filtered_out` (files the filters left out), `items` and `skipped`. Each item has `source`, `target`, `category`, `size` and `renamed`. Each skipped row has `source`, `reason` and `match`, which names the identical copy for "Identical copy" and is `null` on every other row of the plan. What the scan left alone is in `skipped` too, and a folder kept whole is one row. If the categories change while the plan is being made, it gives 409 and no plan is kept. Older versions answered with a `preview` list of `current_path`, `destination_path` and `duplicate`, so a script that reads this answer must change.
+
+Send `{"plan_id": "..."}` to `/api/organize` to carry out that plan. Only the newest plan can run, and only once. An older id, or a plan made before the categories changed, gives 409 "This plan is out of date". The run never picks another name or folder: a file that changed, is gone, or whose new name was taken after the plan was made stays where it is. The result lists it in `skipped`, after the plan's own rows. A row for a name taken after the plan was made has the taken path in `match`. A file already in its destination folder is a row of `skipped` too, "Already in the right folder", where older versions only counted it in `already_organized`. A destination that became unsafe after the plan was made gives 400, and nothing moves. With `folder` instead of `plan_id`, `/api/organize` plans and moves in one step, and with `dry_run` it only returns that plan, as `log_data`. `plan_id` and `dry_run` together give 400. `dup_strategy` is `"Rename"` (a taken name gets a number, the default) or `"Skip duplicates"` (a file whose copy with the same content is already there stays where it is). Any other value gives 422.
+
+Scan, preview, organize and duplicates also return `left_alone`: a count per reason, the total, and up to 200 of the files and folders left alone, folders first and kept projects and apps at the top. Organize also returns `created_dirs`, the folders the run made. Preview and organize take `move_unknown`: `true` or `false` decides whether file types that are in no category move, and `null` (the default) moves them in a run on one folder only. A blank folder gives 400, and a folder that may not be organized gives 403. A destination that is not a full path, or is in a protected folder, gives 400 when it is saved, and a blank one is checked as the default folder it stands for. If an older settings file has one, preview and organize give 400 and nothing moves. A category name that holds `/`, `\` or `:`, or is only dots, gives 400, and so does any save while an older settings file holds one. In `PUT /api/config`, each category's `name` must be text, `destination` text or `null`, and `extensions` a list of text, or it gives 422.
 
 ## Project Structure
 

@@ -21,19 +21,19 @@
   1. `Scanning 2,847 files across 14 extensions...`
   2. `Moving report.pdf → ~/Documents/PDF/`
   3. `Detected 23 duplicate files by content hash`
-  4. `Preview: 156 files would be organized into 7 categories`
+  4. `Plan ready: 156 files to move, 4 to leave`
   5. `Undo complete — 89 files restored to original locations`
   6. `Filtering by size > 10MB, modified after 2024-01-01`
   7. `Category "3D Models" created → .obj, .fbx, .blend`
-  8. `Dry run complete: 341 files analyzed, 0 moved`
+  8. `Moved 156 files, left 4, failed 0`
 
-- **Tagline:** Scan, categorize, and organize files into clean folder structures. Preview before you move. Undo when you need to. Built with React, Electron, and Python.
+- **Tagline:** Scan, categorize, and organize files into clean folder structures. Review the plan before anything moves. Undo when you need to. Built with React, Electron, and Python.
 
 - **Stats bar:**
   - `4,800+` Lines of Code
   - `12` API Endpoints
   - `62` Tests Passing
-  - `11` UI Components
+  - `13` UI Components
   - `3` Platforms Supported
   - `5` Core Modules
 
@@ -53,13 +53,13 @@
 |---|-------------|-------------|------|
 | 1 | **Smart File Scanning** | Scans any folder to discover all file types, computing total counts, sizes, and per-category breakdowns in a single pass. Supports recursive subdirectory traversal. | ScanSearch |
 | 2 | **Custom Category System** | Create, edit, and delete file categories with custom extension rules and destination folder paths. Seven built-in categories included out of the box. | Layers |
-| 3 | **Organization Preview** | See exactly where every file would move before touching anything. Full move plan with source paths, destinations, and category tags displayed in the activity log. | Eye |
-| 4 | **Dry Run Mode** | Simulate the entire organization operation — logs every move that would happen without actually moving a single file. Safe experimentation. | Terminal |
+| 3 | **Review Plan** | See exactly where every file will move, and under which name, before anything moves. The plan groups files by category, with their sizes and folders, and lists every file that stays and why. | Eye |
+| 4 | **Moves Exactly as Approved** | The run carries out the plan you approved and never picks another name or folder. A file that changed, was removed, or whose new name was taken in the meantime stays where it is, and the log says so. | FileOutput |
 | 5 | **One-Click Undo** | Reverse the last organization instantly. Files are restored to their original locations with parent directories recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
 | 6 | **Duplicate Detection** | Find duplicate files by two methods: same filename across directories, and identical content via MD5 hash comparison with 64KB block reads. | FileSearch |
-| 7 | **Six-Dimension Filtering** | Filter by minimum/maximum file size, modified-after/before dates, extension whitelist, and extension blacklist. All filters combine for precise targeting. | ScanSearch |
+| 7 | **Six-Dimension Filtering** | Filter by minimum/maximum file size, modified-after/before dates, extensions to include only, and extensions to leave out. All filters combine for precise targeting, and the plan says how many files they left out. | ScanSearch |
 | 8 | **Extension Selection Grid** | After scanning, toggle individual file types on/off via interactive pills. Search, select all, or deselect all. Selected types become an implicit whitelist filter. | Layers |
-| 9 | **Real-Time Activity Log** | Color-coded, timestamped log of every operation — scans, previews, moves, errors. Auto-scrolls, clearable, and exportable to CSV. | FileText |
+| 9 | **Real-Time Activity Log** | Color-coded, timestamped log of every operation — scans, plans, moves, errors. Follows new lines while you are at its end, clearable, and exportable to CSV. | FileText |
 | 10 | **Scan Statistics Dashboard** | Visual breakdown showing total files, total size, category distribution, and the top 5 largest files discovered during scanning. | Database |
 | 11 | **Dark & Light Themes** | Full dark/light theme toggle with CSS custom properties. Dark mode default with a slate/sky color palette. | Eye |
 | 12 | **Native Desktop Dialogs** | OS-native folder picker and file save dialogs via Electron IPC. Falls back to browser prompts when running without Electron. | HardDrive |
@@ -75,16 +75,16 @@
 **Command:**
 ```bash
 cd backend && python main.py --port 19542
-# Then open http://localhost:5173, select ~/Downloads, click Scan → Organize
+# Then open http://localhost:5173, select ~/Downloads, click Scan → Review plan → Move
 ```
 **Tags:** `file-cleanup` `downloads` `bulk-organize`
 
 ### 4.2 Project Asset Sorting
-**Description:** A design project directory has hundreds of mixed assets — PSDs, SVGs, PNGs, fonts, 3D models. Create custom categories for each asset type with specific destination folders, preview the plan, then execute.
+**Description:** A design project directory has hundreds of mixed assets — PSDs, SVGs, PNGs, fonts, 3D models. Create custom categories for each asset type with specific destination folders, review the plan, then move.
 **Command:**
 ```bash
 # Create categories via the Settings tab, then:
-# Select project folder → Scan → Preview → Organize
+# Select project folder → Scan → Review plan → Move
 ```
 **Tags:** `design-assets` `custom-categories` `project-management`
 
@@ -98,21 +98,21 @@ cd backend && python main.py --port 19542
 **Tags:** `deduplication` `disk-cleanup` `content-hash`
 
 ### 4.4 Selective File Migration
-**Description:** Moving to a new machine and need to migrate only files modified in the last 6 months that are larger than 1MB, excluding temporary files. Set date and size filters, blacklist .tmp and .log extensions, then organize.
+**Description:** Moving to a new machine and need to migrate only files modified in the last 6 months that are larger than 1MB, excluding temporary files. Set date and size filters, leave out .tmp and .log extensions, then move.
 **Command:**
 ```bash
 # Open Filters panel:
 # Min Size: 1 MB | Modified After: 2024-09-01
-# Extension Blacklist: .tmp, .log, .cache
-# Click Organize
+# Never these extensions: .tmp, .log, .cache
+# Click Review plan, then Move
 ```
 **Tags:** `migration` `filtering` `selective-move`
 
 ### 4.5 Safe Reorganization with Undo
-**Description:** Reorganizing a shared folder but not sure if the new structure works for everyone. Run the organize, review the results, and if it doesn't work out — hit Undo to restore everything to exactly where it was.
+**Description:** Reorganizing a shared folder but not sure if the new structure works for everyone. Review the plan, move the files, and if it doesn't work out — hit Undo to restore everything to exactly where it was.
 **Command:**
 ```bash
-# Organize files → Review results in Activity Log
+# Review plan → Move → Read the result in the Activity Log
 # Not happy? Click Undo → All files restored
 ```
 **Tags:** `undo` `safe-operations` `reversible`
@@ -172,6 +172,9 @@ npm run package
 # Backend
 cd backend && python -m pytest tests/ -v
 
+# Frontend unit tests (Node 22.18 or newer)
+cd frontend && npm test
+
 # Frontend type check and build
 cd frontend && npm run build
 ```
@@ -185,7 +188,7 @@ cd frontend && npm run build
 **Icon:** HardDrive
 
 ### Phase 2: React Frontend
-**Description:** Vite-built React SPA with 11 components. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, and activity logging. Wraps everything in an ErrorBoundary.
+**Description:** Vite-built React SPA with 13 components. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, and activity logging. Wraps everything in an ErrorBoundary.
 **Icon:** Layers
 
 ### Phase 3: FastAPI Backend
@@ -197,7 +200,7 @@ cd frontend && npm run build
 **Icon:** Code
 
 ### Phase 5: File Operations
-**Description:** Files are matched to categories by extension, routed to destination folders, with automatic directory creation and deduplication (rename/skip strategies). All moves are recorded for undo support.
+**Description:** Files are matched to categories by extension and planned first: every destination and new name is decided before anything moves, and the run carries out exactly that plan. A taken name gets a number, or a file whose identical copy is already there stays behind. Folders are created as needed. All moves are recorded for undo support.
 **Icon:** FileOutput
 
 ---
@@ -216,7 +219,6 @@ cd frontend && npm run build
 | REST API backend | Yes | No | No | No |
 | Open source | Yes | No | Yes | Yes |
 | Real-time activity log | Yes | Yes | No | No |
-| Dry run mode | Yes | No | No | Yes |
 | Extension selection grid | Yes | No | No | No |
 | Export logs to CSV | Yes | No | No | No |
 | Price | Free | $40+ | Free | Free |
@@ -244,19 +246,21 @@ cd frontend && npm run build
 
 - **Main content area:**
   - **Top:** Source folder input bar with Browse and Recent buttons. Folder path: `~/Downloads`
-  - **Action bar:** Scan (blue), Preview (gray), Organize (green), Undo (amber, disabled), Duplicates (red) buttons. Checkboxes: Subdirectories, Dry Run. Dropdown: Rename Duplicates.
+  - **Action bar:** Scan (blue), Review plan (green), Undo (amber, disabled), Duplicates (red) buttons. Checkbox: Subdirectories. Dropdown: Name taken: add a number.
   - **Stats cards (4 across):** Total Files: 847 | Total Size: 2.3 GB | Categories: 7 | Largest: design_final_v3.psd
   - **Extension pills grid:** `.pdf` (selected/blue), `.jpg` (selected), `.png` (selected), `.docx` (selected), `.mp4` (selected), `.zip` (selected), `.exe` (unselected/gray), `.iso` (unselected)
   - **Category table:** 7 rows showing category name, extensions (editable), destination path (editable), browse/delete buttons
   - **Activity log (bottom):** Dark terminal-style box with timestamped entries:
     ```
     [14:23:01] Scanning ~/Downloads...
-    [14:23:02] Found 847 files, 14 extensions
     [14:23:02] Left alone. unfinished downloads: 3, hidden items: 2
-    [14:23:15] Preview: 847 files would be organized
-    [14:23:20] Organized 812 files
-    [14:23:20]   Error: locked_file.docx: Permission denied
+    [14:23:02] Found 847 files, 14 extensions
+    [14:23:15] Left alone. unfinished downloads: 3, hidden items: 2
+    [14:23:15] Plan ready: 847 files to move, 5 to leave
+    [14:23:20]   Error: locked_file.docx: in use by another program. It was left where it is.
+    [14:23:20] Moved 846 files, left 5, failed 1
     ```
+  - **Plan window (over the page):** Title "Move 847 files (2.3 GB) into 7 folders", the source folder and the filters, one collapsible group per category with each file and its new name, a "Left where they are" group with the reason for each file, and the buttons Cancel and Move 847 files.
 
 ---
 
@@ -283,7 +287,7 @@ cd frontend && npm run build
 
 ## 12. PROJECT CARD (for landing page)
 
-- **Short description:** Cross-platform file organizer with smart categorization, duplicate detection, filtering, and one-click undo. Scan any folder, preview the plan, then organize.
+- **Short description:** Cross-platform file organizer with smart categorization, duplicate detection, filtering, and one-click undo. Scan any folder, review the plan, then move.
 - **Status:** Active
 - **Lucide icon:** FileOutput
 - **Link label:** Explore FrostSweep →

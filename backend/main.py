@@ -10,7 +10,9 @@ import logging
 import os
 import sys
 import threading
-from typing import Any
+import uuid
+from dataclasses import asdict
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +23,9 @@ from core import config as cfg
 from core import duplicates, journal, safety, scanner
 from core.config import ConfigDict
 from core.filters import apply_filters
-from core.organizer import DestinationError, build_preview, organize_files, undo_run
+from core.organizer import (
+    DestinationError, Plan, build_plan, check_destinations, dry_run_result, execute_plan, undo_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +51,9 @@ _config_path: str = os.path.join(CONFIG_DIR, 'frostsweep_config.json')
 _recent_path: str = os.path.join(CONFIG_DIR, 'recent_folders.json')
 _app_config: ConfigDict = cfg.load_config(_config_path)
 _recent_folders: list[str] = cfg.load_recent_folders(_recent_path)
+# The newest plan only: (id, source folder, plan, left-alone summary). It runs once.
+_plan: tuple[str, str, Plan, dict[str, Any]] | None = None
+_categories_version = 0  # goes up whenever the categories change
 _state_lock = threading.Lock()
 
 
@@ -56,6 +63,13 @@ STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron
 
 def _categories() -> list[str]:
     return cfg.get_categories(_app_config)
+
+
+def _categories_changed() -> None:
+    """Call with _state_lock held. A plan made with the old categories must not run."""
+    global _plan, _categories_version
+    _plan = None
+    _categories_version += 1
 
 
 def _runs_dir() -> str:
@@ -76,6 +90,9 @@ def _bad_destination(_request: Request, exc: DestinationError) -> JSONResponse:
 # --- Path validation ---
 def _validate_folder(folder: str) -> str:
     """Validate and resolve a folder path. Raises HTTPException on invalid input."""
+    if not folder.strip():
+        # realpath('') is the backend's own working folder, which nobody chose.
+        raise HTTPException(400, "Choose a folder")
     resolved = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(resolved):
         raise HTTPException(400, "Invalid folder path")
@@ -110,11 +127,15 @@ class FilterParams(BaseModel):
     ext_whitelist: list[str] | None = None
     ext_blacklist: list[str] | None = None
 
+# "Rename" adds a number to a taken name. "Skip duplicates" leaves identical copies behind.
+DupStrategy = Literal["Rename", "Skip duplicates"]
+
 class OrganizeRequest(BaseModel):
-    folder: str
+    plan_id: str | None = None  # carry out this plan; everything else is then ignored
+    folder: str = ""  # without a plan: plan this folder and carry it out in one step
     recursive: bool = False
     filters: FilterParams = Field(default_factory=FilterParams)
-    dup_strategy: str = "Rename"
+    dup_strategy: DupStrategy = "Rename"
     move_unknown: bool | None = None  # None: yes for one folder, no for subfolders
     dry_run: bool = False
 
@@ -125,7 +146,7 @@ class PreviewRequest(BaseModel):
     folder: str
     recursive: bool = False
     filters: FilterParams = Field(default_factory=FilterParams)
-    dup_strategy: str = "Rename"
+    dup_strategy: DupStrategy = "Rename"
     move_unknown: bool | None = None  # None: yes for one folder, no for subfolders
 
 class DuplicatesRequest(BaseModel):
@@ -140,16 +161,22 @@ class AddCategoryRequest(BaseModel):
 class ExportLogRequest(BaseModel):
     save_path: str
 
+class CategoryIn(BaseModel):
+    # Typed, so a string sent as the extension list is refused instead of read letter by letter.
+    name: str
+    extensions: list[str] = []
+    destination: str | None = None
+
 class ConfigUpdateRequest(BaseModel):
-    categories: list[dict[str, Any]] = []
+    categories: list[CategoryIn] = []
 
 
 # --- Shared by preview and organize ---
 def _collect(
     folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
     config: ConfigDict,
-) -> tuple[list[str], dict[str, Any]]:
-    """Files a run may move, and a summary of what it leaves alone.
+) -> tuple[list[str], scanner.FolderScan, int]:
+    """Files a run may move, what it leaves alone and why, and how many the filters left out.
 
     Preview and organize both use this, so they always start from the same list.
     """
@@ -164,12 +191,13 @@ def _collect(
         ext_blacklist=filters.ext_blacklist,
         known=scanner.known_extensions(config),
     )
+    filtered_out = len(found.files) - len(files)
     # Unknown types inside subfolders usually belong to something. Leave them by default.
     if not (move_unknown if move_unknown is not None else not recursive):
         files, unknown = scanner.split_unknown(files, config)
         for path in unknown:
             found.skip(path, 'unknown type')
-    return files, found.summary()
+    return files, found, filtered_out
 
 
 # --- Endpoints ---
@@ -190,18 +218,29 @@ def get_config() -> dict[str, Any]:
 @app.put("/api/config")
 def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
     global _app_config
-    destinations = [
-        cfg.normalize_destination(c.get('destination'), str(c.get('name', '')))
+    categories: list[dict[str, Any]] = [
+        {'name': c.name, 'extensions': c.extensions, 'destination': c.destination}
         for c in req.categories
+    ]
+    # A name that cannot be used has no default folder to check. update_config_from_categories
+    # refuses it by name.
+    keys = [cfg.category_key(c['name']) for c in categories]
+    destinations = [
+        ('', None) if cfg.category_name_problem(key) else cfg.normalize_destination(c['destination'], key)
+        for c, key in zip(categories, keys)
     ]
     problems = [error for _, error in destinations if error]
     if problems:
         raise HTTPException(400, " ".join(problems))
-    for category, (path, _) in zip(req.categories, destinations):
+    for category, (path, _) in zip(categories, destinations):
         category['destination'] = path
     with _state_lock:
-        if req.categories:
-            _app_config = cfg.update_config_from_categories(req.categories, _app_config)
+        if categories:
+            try:
+                _app_config = cfg.update_config_from_categories(categories, _app_config)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            _categories_changed()
         cfg.save_config(_config_path, _app_config)
         return {"config": _app_config, "categories": _categories()}
 
@@ -228,30 +267,70 @@ def scan_directory(req: ScanRequest) -> dict[str, Any]:
 
 @app.post("/api/preview")
 def preview(req: PreviewRequest) -> dict[str, Any]:
+    """Make a plan and keep it under a new id. Nothing moves until the plan is approved."""
+    global _plan
     folder = _validate_folder(req.folder)
     with _state_lock:
         config = copy.deepcopy(_app_config)
-    files, left_alone = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
-    result = build_preview(files, config, cfg.get_categories(config), req.dup_strategy)
-    return {"preview": result, "total": len(result), "left_alone": left_alone}
+        version = _categories_version
+    # Listing and comparing files takes a while, so it happens outside the lock.
+    files, found, filtered_out = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
+    plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone)
+    plan_id = uuid.uuid4().hex
+    left_alone = found.summary()
+    with _state_lock:
+        if version != _categories_version:
+            raise HTTPException(409, "The categories changed while the plan was being made. Review a new plan.")
+        _plan = (plan_id, folder, plan, left_alone)
+    return {
+        "plan_id": plan_id,
+        "folder": folder,
+        "total": len(plan.items),
+        "total_size_bytes": sum(i.size for i in plan.items),
+        "filtered_out": filtered_out,
+        "items": [
+            {"source": i.source, "target": i.target, "category": i.category,
+             "size": i.size, "renamed": i.renamed}
+            for i in plan.items
+        ],
+        "skipped": [asdict(s) for s in plan.skipped],
+        "left_alone": left_alone,
+    }
 
 
 @app.post("/api/organize")
 def organize(req: OrganizeRequest) -> dict[str, Any]:
-    folder = _validate_folder(req.folder)
-    with _state_lock:
-        config = copy.deepcopy(_app_config)
+    """Carry out the plan with this id, or plan a folder and carry it out in one step."""
+    global _plan
+    if req.plan_id is not None and req.dry_run:
+        # Moving files here would surprise a caller who asked for a dry run.
+        raise HTTPException(400, "Send plan_id or dry_run, not both. A plan already shows what would move.")
+    if req.plan_id is None:
+        folder = _validate_folder(req.folder)
+        with _state_lock:
+            config = copy.deepcopy(_app_config)
+    # The job slot is taken before the plan is used up, so a busy answer keeps the plan.
     with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
         journal.load_all(_runs_dir())  # settle an interrupted run before its files move again
-        files, left_alone = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
+        if req.plan_id is not None:
+            with _state_lock:
+                if _plan is None or _plan[0] != req.plan_id:
+                    raise HTTPException(409, "This plan is out of date. Review a new plan.")
+                _, folder, plan, left_alone = _plan
+                _plan = None  # a plan runs once
+                # Any change to the categories clears the plan, so these are the ones it was made with.
+                config = copy.deepcopy(_app_config)
+            # The plan may have waited on screen while a destination became unsafe, for example
+            # through a link put in its place. Check again, as a new plan would.
+            check_destinations(config)
+        else:
+            files, found, _ = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
+            left_alone = found.summary()
+            plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone)
+            if req.dry_run:
+                return {**dry_run_result(plan), 'left_alone': left_alone}
         try:
-            result = organize_files(
-                files, config, cfg.get_categories(config),
-                dup_strategy=req.dup_strategy,
-                dry_run=req.dry_run,
-                journal_dir=_runs_dir(),
-                folder=folder,
-            )
+            result = execute_plan(plan, journal_dir=_runs_dir(), folder=folder)
         except OSError as e:
             raise HTTPException(500, f"Nothing was moved, because the undo record could not be saved: {e}")
     result['left_alone'] = left_alone
@@ -295,14 +374,17 @@ def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
 @app.post("/api/categories")
 def add_category(req: AddCategoryRequest) -> dict[str, Any]:
     global _app_config
-    key = req.name.strip().lower().replace(' ', '_')
-    destination, error = cfg.normalize_destination(req.destination, key)
+    key = cfg.category_key(req.name)
+    # A name that cannot be used has no default folder to check. add_category refuses it.
+    destination, error = (
+        ('', None) if cfg.category_name_problem(key) else cfg.normalize_destination(req.destination, key))
     if error:
         raise HTTPException(400, error)
     with _state_lock:
         _app_config, error = cfg.add_category(_app_config, req.name, req.extensions, destination)
         if error:
             raise HTTPException(400, error)
+        _categories_changed()
         cfg.save_config(_config_path, _app_config)
         return {"config": _app_config, "categories": _categories()}
 
@@ -314,6 +396,7 @@ def delete_category(name: str) -> dict[str, Any]:
         _app_config, error = cfg.delete_category(_app_config, name)
         if error:
             raise HTTPException(400, error)
+        _categories_changed()
         cfg.save_config(_config_path, _app_config)
         return {"config": _app_config, "categories": _categories()}
 

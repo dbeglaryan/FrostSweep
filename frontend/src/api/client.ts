@@ -1,6 +1,6 @@
 import type {
-  ScanResult, PreviewItem, OrganizeResult, UndoResult, UndoRun,
-  DuplicateReport, ConfigResponse, FilterParams, LeftAlone,
+  ScanResult, Plan, OrganizeResult, UndoResult, UndoRun,
+  DuplicateReport, ConfigResponse, FilterParams,
 } from '../types';
 
 // In the desktop app the backend listens on a random port that can change after a restart, so ask
@@ -22,10 +22,6 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
     throw new Error(body.detail || `API error ${res.status}`);
   }
   return res.json();
-}
-
-export async function getHealth() {
-  return request<{ status: string }>('/api/health');
 }
 
 export async function getConfig() {
@@ -50,23 +46,21 @@ export async function scanFolder(folder: string, recursive: boolean) {
   });
 }
 
-export async function previewOrganize(
+/** Ask for a plan. Nothing moves until runPlan is called with its id. */
+export async function makePlan(
   folder: string, recursive: boolean, filters: FilterParams, dup_strategy: string,
   move_unknown: boolean | null
 ) {
-  return request<{ preview: PreviewItem[]; total: number; left_alone: LeftAlone }>('/api/preview', {
+  return request<Plan>('/api/preview', {
     method: 'POST',
     body: JSON.stringify({ folder, recursive, filters, dup_strategy, move_unknown }),
   });
 }
 
-export async function organizeFiles(
-  folder: string, recursive: boolean, filters: FilterParams,
-  dup_strategy: string, dry_run: boolean, move_unknown: boolean | null
-) {
+export async function runPlan(plan_id: string) {
   return request<OrganizeResult>('/api/organize', {
     method: 'POST',
-    body: JSON.stringify({ folder, recursive, filters, dup_strategy, dry_run, move_unknown }),
+    body: JSON.stringify({ plan_id }),
   });
 }
 
@@ -82,19 +76,6 @@ export async function detectDuplicates(folder: string, recursive: boolean) {
   return request<DuplicateReport>('/api/duplicates', {
     method: 'POST',
     body: JSON.stringify({ folder, recursive }),
-  });
-}
-
-export async function addCategory(name: string, extensions: string[], destination?: string) {
-  return request<ConfigResponse>('/api/categories', {
-    method: 'POST',
-    body: JSON.stringify({ name, extensions, destination }),
-  });
-}
-
-export async function deleteCategory(name: string) {
-  return request<ConfigResponse>(`/api/categories/${encodeURIComponent(name)}`, {
-    method: 'DELETE',
   });
 }
 

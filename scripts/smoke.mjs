@@ -100,8 +100,10 @@ async function checkUi(evaluate) {
   // The category table is filled only from the UI's own request to the backend.
   await until('the UI to show its settings', async () => {
     const body = await evaluate('document.body.innerText');
-    if (body.includes('Failed to connect')) throw new Error(body.split('\n').find(l => l.includes('Failed to connect')));
-    return /compressed.files/i.test(body);
+    // A failed first try stays in the log after a retry gets through, so success is checked first.
+    if (/compressed.files/i.test(body)) return true;
+    if (body.includes('Cannot reach the backend')) throw new Error(body.split('\n').find(l => l.includes('Cannot reach the backend')));
+    return false;
   }).catch(async (err) => {
     throw new Error(`${err.message}\nAddress: ${await evaluate('location.href')}\nRequests: ${await evaluate(
       "performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/api/')).join(' ')")}`);

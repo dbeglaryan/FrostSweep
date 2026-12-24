@@ -26,5 +26,7 @@ FrostSweep is a local desktop application. Security concerns include:
 - Not covered: the system drive is known only by its letter, so a network path to it such as `\\localhost\C$` is accepted as a source, though the Windows and Program Files folders inside it are still skipped. App data in `~/snap` on Linux is not protected
 - A destination must be a full path. `~` is expanded, but `%VAR%` and `$VAR` are not
 - Undo removes only folders that the run itself created, only while they are empty, and never a link or junction put in their place. A folder that is now reached through a link or junction put in above it stays too
+- The app's screen moves files only as a plan the user has reviewed and approved. `/api/organize` carries out a plan by its id, once, and only the newest plan. The backend makes every plan under the rules above, and a caller can never send its own list of paths to move. A plan made before the categories changed is refused. The run never picks a name or folder that is not in the plan: a file whose new name was taken after the plan was made stays where it is. For scripts, `/api/organize` still takes a folder instead of an id. Then it plans and moves in one step under the same rules, and no one reviews the plan before files move
+- "Leave identical copies behind" reads files to compare their content, but never through a link, and never a hidden, cloud-only or other file that the scan leaves alone. Reading a cloud-only file would download it
 - No external network calls are made
 - Config files are JSON with no code execution

@@ -36,6 +36,16 @@ def get_default_config() -> ConfigDict:
     return dict(DEFAULT_CONFIG)
 
 
+def category_key(name: str) -> str:
+    """How a category name is stored: 'Setup Files' is 'setup_files'."""
+    return '_'.join(name.lower().split())
+
+
+def clean_extensions(extensions: list[str]) -> list[str]:
+    exts = [e.strip() for e in extensions if e.strip()]
+    return [e if e.startswith('.') else f'.{e}' for e in exts]
+
+
 def default_destination(name: str) -> str:
     """The folder a category gets when the user leaves its destination blank."""
     built_in = DEFAULT_CONFIG.get(f"{name}_location")
@@ -49,13 +59,28 @@ def _label(name: str) -> str:
     return re.sub(r'\b\w', lambda m: m.group().upper(), name.replace('_', ' '), flags=re.ASCII)
 
 
+def category_name_problem(key: str) -> str | None:
+    """Why a name, as category_key() makes it, cannot be a category. None if it can."""
+    if not key:
+        return "A category needs a name."
+    if key.endswith('_location'):
+        # The settings file keeps each folder under '<name>_location'.
+        return f"'{_label(key)}' cannot be used as a category name."
+    if any(c in key for c in '/\\:') or not key.strip('.'):
+        # The default folder is Downloads/<name>. These names would lead out of it.
+        return (f"'{_label(key)}' cannot be used as a category name. "
+                "A name cannot hold /, \\ or :, or be only dots.")
+    return None
+
+
 def normalize_destination(raw: Any, name: str) -> tuple[str, str | None]:
     """Return (path, None) or ('', message). Blank means the default. '~' is expanded.
 
     Never raises, because loading the settings at startup goes through here.
     """
     if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return default_destination(name), None
+        # Checked like a folder the user typed: the default is built from the name.
+        raw = default_destination(name)
     label = _label(name)
     if not isinstance(raw, str):
         return '', f"The destination of '{label}' must be text."
@@ -115,14 +140,24 @@ def repair_destinations(config: ConfigDict) -> None:
 
 
 def load_config(config_path: str) -> ConfigDict:
+    """The saved settings as they are. The defaults are used only when nothing usable is saved.
+
+    Laying the file over the defaults would bring back every default category the user deleted.
+    """
     config = get_default_config()
     try:
         if os.path.exists(config_path):
             with open(config_path, 'r') as f:
                 loaded = json.load(f)
-                config.update(loaded)
+            if isinstance(loaded, dict) and any(isinstance(v, list) for v in loaded.values()):
+                config = dict(loaded)
+                if not isinstance(config.get('other_files'), list):
+                    config['other_files'] = []
+            else:
+                logger.error("The settings file holds no categories, so the defaults are used.")
     except Exception as e:
         logger.error(f"Failed to load config: {e}")
+    # Also gives every category without a destination its default folder.
     repair_destinations(config)
     return config
 
@@ -148,20 +183,19 @@ def add_category(
     extensions: list[str],
     destination: str | None = None,
 ) -> tuple[ConfigDict, str | None]:
-    raw = name.strip()
-    if not raw:
+    key = category_key(name)
+    if not key:
         return config, "Please enter a category name."
-    key = raw.lower().replace(' ', '_')
     if key == 'other_files':
         return config, "'other_files' is reserved as a catch-all."
+    problem = category_name_problem(key)
+    if problem:
+        return config, problem
     categories = get_categories(config)
     if key in categories:
         return config, f"Category '{key}' already exists."
-    dest = destination or os.path.expanduser(f"~/Downloads/{raw.title()}")
-    exts = [e.strip() for e in extensions if e.strip()]
-    exts = [e if e.startswith('.') else f'.{e}' for e in exts]
-    config[key] = exts
-    config[f"{key}_location"] = dest
+    config[key] = clean_extensions(extensions)
+    config[f"{key}_location"] = (destination or '').strip() or default_destination(key)
     return config, None
 
 
@@ -181,25 +215,36 @@ def update_config_from_categories(
 ) -> ConfigDict:
     """Merge category data into existing config (or build fresh if none provided).
     Each dict: {name, extensions: list[str], destination: str}
+
+    Everything is checked before anything changes. Raises ValueError, naming the category, for a
+    repeated name and for one category_name_problem() refuses. One saved by an older version is
+    refused too, so the user sees which one to delete. A blank destination gets the default folder.
     """
+    cleaned: dict[str, tuple[list[str], str]] = {}
+    for cat in category_data:
+        key = category_key(str(cat.get('name') or ''))
+        problem = category_name_problem(key)
+        if problem:
+            raise ValueError(problem)
+        if key in cleaned:
+            raise ValueError(f"There are two categories named '{_label(key)}'.")
+        destination = str(cat.get('destination') or '').strip() or default_destination(key)
+        cleaned[key] = (clean_extensions(cat.get('extensions') or []), destination)
+
     new_cfg: ConfigDict = dict(existing_config) if existing_config else {}
     # Remove old category keys that aren't in the new data
-    new_names = {cat['name'] for cat in category_data}
     old_categories = [k for k, v in new_cfg.items() if isinstance(v, list)]
     for old_cat in old_categories:
-        if old_cat not in new_names:
+        if old_cat not in cleaned:
             new_cfg.pop(old_cat, None)
             new_cfg.pop(f"{old_cat}_location", None)
     # Apply new category data
-    for cat in category_data:
-        name = cat['name']
-        exts = [e.strip() for e in cat.get('extensions', []) if e.strip()]
-        exts = [e if e.startswith('.') else f'.{e}' for e in exts]
-        new_cfg[name] = exts
-        new_cfg[f"{name}_location"] = cat.get('destination', '')
+    for key, (exts, destination) in cleaned.items():
+        new_cfg[key] = exts
+        new_cfg[f"{key}_location"] = destination
     if 'other_files' not in new_cfg:
         new_cfg['other_files'] = []
-        new_cfg['other_files_location'] = os.path.expanduser('~/Downloads/Other')
+        new_cfg['other_files_location'] = default_destination('other_files')
     return new_cfg
 
 

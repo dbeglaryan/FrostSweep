@@ -1,18 +1,25 @@
 import { Plus, Trash2, FolderOpen } from 'lucide-react';
 import { useState } from 'react';
 import type { CategoryData } from '../types';
+import { parseExtensions } from '../lib/filters';
+import { categoryKey, categoryLabel, categoryNameProblem } from '../lib/plan';
+import ExtensionListInput from './ExtensionListInput';
 
 interface Props {
   categories: CategoryData[];
   onUpdate: (cats: CategoryData[]) => void;
   onSave: () => void;
+  onDiscard: () => void;
+  ready: boolean;  // the saved settings have loaded
+  dirty: boolean;  // there are changes that are not saved yet
 }
 
-export default function CategoryManager({ categories, onUpdate, onSave }: Props) {
+export default function CategoryManager({ categories, onUpdate, onSave, onDiscard, ready, dirty }: Props) {
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [newExts, setNewExts] = useState('');
   const [newDest, setNewDest] = useState('');
+  const [addError, setAddError] = useState('');
 
   const updateField = (i: number, field: keyof CategoryData, value: string | string[]) => {
     const updated = [...categories];
@@ -21,11 +28,11 @@ export default function CategoryManager({ categories, onUpdate, onSave }: Props)
   };
 
   const handleAdd = () => {
-    if (!newName.trim()) return;
-    const key = newName.trim().toLowerCase().replace(/ /g, '_');
-    const exts = newExts.split(',').map(e => e.trim()).filter(Boolean);
-    onUpdate([...categories, { name: key, extensions: exts, destination: newDest || '' }]);
-    setNewName(''); setNewExts(''); setNewDest(''); setAdding(false);
+    const key = categoryKey(newName);
+    const problem = categoryNameProblem(key, categories.map(c => c.name));
+    if (problem) { setAddError(problem); return; }
+    onUpdate([...categories, { name: key, extensions: parseExtensions(newExts), destination: newDest.trim() }]);
+    setAddError(''); setNewName(''); setNewExts(''); setNewDest(''); setAdding(false);
   };
 
   const handleDelete = (i: number) => {
@@ -41,13 +48,19 @@ export default function CategoryManager({ categories, onUpdate, onSave }: Props)
   };
 
   return (
-    <div>
-      <div className="flex items-center gap-2 mb-3">
+    <fieldset disabled={!ready} className="min-w-0">
+      <div className="flex items-center gap-2 mb-3 flex-wrap">
         <h3 className="text-sm font-semibold" style={{ color: 'var(--text)' }}>Categories & Destinations</h3>
         <button onClick={() => setAdding(!adding)} className="btn-accent flex items-center gap-1 text-xs">
           <Plus size={14} /> Add
         </button>
         <button onClick={onSave} className="btn-secondary text-xs">Save Settings</button>
+        {dirty && (
+          <>
+            <span className="text-xs" style={{ color: 'var(--warning)' }}>Unsaved changes. They are saved when you review a plan.</span>
+            <button onClick={onDiscard} className="btn-secondary text-xs">Discard</button>
+          </>
+        )}
       </div>
 
       {adding && (
@@ -64,11 +77,12 @@ export default function CategoryManager({ categories, onUpdate, onSave }: Props)
           </div>
           <div>
             <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Destination</label>
-            <input value={newDest} onChange={e => setNewDest(e.target.value)} placeholder="~/Downloads/Models"
+            <input value={newDest} onChange={e => setNewDest(e.target.value)} placeholder="blank = Downloads/<name>"
               className="input-sm" style={{ background: 'var(--bg-card)', color: 'var(--text)', border: '1px solid var(--border)' }} />
           </div>
           <button onClick={handleAdd} className="btn-success text-xs">Add</button>
-          <button onClick={() => setAdding(false)} className="btn-secondary text-xs">Cancel</button>
+          <button onClick={() => { setAdding(false); setAddError(''); }} className="btn-secondary text-xs">Cancel</button>
+          {addError && <p role="alert" className="w-full text-xs" style={{ color: 'var(--danger)' }}>{addError}</p>}
         </div>
       )}
 
@@ -76,15 +90,17 @@ export default function CategoryManager({ categories, onUpdate, onSave }: Props)
         {categories.map((cat, i) => (
           <div key={cat.name} className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ background: 'var(--bg-input)' }}>
             <span className="text-sm font-medium w-[120px] truncate" style={{ color: 'var(--text)' }}>
-              {cat.name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
+              {categoryLabel(cat.name)}
             </span>
-            <input
-              value={cat.extensions.join(', ')}
-              onChange={e => updateField(i, 'extensions', e.target.value.split(',').map(s => s.trim()).filter(Boolean))}
+            <ExtensionListInput
+              label={`Extensions for ${categoryLabel(cat.name)}`}
+              value={cat.extensions}
+              onChange={exts => updateField(i, 'extensions', exts)}
               className="flex-1 px-2 py-1 rounded text-xs font-mono"
               style={{ background: 'var(--bg-card)', color: 'var(--text)', border: '1px solid var(--border)' }}
             />
             <input
+              aria-label={`Destination for ${categoryLabel(cat.name)}`}
               value={cat.destination}
               onChange={e => updateField(i, 'destination', e.target.value)}
               className="flex-1 px-2 py-1 rounded text-xs"
@@ -104,6 +120,6 @@ export default function CategoryManager({ categories, onUpdate, onSave }: Props)
           </div>
         ))}
       </div>
-    </div>
+    </fieldset>
   );
 }

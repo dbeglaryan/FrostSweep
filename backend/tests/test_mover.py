@@ -10,7 +10,7 @@ import threading
 import pytest
 
 from core import journal, mover
-from core.organizer import organize_files, undo_run
+from core.organizer import build_plan, execute_plan, organize_files, undo_run
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -286,10 +286,16 @@ def test_nothing_moves_if_the_journal_cannot_be_written(tmp_path):
 
 def test_a_file_where_the_destination_folder_should_be(tmp_path):
     (tmp_path / "f.pdf").write_text("mine")
-    (tmp_path / "out").write_text("not a folder")
     cfg = {'documents': ['.pdf'], 'documents_location': str(tmp_path / "out"), 'other_files': []}
+    plan = build_plan([str(tmp_path / "f.pdf")], cfg, ['documents'])
+    (tmp_path / "out").write_text("not a folder")
+    # Already there when the plan is made: the file is listed as left where it is.
     result = organize_files([str(tmp_path / "f.pdf")], cfg, ['documents'])
-    assert len(result['errors']) == 1 and (tmp_path / "f.pdf").exists()
+    assert result['total_moved'] == 0 and result['errors'] == [] and (tmp_path / "f.pdf").exists()
+    assert [s['reason'].split(':')[0] for s in result['skipped']] == ["Its destination folder cannot be used"]
+    # Put there after the plan was made: the move fails and says so.
+    result = execute_plan(plan)
+    assert result['total_moved'] == 0 and len(result['errors']) == 1 and (tmp_path / "f.pdf").exists()
 
 
 def test_scratch_copies_are_not_organized(tmp_path):
@@ -331,12 +337,12 @@ def test_job_lock_refuses_a_second_job(tmp_path):
 RACE = """
 import json, os, sys
 sys.path.insert(0, {backend!r})
-from core.organizer import organize_files
+from core.organizer import NAME_TAKEN, organize_files
 src, out = sys.argv[1:]
 cfg = {{'documents': ['.pdf'], 'documents_location': out, 'other_files': []}}
 sys.stdin.readline()
 r = organize_files([os.path.join(src, f) for f in os.listdir(src)], cfg, ['documents'])
-print(r['total_moved'], len(r['errors']))
+print(r['total_moved'], len(r['errors']), sum(s['reason'] == NAME_TAKEN for s in r['skipped']))
 """
 
 
@@ -353,9 +359,12 @@ def test_two_processes_filling_one_folder_lose_nothing(tmp_path):
     for w in workers:
         w.stdin.write("\n")
         w.stdin.flush()
-    assert [w.communicate()[0].split() for w in workers] == [[str(count), "0"]] * 2
-    contents = {p.read_text() for p in (tmp_path / "out").iterdir()}
-    assert len(contents) == 2 * count
+    # Both may plan the same free names. Each name goes to one of them, and the other leaves its
+    # file where it is: a run never picks a name the user did not approve (FS-T4).
+    for moved, failed, taken in (map(int, w.communicate()[0].split()) for w in workers):
+        assert failed == 0 and moved + taken == count
+    files = [p for d in ("one", "two", "out") for p in (tmp_path / d).iterdir()]
+    assert sorted(p.read_text() for p in files) == sorted(f"{who} {n}" for who in ("one", "two") for n in range(count))
 
 
 def test_across_drives_an_edit_saved_just_before_the_delete_is_kept(pair, primitive, cross_drive):

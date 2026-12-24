@@ -32,6 +32,7 @@ class Box:
         self.src, self.out = root / 'src', root / 'sorted'
         self.src.mkdir(parents=True)
         self.written: list[tuple[str, bytes]] = []
+        self.plan_id: str | None = None
 
     def put(self, name, size=0, date=None, content=None):
         path = self.root / name
@@ -87,9 +88,16 @@ class Box:
         return result
 
     def preview(self, **options):
-        """The plan as {current name: new name}."""
-        rows = self.call('/api/preview', {'folder': str(self.src), **options})['preview']
-        return {self.rel(r['current_path']): self.rel(r['destination_path']) for r in rows}
+        """The plan as {current name: new name}. run_plan carries it out."""
+        plan = self.call('/api/preview', {'folder': str(self.src), **options})
+        self.plan_id = plan['plan_id']
+        return {self.rel(r['source']): self.rel(r['target']) for r in plan['items']}
+
+    def run_plan(self):
+        """Carry out the last plan, the way the Move button does."""
+        result = self.call('/api/organize', {'plan_id': self.plan_id})
+        self.check_nothing_lost()
+        return result
 
     def save_categories(self, **extensions):
         """Save settings the way the UI does. Each category goes to sorted/<name>."""
@@ -106,7 +114,7 @@ def box(tmp_path, monkeypatch):
     for name, value in {
         '_config_path': str(settings / 'frostsweep_config.json'),
         '_recent_path': str(settings / 'recent_folders.json'),
-        '_app_config': {}, '_recent_folders': [],
+        '_app_config': {}, '_recent_folders': [], '_plan': None,
     }.items():
         monkeypatch.setattr(app_module, name, value)
     box = Box(tmp_path.resolve() / 'files', TestClient(app_module.app))
@@ -205,19 +213,23 @@ def test_sorted_files_stay_put_on_the_next_run(box):
 
 # --- The plan is the result ---
 
+@pytest.mark.parametrize('run', ['approve the plan', 'organize the folder'])
 @pytest.mark.parametrize('names', [
     ['src/a.pdf', 'src/b.jpg', 'src/x/c.txt', 'sorted/docs/a.pdf'],
     ['src/a.pdf', 'src/x/a.pdf', 'src/y/a.pdf'],
     # The second a.pdf must not be promised a_1.pdf, the name of a real file in the same run
     ['src/a.pdf', 'src/x/a_1.pdf', 'src/y/a.pdf'],
 ], ids=['different names', 'same names', 'a made-up name that is taken'])
-def test_preview_and_dry_run_show_what_will_happen(box, names):
+def test_preview_and_dry_run_show_what_will_happen(box, names, run):
     for name in names:
         box.put(name)
     plan = box.preview(recursive=True)
     dry = {box.rel(r['original_path']): box.rel(r['new_path'])
            for r in box.organize(recursive=True, dry_run=True)['log_data']}
-    box.organize(recursive=True)
+    if run == 'approve the plan':
+        box.run_plan()
+    else:
+        box.organize(recursive=True)
     assert box.moved() == plan
     assert box.moved() == dry
 

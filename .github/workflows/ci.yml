@@ -31,12 +31,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The unit tests import TypeScript directly, which Node does from 22.18 on.
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
       # "tsc --noEmit" alone checks no files: the root tsconfig only lists references.
       - name: Type check and build
         working-directory: frontend

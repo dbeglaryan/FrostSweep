@@ -19,11 +19,12 @@ def apply_filters(
     ext_blacklist: list[str] | None = None,
     known: Collection[str] = (),
 ) -> list[str]:
-    whitelist = _normalize_exts(ext_whitelist) if ext_whitelist else []
+    # None means "no whitelist". An empty list means "nothing is allowed".
+    whitelist = _normalize_exts(ext_whitelist) if ext_whitelist is not None else None
     blacklist = _normalize_exts(ext_blacklist) if ext_blacklist else []
 
     # An extension the user typed counts as one, even if it is only digits.
-    known = {*known, *whitelist, *blacklist}
+    known = {*known, *(whitelist or ()), *blacklist}
 
     after_ts = _parse_date(after_date)
     before_ts = _parse_date(before_date)
@@ -55,7 +56,7 @@ def apply_filters(
                     continue
             except OSError:
                 continue
-        if whitelist and ext not in whitelist:
+        if whitelist is not None and ext not in whitelist:
             continue
         if blacklist and ext in blacklist:
             continue
