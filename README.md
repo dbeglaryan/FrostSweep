@@ -92,6 +92,8 @@ The **Appearance** choice is not in them. The page keeps it in its own storage, 
 
 A new install starts with the categories Images, Documents, Installers, Archives, Music and Video, each moving files into a folder of the same name in Downloads, and Other Files for the files that fit none of them. Settings saved by an earlier version keep their categories, names and folders exactly. An install that has already been used, which shows in `recent_folders.json` or a run in the `runs` folder, but never saved settings keeps the earlier defaults (documents, image, music, video, setup_files and compressed_files, into `Downloads/PDF`, `Image`, `Music`, `Video`, `EXE` and `ZIP`), because its files are already in those folders. The backend saves the settings when it first starts, so a later start never takes a new install for an older one.
 
+A new install's settings also hold `"frostsweep:defaults": 2`, which says that they started with the new defaults. It is no category, because its value is not a list, and every save keeps it. A destination left blank or out stands for the default folder of the defaults the settings started with. So in settings without that mark, such as those an earlier version saved, Documents gets `Downloads/PDF`, beside the files that version put there, and not a second folder, `Downloads/Documents`. A category only one of the defaults has, such as `setup_files` or `installers`, gets that one's folder, and any other category `Downloads/<Name>`, such as `Downloads/3D Models`.
+
 ### Running Tests
 
 Each command works from the top folder, in PowerShell as in a macOS or Linux shell:

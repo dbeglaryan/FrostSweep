@@ -260,3 +260,111 @@ def test_starting_never_rewrites_saved_rules(tmp_path, monkeypatch):
     state = start(tmp_path, monkeypatch)
     assert path.read_text() == text
     assert state['_app_config'] == old_defaults()
+
+
+# --- A destination left blank or out ---
+# A blank destination stands for a default folder: the one of the rules the settings started
+# with. The settings of a new install say they started with the new rules. Without that mark
+# they are an earlier version's, whose Documents folder was Downloads/PDF.
+
+MARK = 'frostsweep:defaults'  # written out, as above
+DOWNLOADS = os.path.normpath(os.path.expanduser('~/Downloads'))
+
+
+def with_documents_folder(config, saved):
+    """config with the folder of Documents as saved: blank, or left out."""
+    config = dict(config)
+    if saved == 'blank':
+        config['documents_location'] = ''
+    else:
+        del config['documents_location']
+    return config
+
+
+def new_install_rules():
+    """The rules as a new install saves them, with its mark."""
+    return {**as_loaded(get_default_config()), MARK: 2}
+
+
+def test_a_new_install_marks_its_settings_and_an_older_one_does_not(tmp_path, monkeypatch):
+    start(tmp_path / 'new', monkeypatch)
+    assert saved_rules(tmp_path / 'new')[MARK] == 2
+    used = tmp_path / 'used'
+    used.mkdir()
+    (used / 'recent_folders.json').write_text('[]')
+    start(used, monkeypatch)
+    assert MARK not in saved_rules(used)
+
+
+@pytest.mark.parametrize('saved', ['blank', 'left out'])
+def test_old_settings_without_a_documents_folder_keep_the_old_one(tmp_path, saved):
+    """Settings saved by an earlier version keep their folders, also one they leave blank or
+    out: Documents stays in Downloads/PDF, where that version put such files, and does not get
+    a second folder, Downloads/Documents. However the install was used."""
+    path = tmp_path / 'frostsweep_config.json'
+    path.write_text(json.dumps(with_documents_folder(old_defaults(), saved)))
+    for used_before in (False, True):
+        assert load_config(str(path), used_before) == old_defaults()
+
+
+@pytest.mark.parametrize('saved', ['blank', 'left out'])
+def test_own_old_settings_without_a_documents_folder_get_the_old_one_too(tmp_path, saved):
+    path = tmp_path / 'frostsweep_config.json'
+    own = {'documents': ['.pdf'], 'documents_location': '', 'scans': ['.tif'], 'scans_location': ''}
+    path.write_text(json.dumps(with_documents_folder(own, saved)))
+    loaded = load_config(str(path))
+    assert loaded['documents_location'] == os.path.join(DOWNLOADS, 'PDF')
+    assert loaded['scans_location'] == os.path.join(DOWNLOADS, 'Scans')  # in neither: its name
+
+
+@pytest.mark.parametrize('saved', ['blank', 'left out'])
+def test_a_new_install_without_a_documents_folder_gets_the_new_one(tmp_path, saved):
+    """Guard: holds before and after this change. Only a file edited by hand has a blank."""
+    path = tmp_path / 'frostsweep_config.json'
+    path.write_text(json.dumps(with_documents_folder(new_install_rules(), saved)))
+    assert load_config(str(path)) == new_install_rules()
+
+
+@pytest.mark.parametrize('mark', [1, '2', True, None])
+def test_only_the_number_of_the_new_rules_is_their_mark(tmp_path, mark):
+    """A mark edited by hand into anything else counts as none."""
+    config = with_documents_folder(new_install_rules(), 'blank')
+    config[MARK] = mark
+    path = tmp_path / 'frostsweep_config.json'
+    path.write_text(json.dumps(config))
+    assert load_config(str(path))['documents_location'] == os.path.join(DOWNLOADS, 'PDF')
+
+
+@pytest.mark.parametrize('settings, folder', [('earlier version', 'PDF'),
+                                              ('new install', 'Documents')])
+@pytest.mark.parametrize('blank', ['', None], ids=['blank', 'left out'])
+def test_a_destination_saved_blank_is_the_folder_of_the_rules_the_settings_started_with(
+        client, tmp_path, monkeypatch, settings, folder, blank):
+    """As the Settings tab saves it, and when Documents is added again after it was deleted.
+    The guard: a new install's settings, which hold before and after this change."""
+    path = tmp_path / 'frostsweep_config.json'
+    path.write_text(json.dumps(old_defaults() if settings == 'earlier version'
+                               else new_install_rules()))
+    monkeypatch.setattr(app_module, '_config_path', str(path))
+    monkeypatch.setattr(app_module, '_app_config', load_config(str(path)))
+    shown = client.get('/api/config').json()
+    sent = [{'name': name, 'extensions': shown['config'][name]} for name in shown['categories']]
+    for category in sent:
+        if category['name'] != 'documents':
+            category['destination'] = shown['config'][f"{category['name']}_location"]
+        elif blank is not None:
+            category['destination'] = blank
+    r = client.put('/api/config', json={'categories': sent})
+    assert r.status_code == 200, r.text
+    expected = os.path.join(DOWNLOADS, folder)
+    assert r.json()['config']['documents_location'] == expected
+    assert saved_rules(tmp_path)['documents_location'] == expected
+    assert (MARK in saved_rules(tmp_path)) == (settings == 'new install')  # saving keeps it
+    assert client.delete('/api/categories/documents').status_code == 200
+    added = {'name': 'Documents', 'extensions': ['.pdf']}
+    if blank is not None:
+        added['destination'] = blank
+    r = client.post('/api/categories', json=added)
+    assert r.status_code == 200, r.text
+    assert r.json()['config']['documents_location'] == expected
+    assert saved_rules(tmp_path)['documents_location'] == expected

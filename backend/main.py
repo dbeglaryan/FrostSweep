@@ -409,10 +409,13 @@ def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
     # A name that cannot be used has no default folder to check. update_config_from_categories
     # refuses it by name. Not resolved: a destination may go through a link an archive left in
     # a folder FrostSweep sorts. Each run resolves its destinations only after checking for that.
+    # A blank one is the folder of the rules the settings started with, which no save changes.
+    with _state_lock:
+        old = cfg.has_old_defaults(_app_config)
     keys = [cfg.category_key(c['name']) for c in categories]
     destinations = [
         ('', None) if cfg.category_name_problem(key)
-        else cfg.normalize_destination(c['destination'], key, resolve=False)
+        else cfg.normalize_destination(c['destination'], key, resolve=False, old=old)
         for c, key in zip(categories, keys)
     ]
     problems = [error for _, error in destinations if error]
@@ -616,11 +619,13 @@ def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
 def add_category(req: AddCategoryRequest) -> dict[str, Any]:
     global _app_config
     key = cfg.category_key(req.name)
+    with _state_lock:
+        old = cfg.has_old_defaults(_app_config)
     # A name that cannot be used has no default folder to check. add_category refuses it.
     # Not resolved, as in update_config.
     destination, error = (
         ('', None) if cfg.category_name_problem(key)
-        else cfg.normalize_destination(req.destination, key, resolve=False))
+        else cfg.normalize_destination(req.destination, key, resolve=False, old=old))
     if error:
         raise ApiError(400, 'bad_destination', error)
     with _state_lock:

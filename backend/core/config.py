@@ -15,6 +15,15 @@ logger = logging.getLogger(__name__)
 
 ConfigDict = dict[str, Any]
 
+# The settings of a new install say that they started with the rules below. Settings saved by
+# an earlier version, and those of an install that kept the old rules (load_config), have no
+# such mark. A blank destination stands for the folder of the rules the settings started with
+# (default_destination): Documents is in Downloads/Documents with the rules below, and in
+# Downloads/PDF with the old ones. No category can take the name, because a name cannot hold
+# ':' (category_name_problem), and a value that is not a list is no category.
+DEFAULTS_KEY = 'frostsweep:defaults'
+NEW_DEFAULTS = 2  # the old rules were the first
+
 # The rules a new install starts with, each with a folder of its own name. The catch-all,
 # other_files, comes last and lists no type: it is where the files that fit no rule go when
 # the user asks for them to move, each type in a folder of its own (Other/PSD).
@@ -37,6 +46,7 @@ DEFAULT_CONFIG: ConfigDict = {
     'music_location': os.path.expanduser("~/Downloads/Music"),
     'video_location': os.path.expanduser("~/Downloads/Video"),
     'other_files_location': os.path.expanduser("~/Downloads/Other"),
+    DEFAULTS_KEY: NEW_DEFAULTS,
 }
 
 # The rules every install started with before the ones above. An install that has sorted files
@@ -77,13 +87,28 @@ def clean_extensions(extensions: list[str]) -> list[str]:
     return clean(extensions)
 
 
-def default_destination(name: str) -> str:
+def has_old_defaults(config: ConfigDict) -> bool:
+    """True when the settings did not start with the rules a new install gets now: they carry
+    no DEFAULTS_KEY, as settings saved by an earlier version do not."""
+    mark = config.get(DEFAULTS_KEY)
+    # A later version that changes the rules again counts on. Anything else, such as a mark
+    # edited by hand into text, is no mark.
+    return not (isinstance(mark, int) and not isinstance(mark, bool) and mark >= NEW_DEFAULTS)
+
+
+def default_destination(name: str, old: bool = False) -> str:
     """The folder a category gets when the user leaves its destination blank.
 
     A category of the defaults gets its default folder. One that only the old defaults had,
-    such as 'setup_files', gets the folder it got then (Downloads/EXE).
+    such as 'setup_files', gets the folder it got then (Downloads/EXE). With old, for settings
+    that started with the old defaults (has_old_defaults), a category the old ones had gets the
+    folder it got then first: there Documents stays in Downloads/PDF, beside what an earlier
+    version sorted into it, and is not given a second folder.
     """
-    built_in = DEFAULT_CONFIG.get(f"{name}_location", OLD_DEFAULT_CONFIG.get(f"{name}_location"))
+    key = f"{name}_location"
+    first, then = (OLD_DEFAULT_CONFIG, DEFAULT_CONFIG) if old else (DEFAULT_CONFIG,
+                                                                    OLD_DEFAULT_CONFIG)
+    built_in = first.get(key, then.get(key))
     if not isinstance(built_in, str):
         built_in = os.path.expanduser(f"~/Downloads/{name.replace('_', ' ').title()}")
     return os.path.normpath(built_in)
@@ -108,15 +133,17 @@ def category_name_problem(key: str) -> str | None:
     return None
 
 
-def normalize_destination(raw: Any, name: str, resolve: bool = True) -> tuple[str, str | None]:
+def normalize_destination(raw: Any, name: str, resolve: bool = True,
+                          old: bool = False) -> tuple[str, str | None]:
     """Return (path, None) or ('', message). Blank means the default. '~' is expanded.
 
     Never raises, because loading the settings at startup goes through here. resolve=False
-    checks for system folders by the path as written and follows no link in it.
+    checks for system folders by the path as written and follows no link in it. old is
+    has_old_defaults() of the settings the destination is for (default_destination).
     """
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         # Checked like a folder the user typed: the default is built from the name.
-        raw = default_destination(name)
+        raw = default_destination(name, old)
     label = _label(name)
     if not isinstance(raw, str):
         return '', f"The destination of '{label}' must be text."
@@ -153,17 +180,18 @@ def destination_problems(config: ConfigDict, folder: str = '') -> list[str]:
     the link.
     """
     problems: list[str] = []
+    old = has_old_defaults(config)
     for name in get_categories(config):
         raw = config.get(f"{name}_location")
         if raw is None and name == 'other_files':
             continue  # organizer falls back to the default
         # The link check needs the folder the checks below resolve, which for a blank or padded
         # setting is not the text itself, so that folder is worked out first without resolving.
-        path, error = normalize_destination(raw, name, resolve=False)
+        path, error = normalize_destination(raw, name, resolve=False, old=old)
         if error is None:
             error = link_problem(folder, path, name)
         if error is None:
-            path, error = normalize_destination(raw, name)
+            path, error = normalize_destination(raw, name, old=old)
             if error is None and path != os.path.normpath(raw or ''):
                 error = f"The destination of '{_label(name)}' is not set to a full path."
         if error:
@@ -191,14 +219,19 @@ def link_problem(folder: str, destination: Any, name: str) -> str | None:
 def repair_destinations(config: ConfigDict) -> None:
     """Fix blank and '~' destinations saved by older versions.
 
-    Relative and protected ones are kept as they are: the run refuses them by name,
-    because guessing a new folder would move files somewhere the user never chose.
+    This version saves every destination as a full path, so a blank or missing one was saved
+    by an earlier version or by hand. It gets the default folder of the rules the settings
+    started with: in an earlier version's settings, Documents gets Downloads/PDF, where that
+    version put such files, not a second folder. Relative and protected ones are kept as they
+    are: the run refuses them by name, because guessing a new folder would move files
+    somewhere the user never chose.
     """
+    old = has_old_defaults(config)
     for name in get_categories(config):
         raw = config.get(f"{name}_location")
         # Not resolved: this runs at every start, and resolving would open any link a
         # destination goes through. Each run checks for links before it resolves anything.
-        path, error = normalize_destination(raw, name, resolve=False)
+        path, error = normalize_destination(raw, name, resolve=False, old=old)
         if error:
             logger.warning(error)
             continue
@@ -301,7 +334,8 @@ def add_category(
     if key in categories:
         return config, f"Category '{key}' already exists."
     config[key] = clean_extensions(extensions)
-    config[f"{key}_location"] = (destination or '').strip() or default_destination(key)
+    config[f"{key}_location"] = ((destination or '').strip()
+                                 or default_destination(key, has_old_defaults(config)))
     return config, None
 
 
@@ -324,8 +358,11 @@ def update_config_from_categories(
 
     Everything is checked before anything changes. Raises ValueError, naming the category, for a
     repeated name and for one category_name_problem() refuses. One saved by an older version is
-    refused too, so the user sees which one to delete. A blank destination gets the default folder.
+    refused too, so the user sees which one to delete. A blank destination gets the default folder
+    of the rules the settings started with. Everything that is no category, such as
+    DEFAULTS_KEY, is kept as it is.
     """
+    old = has_old_defaults(existing_config or {})
     cleaned: dict[str, tuple[list[str], str]] = {}
     for cat in category_data:
         key = category_key(str(cat.get('name') or ''))
@@ -334,7 +371,7 @@ def update_config_from_categories(
             raise ValueError(problem)
         if key in cleaned:
             raise ValueError(f"There are two categories named '{_label(key)}'.")
-        destination = str(cat.get('destination') or '').strip() or default_destination(key)
+        destination = str(cat.get('destination') or '').strip() or default_destination(key, old)
         cleaned[key] = (clean_extensions(cat.get('extensions') or []), destination)
 
     new_cfg: ConfigDict = dict(existing_config) if existing_config else {}
@@ -350,7 +387,7 @@ def update_config_from_categories(
         new_cfg[f"{key}_location"] = destination
     if 'other_files' not in new_cfg:
         new_cfg['other_files'] = []
-        new_cfg['other_files_location'] = default_destination('other_files')
+        new_cfg['other_files_location'] = default_destination('other_files', old)
     return new_cfg
 
 

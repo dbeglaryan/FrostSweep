@@ -17,7 +17,7 @@ from types import MappingProxyType
 from typing import Literal
 
 from . import safety
-from .config import ConfigDict, default_destination, get_categories
+from .config import ConfigDict, default_destination, get_categories, has_old_defaults
 from .scanner import file_ext
 
 CATCH_ALL = 'other_files'
@@ -190,7 +190,8 @@ def compile_rules(categories: ConfigDict) -> RuleTable:
     categories list goes to the first one and is reported in overlaps.
     """
     names = [n for n in get_categories(categories) if n != CATCH_ALL] + [CATCH_ALL]
-    catch_all = _location(categories, CATCH_ALL) or default_destination(CATCH_ALL)
+    catch_all = (_location(categories, CATCH_ALL)
+                 or default_destination(CATCH_ALL, has_old_defaults(categories)))
     rules: dict[str, Rule] = {}
     destinations: dict[str, str | None] = {}
     listed_by: dict[str, list[str]] = {}
