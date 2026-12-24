@@ -1,5 +1,6 @@
 import type { DuplicateReport as DupReport } from '../types';
 import { Copy, FileText } from 'lucide-react';
+import { countFiles, plural } from '../lib/format';
 
 interface Props {
   report: DupReport | null;
@@ -12,23 +13,23 @@ export default function DuplicateReport({ report }: Props) {
 
   return (
     <div>
-      <h3 className="text-sm font-semibold mb-2" style={{ color: 'var(--text)' }}>Duplicate Detection Results</h3>
+      <h2 className="text-sm font-semibold mb-2">What FrostSweep found</h2>
       <div className="grid grid-cols-2 gap-2 mb-3">
-        <div className="rounded-lg px-3 py-2.5 flex items-center gap-2.5" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-          <FileText size={16} style={{ color: 'var(--warning)' }} />
+        <div className="card px-3 py-2.5 flex items-center gap-2.5">
+          <FileText size={16} className="text-text-2" />
           <div>
-            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Same Name</div>
-            <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-              {summary.name_dupe_files} files in {summary.name_dupe_groups} groups
+            <div className="text-xs text-text-2">Same name</div>
+            <div className="text-sm font-semibold">
+              {countFiles(summary.name_dupe_files)} in {plural(summary.name_dupe_groups, 'set', 'sets')}
             </div>
           </div>
         </div>
-        <div className="rounded-lg px-3 py-2.5 flex items-center gap-2.5" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-          <Copy size={16} style={{ color: 'var(--danger)' }} />
+        <div className="card px-3 py-2.5 flex items-center gap-2.5">
+          <Copy size={16} className="text-text-2" />
           <div>
-            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Same Content</div>
-            <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-              {summary.content_dupe_files} files in {summary.content_dupe_groups} groups
+            <div className="text-xs text-text-2">Exact copies</div>
+            <div className="text-sm font-semibold">
+              {countFiles(summary.content_dupe_files)} in {plural(summary.content_dupe_groups, 'set', 'sets')}
             </div>
           </div>
         </div>
@@ -36,12 +37,12 @@ export default function DuplicateReport({ report }: Props) {
 
       {Object.keys(name_duplicates).length > 0 && (
         <div className="mb-3">
-          <h4 className="text-xs font-medium mb-1" style={{ color: 'var(--warning)' }}>Name Duplicates</h4>
+          <h3 className="text-xs font-semibold mb-1">Files with the same name</h3>
           <div className="space-y-1 max-h-[200px] overflow-y-auto">
             {Object.entries(name_duplicates).slice(0, 20).map(([name, paths]) => (
-              <div key={name} className="rounded px-2 py-1.5 text-xs" style={{ background: 'var(--bg-input)' }}>
-                <span className="font-medium" style={{ color: 'var(--text)' }}>{name}</span>
-                <span style={{ color: 'var(--text-muted)' }}> ({paths.length} copies)</span>
+              <div key={name} className="card px-2 py-1.5 text-xs">
+                <span className="font-semibold">{name}</span>
+                <span className="text-text-2"> ({countFiles(paths.length)})</span>
               </div>
             ))}
           </div>
@@ -50,14 +51,14 @@ export default function DuplicateReport({ report }: Props) {
 
       {Object.keys(content_duplicates).length > 0 && (
         <div>
-          <h4 className="text-xs font-medium mb-1" style={{ color: 'var(--danger)' }}>Content Duplicates</h4>
+          <h3 className="text-xs font-semibold mb-1">Exact copies</h3>
           <div className="space-y-1 max-h-[200px] overflow-y-auto">
-            {Object.entries(content_duplicates).slice(0, 20).map(([hash, paths]) => (
-              <div key={hash} className="rounded px-2 py-1.5 text-xs" style={{ background: 'var(--bg-input)' }}>
-                <span className="font-medium" style={{ color: 'var(--text)' }}>
+            {Object.entries(content_duplicates).slice(0, 20).map(([key, paths]) => (
+              <div key={key} className="card px-2 py-1.5 text-xs">
+                <span className="font-semibold">
                   {paths.map(p => p.split(/[\\/]/).pop()).join(', ')}
                 </span>
-                <span style={{ color: 'var(--text-muted)' }}> (identical content)</span>
+                <span className="text-text-2"> (the same content)</span>
               </div>
             ))}
           </div>

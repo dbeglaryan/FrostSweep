@@ -1,0 +1,200 @@
+// The shell of the window: the views, the bottom strip, the window title and the keys that work in
+// every view (sections 4.2 to 4.5 and 8.1 of the design). It has no React and no DOM, and its
+// runtime imports name the .ts file, so the unit tests can load it in Node.
+import type { ActivityEntry, UndoRun } from '../types';
+import { baseName } from './errors.ts';
+import { countFiles, formatCount, formatWhen } from './format.ts';
+
+export type View = 'tidy' | 'history' | 'duplicates' | 'rules' | 'settings';
+
+/** The views in the order of the nav pane, each with the key that opens it with Ctrl (Cmd on a Mac). */
+export const VIEWS: readonly { id: View; label: string; key: string }[] = [
+  { id: 'tidy', label: 'Tidy', key: '1' },
+  { id: 'history', label: 'History', key: '2' },
+  { id: 'duplicates', label: 'Duplicates', key: '3' },
+  { id: 'rules', label: 'Rules', key: '4' },
+  { id: 'settings', label: 'Settings', key: ',' },
+];
+
+export function viewLabel(view: View): string {
+  return VIEWS.find(v => v.id === view)?.label ?? 'Tidy';
+}
+
+/** The words for the computer the app runs on (section 7.4). */
+export function thisComputer(platform: string): string {
+  if (platform === 'win32') return 'this PC';
+  if (platform === 'darwin') return 'this Mac';
+  return 'this computer';
+}
+
+/** A shortcut as aria-keyshortcuts writes it: Ctrl is Cmd on a Mac. */
+export function keyShortcut(key: string, mac: boolean): string {
+  return `${mac ? 'Meta' : 'Control'}+${key}`;
+}
+
+/** What the file service is doing for the page. Only some of it shows in the window title. */
+export type Busy =
+  | { doing: 'look' | 'plan' | 'copies'; folder: string }
+  | { doing: 'move' | 'undo'; count: number }
+  | { doing: 'save-rules' };
+
+/**
+ * The window title, which is also the name of the taskbar button (section 4.5). Moving, putting
+ * back and looking through come first, so the taskbar says what FrostSweep is doing even while
+ * another view is open.
+ */
+export function windowTitle(view: View, folder: string, busy: Busy | null): string {
+  const titled = (words: string) => `${words} – FrostSweep`;
+  // Making a plan reads the folder again, so it looks the same as looking through.
+  if (busy?.doing === 'look' || busy?.doing === 'plan') return titled(`Looking through ${baseName(busy.folder)}`);
+  // Until the file service reports progress (FS-T5), the title has the total only.
+  if (busy?.doing === 'move') return titled(`Moving ${countFiles(busy.count)}`);
+  if (busy?.doing === 'undo') return titled(`Putting back ${countFiles(busy.count)}`);
+  if (view !== 'tidy') return titled(viewLabel(view));
+  const chosen = folder.trim();
+  return chosen ? titled(baseName(chosen)) : 'FrostSweep';
+}
+
+export interface Strip {
+  kind: 'promise' | 'last-run' | 'service';
+  long: string;   // in a window 44rem wide or more
+  short: string;  // in a narrower one
+  undo: boolean;  // whether it offers "Undo all…"
+}
+
+/**
+ * The bottom strip of section 4.4. Tidy and History show the promise even after a run, because
+ * Tidy has its own way to undo and History lists the run, so neither repeats "Undo all…".
+ */
+export function stripFor(view: View, serviceDown: boolean, lastRun: UndoRun | null, now: Date = new Date()): Strip {
+  if (serviceDown) {
+    return {
+      kind: 'service', undo: false,
+      long: 'The file service is not running. Nothing can move until it restarts.',
+      short: 'The file service is not running.',
+    };
+  }
+  if (lastRun && (view === 'duplicates' || view === 'rules' || view === 'settings')) {
+    const when = formatWhen(lastRun.started, now);
+    return {
+      kind: 'last-run', undo: true,
+      long: `Last run ${when}: moved ${countFiles(lastRun.count)} out of ${baseName(lastRun.folder)}. Every run can be undone.`,
+      short: `Last run ${when}: ${formatCount(lastRun.count)} moved.`,
+    };
+  }
+  return {
+    kind: 'promise', undo: false,
+    long: 'Nothing moves until you approve a plan. Every run can be undone, even after a restart.',
+    short: 'Nothing moves until you approve. Every run can be undone.',
+  };
+}
+
+/** A line of the log, with the view whose action wrote it, or null when no view did. */
+export type LogLine = ActivityEntry & { view: View | null };
+
+export interface StatusState {
+  view: View;
+  last: LogLine | undefined;                            // the latest line of the log
+  noticeLine: { id: number; danger: boolean } | null;  // the line with the words of the latest notice
+  connecting: boolean;                                  // the rules have not loaded, and no notice says why
+}
+
+/**
+ * The status line (sections 8.2 and 9). `spoken` is the text of the one polite status region, which
+ * reads every result, also one that arrives while the person is in another view. `visible` is the
+ * same words on screen, in the view whose action wrote them only. The words of a notice are not
+ * shown twice, not even once the notice is gone, and those of an error are left to the alert.
+ */
+export function statusFor({ view, last, noticeLine, connecting }: StatusState): { visible: string; spoken: string } {
+  if (connecting) {
+    const words = 'Connecting to the file service.';
+    // In the views whose buttons need it. History has its own sentence for the wait.
+    const visible = view === 'rules' ? `${words} The rules appear when it answers.`
+      : view === 'tidy' || view === 'duplicates' ? words : '';
+    return { visible, spoken: words };
+  }
+  if (!last) return { visible: '', spoken: '' };
+  const repeats = noticeLine?.id === last.id;
+  return {
+    visible: !repeats && (last.view ?? 'tidy') === view ? last.message : '',
+    spoken: repeats && noticeLine?.danger ? '' : last.message,
+  };
+}
+
+/** What a key does in every view. The page decides when each one has something to do. */
+export type Shortcut = View | 'choose-folder' | 'look-again' | 'review' | 'save' | 'next-region' | 'previous-region';
+
+export type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
+
+/**
+ * The shortcut of section 8.1 a key press asks for, or null. Ctrl is Cmd on a Mac. Digits are read
+ * from the key's place, so Ctrl+1 works on keyboards that need Shift for digits; letters from the
+ * key's label, so Ctrl+O works on any Latin layout.
+ */
+export function shortcutOf(press: KeyPress, mac: boolean): Shortcut | null {
+  if (press.altKey) return null;  // AltGr is Ctrl+Alt, and Alt belongs to the menu bar
+  const command = mac ? press.metaKey && !press.ctrlKey : press.ctrlKey && !press.metaKey;
+  if (!command) {
+    if (press.ctrlKey || press.metaKey) return null;
+    if (press.key === 'F5' && !press.shiftKey) return 'look-again';
+    if (press.key === 'F6') return press.shiftKey ? 'previous-region' : 'next-region';
+    return null;
+  }
+  if (press.shiftKey) return null;
+  const digit = /^Digit([1-4])$/.exec(press.code)?.[1] ?? (/^[1-4]$/.test(press.key) ? press.key : null);
+  if (digit) return VIEWS[Number(digit) - 1].id;
+  if (press.key === ',' || press.code === 'Comma') return 'settings';
+  if (press.key === 'Enter') return 'review';
+  const letter = /^[a-z]$/i.test(press.key) ? press.key.toLowerCase() : /^Key([A-Z])$/.exec(press.code)?.[1].toLowerCase();
+  if (letter === 'o') return 'choose-folder';
+  if (letter === 's') return 'save';
+  return null;
+}
+
+/** What the page is doing, as far as the keys need to know. */
+export interface KeyState {
+  view: View;
+  locked: boolean;     // the file service is doing something for the page
+  ready: boolean;      // the rules have loaded
+  folder: string;      // the folder chosen on Tidy
+  canReview: boolean;  // the filters make sense, so Review the plan can be pressed
+}
+
+/**
+ * What a key may start. Moving and putting back files are not here: they always need a button,
+ * and the most a key does is open the plan, which still needs Move (section 8.1).
+ */
+export interface KeyActions {
+  chooseView: (view: View) => void;
+  chooseFolder: () => void;
+  lookAgain: () => void;
+  review: () => void;
+  save: () => void;
+  focusRegion: (back: boolean) => void;
+}
+
+/**
+ * What each key does now. One that is left out has nothing to do, so it keeps its usual meaning.
+ * Each works only where its button does, and only while that button can be pressed.
+ */
+export function shortcutActions(state: KeyState, actions: KeyActions): Partial<Record<Shortcut, () => void>> {
+  const onTidy = state.view === 'tidy' && !state.locked && state.ready;
+  return {
+    ...Object.fromEntries(VIEWS.map(v => [v.id, () => actions.chooseView(v.id)])),
+    'choose-folder': state.locked ? undefined : actions.chooseFolder,
+    'look-again': onTidy && state.folder.trim() ? actions.lookAgain : undefined,
+    review: onTidy && state.canReview ? actions.review : undefined,
+    save: state.view === 'rules' && !state.locked && state.ready ? actions.save : undefined,
+    'next-region': () => actions.focusRegion(false),
+    'previous-region': () => actions.focusRegion(true),
+  };
+}
+
+/**
+ * F6 moves between the regions: nav pane, page and bottom strip, then round again. Shift+F6 goes the
+ * other way. From outside every region, F6 starts at the first and Shift+F6 at the last.
+ */
+export function nextRegion(current: number, count: number, back: boolean): number {
+  if (current < 0 || current >= count) return back ? count - 1 : 0;
+  return (current + (back ? count - 1 : 1)) % count;
+}

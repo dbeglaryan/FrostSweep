@@ -1,23 +1,44 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, nativeTheme } from 'electron';
 import * as path from 'path';
 import { getApiPort, startPython, stopPython } from './python';
+import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
 
 const DEV_URL = 'http://localhost:5173';
 // Compiled code runs from <root>/electron/dist, so the project root is two folders up.
 const UI_FILE = path.join(__dirname, '..', '..', 'frontend', 'dist', 'index.html');
 // Must match the application-name meta tag in frontend/index.html
 const UI_MARKER = '<meta name="application-name" content="FrostSweep"';
-const STARTING_PAGE = 'data:text/html;charset=utf-8,' + encodeURIComponent(
-  '<title>FrostSweep</title><body style="display:grid;place-items:center;height:95vh;'
-  + 'font:16px system-ui;background:#0f172a;color:#cbd5e1">Starting FrostSweep...</body>');
 
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
+let themeChoice: ThemeChoice = 'system';
 
 // Keep development settings apart from those of an installed copy.
 if (!app.isPackaged) {
   app.setPath('userData', `${app.getPath('userData')}-dev`);
 }
+
+const themeFile = () => path.join(app.getPath('userData'), 'theme.json');
+
+function paintWindow() {
+  mainWindow?.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors));
+}
+
+// The page saves the choice itself and sends it on every start and every change.
+ipcMain.handle('theme:set', (_event, choice: unknown) => {
+  if (!isThemeChoice(choice)) throw new Error('The theme must be system, light or dark.');
+  // Native dialogs and the page's prefers-color-scheme follow this too.
+  nativeTheme.themeSource = choice;
+  paintWindow();
+  if (choice === themeChoice) return;
+  themeChoice = choice;
+  try {
+    saveTheme(themeFile(), choice);
+  } catch (err) {
+    // The theme still applies now. The next start opens in the colours of the old choice first.
+    console.error(`FrostSweep: could not save the theme. ${err instanceof Error ? err.message : err}`);
+  }
+});
 
 // Register IPC handlers once at module level (not per-window)
 ipcMain.handle('dialog:openFolder', async () => {
@@ -105,12 +126,19 @@ async function showUi(win: BrowserWindow) {
 }
 
 async function createWindow() {
+  // Before the window exists, so it opens in the right colours and never flashes white.
+  themeChoice = readSavedTheme(themeFile());
+  nativeTheme.themeSource = themeChoice;
   const win = new BrowserWindow({
     width: 1100,
     height: 800,
-    minWidth: 800,
-    minHeight: 600,
+    // The page has a layout for a narrow window down to this size (section 10 of the design)
+    minWidth: 400,
+    minHeight: 500,
+    // Hidden until Alt is pressed, so the page has the room
+    autoHideMenuBar: true,
     title: 'FrostSweep',
+    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -120,6 +148,11 @@ async function createWindow() {
   mainWindow = win;
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+  });
+  // The window shows the page's title, which says where the person is and what FrostSweep is doing.
+  // A page without a title of its own would show its file name, so the window keeps the one it has.
+  win.on('page-title-updated', (event, title, explicitSet) => {
+    if (!explicitSet || !title.trim()) event.preventDefault();
   });
 
   // Files survive a kill in the middle of a run, but the run stops half way, so ask first.
@@ -157,7 +190,7 @@ async function createWindow() {
     })();
   });
 
-  win.loadURL(STARTING_PAGE).catch(() => {});
+  win.loadURL(startingPage()).catch(() => {});
 
   try {
     await startPython(onBackendCrash);
@@ -176,7 +209,11 @@ if (app.requestSingleInstanceLock()) {
     if (mainWindow?.isMinimized()) mainWindow.restore();
     mainWindow?.focus();
   });
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    // With "system", the window follows when Windows or macOS switches between light and dark.
+    nativeTheme.on('updated', paintWindow);
+    return createWindow();
+  });
 } else {
   app.quit();
 }

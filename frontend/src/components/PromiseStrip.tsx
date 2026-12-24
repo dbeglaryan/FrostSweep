@@ -1,0 +1,26 @@
+import { History as HistoryIcon, OctagonAlert, ShieldCheck } from 'lucide-react';
+import type { Strip } from '../lib/shell';
+
+const ICONS = { promise: ShieldCheck, 'last-run': HistoryIcon, service: OctagonAlert };
+
+interface Props {
+  strip: Strip;
+  onUndo: () => void;  // "Undo all…"
+}
+
+/**
+ * The bottom strip of section 4.4 of the design, under the page in every view. Both texts are on the
+ * page and the width of the window shows one, so a zoomed window gets the short one too.
+ */
+export default function PromiseStrip({ strip, onUndo }: Props) {
+  const Icon = ICONS[strip.kind];
+  return (
+    // tabIndex: F6 can move the focus here when the strip has no button
+    <footer id="app-strip" tabIndex={-1} className={`strip${strip.kind === 'service' ? ' strip-danger' : ''}`}>
+      <Icon size={16} className="strip-icon" />
+      <span className="strip-long">{strip.long}</span>
+      <span className="strip-short">{strip.short}</span>
+      {strip.undo && <button type="button" onClick={onUndo} className="btn">Undo all…</button>}
+    </footer>
+  );
+}

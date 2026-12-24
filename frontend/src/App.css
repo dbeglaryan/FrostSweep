@@ -1,90 +1,390 @@
-/* Utility button classes */
-.btn-primary {
-  background: var(--accent);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-primary:hover { opacity: 0.85; }
-.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Component styles from section 3.9 of the design. They live in Tailwind's components layer, so a
+   utility class on the same element still wins over them, and Tailwind's base styles never do.
+   The layer order is repeated here so it holds even if this file loads before index.css. */
+@layer theme, base, components, utilities;
 
-.btn-secondary {
-  background: var(--bg-input);
-  color: var(--text);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-secondary:hover { opacity: 0.85; }
-.btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+@layer components {
+  /* Buttons. One main button per screen or dialog; everything else is a standard button or a link. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 400;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  }
+  .btn:hover { background: var(--raised); }
 
-.btn-success {
-  background: var(--success);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-success:hover { opacity: 0.85; }
-.btn-success:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-main {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-fill);
+    font-weight: 600;
+  }
+  .btn-main:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
-.btn-warning {
-  background: var(--warning);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-warning:hover { opacity: 0.85; }
-.btn-warning:disabled { opacity: 0.4; cursor: not-allowed; }
+  /* Delete is a red outline. Only its final confirmation is solid red. */
+  .btn-del { color: var(--danger); border-color: var(--danger); }
+  .btn-del:hover { background: var(--danger-soft); }
+  .btn-del-final {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: var(--on-fill);
+    font-weight: 600;
+  }
+  .btn-del-final:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
 
-.btn-danger {
-  background: var(--danger);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-danger:hover { opacity: 0.85; }
-.btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
+  /* 32 x 32, no border until hover. It always needs an aria-label. */
+  .btn-icon {
+    width: 2rem;
+    padding: 0;
+    border-color: transparent;
+    background: none;
+  }
+  .btn-icon:hover { background: var(--raised); }
 
-.btn-accent {
-  background: var(--accent);
-  color: #fff;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-accent:hover { opacity: 0.85; }
+  /* Disabled: secondary text and a dashed edge, never opacity, so the label still passes contrast. */
+  .btn:disabled, .btn:disabled:hover {
+    background: none;
+    color: var(--text-2);
+    border: 1px dashed var(--edge);
+    font-weight: 400;
+    cursor: not-allowed;
+  }
 
-.input-sm {
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  outline: none;
+  /* For actions inside sentences. Always underlined, with a 24 px target. */
+  .btn-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.5rem;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 2px;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .btn-link:hover { text-decoration-thickness: 2px; }
+  .btn-link:disabled { color: var(--text-2); text-decoration-style: dashed; cursor: not-allowed; }
+
+  /* Fields: the label above in weight 600, a 32 px input with an edge border. */
+  .field-label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
+  .input {
+    min-height: 2rem;
+    width: 100%;
+    padding: 0 0.5rem;
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .input:disabled { border-style: dashed; color: var(--text-2); cursor: not-allowed; }
+
+  /* A radio or checkbox with its words. The whole label is the target, at least 24 px high at any
+     text size, and the box stays on the first line when the words wrap. */
+  .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding-block: max(0px, (1.5rem - 1lh) / 2);
+    cursor: pointer;
+  }
+  .check > input { margin-top: max(0px, (1lh - 1rem) / 2); }
+  .check:has(> input:disabled) { color: var(--text-2); cursor: not-allowed; }
+
+  /* Cards have a 1 px line border and no shadow. */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+
+  /* The current nav item has a soft accent fill and a 3 px accent bar on its left edge. */
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  .nav-item:hover { background: var(--raised); }
+  .nav-item[aria-current=page] { background: var(--accent-soft); font-weight: 600; }
+  .nav-item[aria-current=page]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  /* The shell of section 4.2: the nav pane, then the page over the bottom strip. Only the page
+     scrolls, so the nav pane and the strip stay in view. The shell is the container of section 10,
+     so a narrow window and a zoomed one get the same layout. */
+  .shell { container: app / inline-size; height: 100vh; }
+  .app {
+    display: grid;
+    grid-template-columns: 13.5rem minmax(0, 1fr);
+    height: 100%;
+  }
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    padding: 12px 8px;
+    border-right: 1px solid var(--line);
+    background: var(--bg);
+    overflow: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 12px; font-weight: 600; }
+  .brand-name { margin-right: auto; }
+  /* Settings beside the brand, for a narrow window only */
+  .nav-narrow { display: none; position: relative; }
+  .nav-narrow[aria-current=page] { background: var(--accent-soft); }
+  .nav-narrow[aria-current=page]::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .nav-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .nav-end { margin-top: auto; padding-top: 2px; }
+  .column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 24px 32px 32px; }
+  .page { display: flex; flex-direction: column; gap: 16px; max-width: 48rem; margin: 0 auto; }
+  /* The heading takes the focus when its view opens, so its ring is as wide as its words */
+  .page-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+  .t-title { margin: 0; font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; }
+  .t-section { margin: 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
+
+  /* The bottom strip of section 4.4. The width of the window picks the long or the short text. */
+  .strip {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 4px 32px;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .strip-icon { color: var(--accent); }
+  .strip-danger .strip-icon { color: var(--danger); }
+  .strip > .btn { margin-left: auto; }
+  .strip-short { display: none; }
+  /* F6 can focus the page or the strip as a whole. Their ring is drawn inside, where the edge of
+     the window cannot cut it off. */
+  .scroll:focus-visible, .strip:focus-visible { outline-offset: -2px; }
+
+  /* List rows: an icon, the name, meta lines in small secondary text, and actions on the right. */
+  .list { margin: 0; padding: 0; list-style: none; }
+  .list > li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    align-items: start;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .list > li:last-child { border-bottom: 0; }
+  .list-icon { margin-top: 2px; color: var(--text-2); }
+  .meta { color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  /* A state is a word with an icon, never a colour alone */
+  .state { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; line-height: 1rem; color: var(--text-2); }
+  .state-ok { color: var(--ok); }
+  .empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px; }
+
+  /* Below 44rem the nav pane becomes a top row: the brand with Settings, then the four views as
+     tabs with a 2 px underline on the current one (section 10). */
+  @container app (max-width: 44rem) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .nav {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0;
+      padding: 4px 8px 0;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      overflow: visible;
+    }
+    .brand { flex: 1; padding: 4px 8px 4px 4px; }
+    .nav-narrow { display: inline-flex; }
+    .nav-end { display: none; }
+    .nav-list { flex-direction: row; width: 100%; gap: 0; overflow-x: auto; }
+    .nav-item { width: auto; min-height: 2.5rem; padding: 0 12px; gap: 8px; border-radius: 0; }
+    /* The row of tabs can scroll sideways, which would cut off a ring drawn outside a tab */
+    .nav-item:focus-visible { outline-offset: -2px; }
+    .nav-item[aria-current=page] { background: none; }
+    .nav-item[aria-current=page]::before { left: 8px; right: 8px; top: auto; bottom: 0; width: auto; height: 2px; border-radius: 0; }
+    .scroll { padding: 16px; }
+    .strip { padding: 4px 16px; }
+    .strip-long { display: none; }
+    .strip-short { display: inline; }
+    .list > li { grid-template-columns: auto minmax(0, 1fr); }
+    .list .acts { grid-column: 2; justify-content: flex-start; margin-top: 6px; }
+  }
+  /* Below 30rem the tabs lose their icons and may wrap. */
+  @container app (max-width: 30rem) {
+    .nav-item > svg { display: none; }
+    .nav-list { flex-wrap: wrap; overflow-x: visible; }
+    .nav-item { padding: 0 10px; }
+  }
+  /* Below 20rem high, as at 400% zoom, a fixed top bar and strip would leave the page a sliver.
+     There the window scrolls as one, and they scroll away with the page (WCAG 1.4.10). The default
+     window at 200% stays above it, with the strip in view. */
+  @media (max-height: 20rem) {
+    .shell, .app { height: auto; min-height: 100vh; }
+    .scroll { flex: none; overflow: visible; }
+  }
+
+  /* A file type that can be switched on and off. The check icon and aria-pressed carry the state. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.5rem;
+    padding: 0 0.5rem;
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  }
+  .chip:hover { background: var(--raised); }
+  .chip[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
+
+  /* A line shows how far work has got: the filled part is accent on a track of the line colour.
+     Its width follows the work without easing. */
+  .line {
+    height: 0.5rem;
+    border-radius: 9999px;
+    overflow: hidden;
+    background: var(--line);
+  }
+  .line-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width var(--t-panel) linear;
+  }
+
+  /* Dialogs, menus and the save bar are the only raised things, with the one shadow. */
+  .dialog {
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+
+  .menu {
+    padding: 0.25rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .menu-item {
+    display: block;
+    width: 100%;
+    min-height: 2rem;
+    padding: 0.25rem 0.5rem;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-item:hover { background: var(--raised); }
+
+  /* A row that opens and closes a group, such as a plan group. */
+  .disclosure {
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  .disclosure:hover { background: var(--raised); }
+
+  /* A notice: a 3 px bar on the left, a soft fill and an icon in the colour of its kind, one bold
+     sentence, one plain sentence and at most one action. The icon spans the rows beside them. */
+  .notice {
+    display: grid;
+    /* minmax(0, ...) and overflow-wrap let a long path wrap instead of widening a narrow window */
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 12px;
+    padding: 12px 16px;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 4px 4px 0;
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+  .notice > .notice-icon { grid-row: span 3; margin-top: 2px; color: var(--accent); }
+  .notice > b { font-weight: 600; overflow-wrap: anywhere; }
+  .notice > p { margin: 0; overflow-wrap: anywhere; }
+  .notice-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .notice-acts > .btn { max-width: 100%; white-space: normal; }
+  .notice-ok { border-left-color: var(--ok); background: var(--ok-soft); }
+  .notice-ok > .notice-icon { color: var(--ok); }
+  .notice-warn { border-left-color: var(--warn); background: var(--warn-soft); }
+  .notice-warn > .notice-icon { color: var(--warn); }
+  .notice-danger { border-left-color: var(--danger); background: var(--danger-soft); }
+  .notice-danger > .notice-icon { color: var(--danger); }
+
+  /* Forced colours: controls keep a visible border, the main and final delete buttons a heavier
+     one, and the current nav item and a chosen file type use the system highlight. */
+  @media (forced-colors: active) {
+    .btn, .input, .chip { border: 1px solid ButtonText; }
+    .btn-main, .btn-del-final { border: 2px solid ButtonText; }
+    .btn:disabled, .btn:disabled:hover, .input:disabled { border: 1px dashed GrayText; color: GrayText; }
+    .nav-item[aria-current=page]::before, .nav-narrow[aria-current=page]::before { background: Highlight; }
+    .chip[aria-pressed=true] { border: 2px solid Highlight; }
+    /* Forced colours would paint both parts of a line in the window colour. */
+    .line { forced-color-adjust: none; background: GrayText; }
+    .line-fill { background: Highlight; }
+    /* The fill is gone, so the bar alone marks a notice. */
+    .notice { border-left-color: CanvasText; }
+  }
 }

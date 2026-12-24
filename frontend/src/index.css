@@ -1,39 +1,166 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+:root, [data-theme=light] {
+  color-scheme: light;
+  --bg: #F3F5F5;
+  --surface: #FFFFFF;
+  --raised: #E6EBEC;
+  --line: #CBD4D7;
+  --edge: #6B7B83;
+  --text: #172125;
+  --text-2: #4A5A62;
+  --accent: #0B5F77;
+  --accent-hover: #084C5F;
+  --accent-soft: #E3EFF3;
+  --ok: #27663B;
+  --ok-soft: #E5F1E8;
+  --warn: #7F4F00;
+  --warn-soft: #FAEFDC;
+  --danger: #AE2A1C;
+  --danger-hover: #8F2216;
+  --danger-soft: #FAE7E4;
+  --on-fill: #FFFFFF;
+  --focus: #172125;
+  --mark: #2C6353;
+  --scrim: rgb(23 33 37 / .45);
+  --shadow: 0 4px 16px rgb(0 0 0 / .24);
+}
+
+[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #12181B;
+  --surface: #1A2226;
+  --raised: #253036;
+  --line: #34424A;
+  --edge: #74868F;
+  --text: #E5EBED;
+  --text-2: #AAB8BE;
+  --accent: #86C5D8;
+  --accent-hover: #A5D5E4;
+  --accent-soft: #1B3139;
+  --ok: #8CC39A;
+  --ok-soft: #1B2E24;
+  --warn: #E3AC52;
+  --warn-soft: #322819;
+  --danger: #F28B7D;
+  --danger-hover: #F6A396;
+  --danger-soft: #3A2320;
+  --on-fill: #0E1518;
+  --focus: #E5EBED;
+  --scrim: rgb(0 0 0 / .6);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-soft: var(--danger-soft);
+  --color-on-fill: var(--on-fill);
+  --color-focus: var(--focus);
+  --color-mark: var(--mark);
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+}
+
+/* Everything above is the token block of the design (section 3.1), as generated. Do not edit it by
+   hand: a new value must pass tests/contrast.test.mjs in both themes. */
+
+/* The tests quote banned class names on purpose. Tailwind must not turn them into styles. */
+@source not "../tests";
+
+/* Motion values from section 3.6, for the component styles in App.css. */
 :root {
-  --bg-primary: #0f172a;
-  --bg-card: #1e293b;
-  --bg-input: #334155;
-  --border: #475569;
-  --text: #e2e8f0;
-  --text-muted: #94a3b8;
-  --accent: #0ea5e9;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --danger: #ef4444;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --t-fast: 120ms;
+  --t-panel: 180ms;
 }
 
-.light {
-  --bg-primary: #f1f5f9;
-  --bg-card: #ffffff;
-  --bg-input: #e2e8f0;
-  --border: #cbd5e1;
-  --text: #1e293b;
-  --text-muted: #64748b;
+/* More contrast: dividers use the control edge, and secondary text uses the main text colour. */
+@media (prefers-contrast: more) {
+  :root, [data-theme=light], [data-theme=dark] {
+    --line: var(--edge);
+    --text-2: var(--text);
+  }
 }
 
-body {
-  margin: 0;
-  background: var(--bg-primary);
-  color: var(--text);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
+@layer base {
+  /* Body text is 14 / 20. Every size is in rem, so text follows the zoom. */
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #root {
+    min-height: 100vh;
+  }
+
+  /* The focus ring: 2 px in the focus colour with a 2 px gap. It is never removed. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  input[type=checkbox], input[type=radio] {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    flex: none;
+    accent-color: var(--accent);
+  }
+
+  /* Icons draw with a 1.75 stroke (section 3.7) and never shrink beside long words. */
+  svg.lucide {
+    flex: none;
+    stroke-width: 1.75;
+  }
+
+  ::placeholder {
+    color: var(--text-2);
+    opacity: 1;
+  }
+
+  dialog {
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  dialog::backdrop {
+    background: var(--scrim);
+  }
 }
 
-#root {
-  min-height: 100vh;
+/* Reduced motion turns off every transition and animation. The words carry the state. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 
-::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-track { background: var(--bg-primary); }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+}

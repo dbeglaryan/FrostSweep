@@ -6,4 +6,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('dialog:openSave', defaultName, fileTypes),
   getApiPort: () => ipcRenderer.invoke('get-api-port'),
   getPlatform: () => process.platform,
+  // The main process accepts only 'system', 'light' or 'dark'.
+  setTheme: (choice: string) => ipcRenderer.invoke('theme:set', choice),
 });

@@ -5,6 +5,7 @@ interface Props {
   value: string[];
   onChange: (exts: string[]) => void;
   label: string;
+  id?: string;
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;

@@ -97,12 +97,17 @@ async function withApp(check) {
 }
 
 async function checkUi(evaluate) {
-  // The category table is filled only from the UI's own request to the backend.
+  // The category table is filled only from the UI's own request to the backend. It is in the Rules
+  // view, which the window does not open with, so each try opens it from the nav pane as a user does.
   await until('the UI to show its settings', async () => {
     const body = await evaluate('document.body.innerText');
     // A failed first try stays in the log after a retry gets through, so success is checked first.
     if (/compressed.files/i.test(body)) return true;
-    if (body.includes('Cannot reach the backend')) throw new Error(body.split('\n').find(l => l.includes('Cannot reach the backend')));
+    await evaluate(`document.querySelector('[data-view="rules"]:not([aria-current])')?.click()`);
+    // The notice the page shows when its first request to the file service gets no answer.
+    if (body.includes('file service is not running')) {
+      throw new Error(body.split('\n').find(l => l.includes('file service is not running')));
+    }
     return false;
   }).catch(async (err) => {
     throw new Error(`${err.message}\nAddress: ${await evaluate('location.href')}\nRequests: ${await evaluate(

@@ -1,19 +1,22 @@
 # FrostSweep
 
-A cross-platform file organizer that scans, categorizes, and moves files into organized folders. Built with React, Electron, and Python.
+A cross-platform app that tidies a folder: it looks through the folder, shows a plan of where each file will go, and moves the files only after you approve the plan. Built with React, Electron, and Python.
 
 ## Features
 
-- **Smart Scanning** — Scan any folder to discover file types, with optional subdirectory recursion
-- **Category System** — Define custom categories with extension rules and destination folders
-- **Review before moving** — **Review plan** lists every file that will move, with its new name and folder, and every file that stays and why. Nothing moves until you click **Move**, and the run does exactly what the plan says: a file that changed, or whose new name was taken in the meantime, stays where it is and is reported
-- **Undo** — Reverse the last organization with one click, also after a restart. Undo never replaces a newer file: it keeps both. Folders the run created are removed once they are empty
+- **One window, five views** — The pane on the left opens **Tidy**, **History**, **Duplicates**, **Rules** and, at its bottom, **Settings**. In a narrow window it becomes a row of tabs at the top. The strip at the bottom of the window says that nothing moves until you approve a plan, and in Duplicates, Rules and Settings it names the last run. The window title says where you are and what FrostSweep is doing, for example "Looking through Downloads – FrostSweep". The window can be made as small as 400 × 500, and its menu bar shows when you press Alt
+- **Keyboard** — Ctrl+1 to Ctrl+4 open Tidy, History, Duplicates and Rules, Ctrl+, opens Settings (Cmd on a Mac), and F6 moves between the pane, the page and the strip. Ctrl+O chooses a folder, F5 looks through it again, Ctrl+Enter reviews the plan and Ctrl+S saves the rules. No key moves or puts back files on its own. [docs/USAGE.md](docs/USAGE.md#keyboard) lists them
+- **Look through a folder** — See the files and file types a folder holds, with or without its subfolders
+- **Rules** — Each rule names file types and the folder they go to. Add, change and delete rules in the Rules view
+- **Review before moving** — **Review the plan** lists every file that will move, with its new name and folder, and every file that stays where it is and why, in plain words. Nothing moves until you click **Move**, and the run does exactly what the plan says: a file that changed, or whose new name was taken in the meantime, stays where it is and is reported
+- **Undo** — Put the files of the last run back with one click, on Tidy or in History, also after a restart. Undo never replaces a newer file: it keeps both. Folders the run created are removed once they are empty
 - **Leaves alone what must not move** — Recognised projects (a folder that holds `.git`, `package.json`, `pyproject.toml` or a similar file), app bundles, and program folders with the `.exe` and `.dll` side by side stay whole. Links, hidden items, unfinished downloads and cloud-only files stay where they are. The activity log says what was left alone and why
-- **Protected folders** — System, program and app data folders are refused as a source and as a destination, and skipped inside a subfolder run. A destination must be a full path. [docs/USAGE.md](docs/USAGE.md#what-frostsweep-leaves-alone) lists these rules and what they do not cover
-- **Duplicate Detection** — Find files with identical names or content (MD5 hash)
-- **Filters** — Filter by file size, modification date, and extensions to include only or to leave out
-- **Statistics** — View file counts, sizes, and category breakdowns after scanning
-- **Dark/Light Theme** — Modern UI with theme toggle
+- **Protected folders** — System, program and app data folders are refused as a source and as a destination, and left alone inside a subfolder run. A rule's folder must be a full path. [docs/USAGE.md](docs/USAGE.md#what-frostsweep-leaves-alone) lists these rules and what they do not cover
+- **Exact copies** — The Duplicates view finds exact copies (files with the same content) and files with the same name, in the folder chosen in Tidy
+- **Filters** — Only files changed after or before a date, of a smallest or largest size, or of chosen file types, or never these file types
+- **What is in a folder** — File counts and sizes per rule after looking through a folder
+- **Clear words and numbers** — Sizes, counts and times read the same everywhere: 4.2 MB, 1,204 files, today at 14:02. A problem says what happened and what to do, with at most one button, and keeps the technical details for the developer console. [docs/USAGE.md](docs/USAGE.md#when-something-goes-wrong) shows how
+- **Appearance** — In Settings: Same as Windows (Same as macOS on a Mac, Same as the system on Linux), Light or Dark. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings
 - **Cross-Platform** — Windows, macOS, and Linux
 
 ## Quick Start
@@ -69,7 +72,9 @@ To work in a browser instead, run `npm run dev:backend` and `npm run dev:fronten
 
 The files are `frostsweep_config.json` and `recent_folders.json`. To move settings, close the app and copy them.
 
-`frostsweep_config.json` holds the whole list of categories, so a category you delete stays deleted after a restart. A file you write by hand is used as it is: categories it does not list are not added. Without any categories in it, the defaults are used.
+The **Appearance** choice is not in them. The page keeps it in its own storage, and the desktop app keeps a copy in `theme.json` in the same folder, so the window opens in the right colours. Choose it again after moving settings to another computer.
+
+`frostsweep_config.json` holds the whole list of rules (the file calls them categories), so a rule you delete stays deleted after a restart. A file you write by hand is used as it is: rules it does not list are not added. Without any rules in it, the defaults are used.
 
 ### Running Tests
 
@@ -80,7 +85,8 @@ cd backend && python -m pytest tests/ -v
 # Desktop shell tests
 npm run test:electron
 
-# Frontend unit tests
+# Frontend unit tests, including the check that the window says "look through" and "rule",
+# never "scan" or "category" (frontend/tests/words.test.mjs lists every word it avoids)
 cd frontend && npm test
 
 # Frontend type check and build
@@ -134,10 +140,14 @@ frostsweep/
 │   ├── tests/        Backend test suite
 │   └── main.py       FastAPI application
 ├── frontend/         React + Vite frontend
-│   └── src/
-│       ├── api/      API client
-│       ├── components/  UI components
-│       └── types/    TypeScript types
+│   ├── src/
+│   │   ├── api/      API client
+│   │   ├── components/  UI components, including the nav pane and the bottom strip
+│   │   ├── views/    Tidy, History, Duplicates, Rules and Settings
+│   │   ├── hooks/    The keyboard shortcuts
+│   │   ├── lib/      Words, numbers, plans, problems and the shell, without React
+│   │   └── types/    TypeScript types
+│   └── tests/        Frontend unit tests
 ├── electron/         Electron main process
 └── package.json      Root project config
 ```

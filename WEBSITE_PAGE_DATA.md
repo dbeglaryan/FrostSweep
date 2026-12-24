@@ -5,7 +5,7 @@
 ## 1. TOOL IDENTITY
 
 - **Tool name:** FrostSweep
-- **One-line tagline:** Cross-platform file organizer with smart categorization and one-click undo
+- **One-line tagline:** Cross-platform app that tidies folders by your rules, with a plan to review and one-click undo
 - **GitHub repo URL:** https://github.com/dbeglaryan/FrostSweep
 - **Author:** Daniel Beglaryan (FrostNode)
 - **License:** MIT
@@ -18,22 +18,22 @@
 
 - **Large title text:** FrostSweep
 - **Typing animation phrases:**
-  1. `Scanning 2,847 files across 14 extensions...`
+  1. `Found 2,847 files of 14 file types.`
   2. `Moving report.pdf → ~/Documents/PDF/`
-  3. `Detected 23 duplicate files by content hash`
-  4. `Plan ready: 156 files to move, 4 to leave`
-  5. `Undo complete — 89 files restored to original locations`
-  6. `Filtering by size > 10MB, modified after 2024-01-01`
-  7. `Category "3D Models" created → .obj, .fbx, .blend`
-  8. `Moved 156 files, left 4, failed 0`
+  3. `Found 23 sets of exact copies`
+  4. `Plan ready. 156 files can go into 6 folders. 4 will stay where they are.`
+  5. `Put back 89 files.`
+  6. `Changed after 1 Jan 2024 and at least 10 MB.`
+  7. `Rule "3D Models": .obj .fbx .blend`
+  8. `Moved 156 files. 4 stayed where they were.`
 
-- **Tagline:** Scan, categorize, and organize files into clean folder structures. Review the plan before anything moves. Undo when you need to. Built with React, Electron, and Python.
+- **Tagline:** Look through a folder, review the plan, and move files into clean folders by your rules. Nothing moves before you approve the plan. Undo when you need to. Built with React, Electron, and Python.
 
 - **Stats bar:**
   - `4,800+` Lines of Code
   - `12` API Endpoints
   - `62` Tests Passing
-  - `13` UI Components
+  - `23` UI Components
   - `3` Platforms Supported
   - `5` Core Modules
 
@@ -51,69 +51,69 @@
 
 | # | Feature Name | Description | Icon |
 |---|-------------|-------------|------|
-| 1 | **Smart File Scanning** | Scans any folder to discover all file types, computing total counts, sizes, and per-category breakdowns in a single pass. Supports recursive subdirectory traversal. | ScanSearch |
-| 2 | **Custom Category System** | Create, edit, and delete file categories with custom extension rules and destination folder paths. Seven built-in categories included out of the box. | Layers |
-| 3 | **Review Plan** | See exactly where every file will move, and under which name, before anything moves. The plan groups files by category, with their sizes and folders, and lists every file that stays and why. | Eye |
+| 1 | **Look Through a Folder** | Looks through any folder to find all its file types, with total counts, sizes, and a breakdown per rule in a single pass. Goes into subfolders when you ask it to. | ScanSearch |
+| 2 | **Your Own Rules** | Create, edit, and delete rules: each names file types and the folder they go to. Seven built-in rules included out of the box. | Layers |
+| 3 | **Review the Plan** | See exactly where every file will move, and under which name, before anything moves. The plan groups files by rule, with their sizes and folders, says in one line how many stay where they are and why, and lists each of them in plain words. | Eye |
 | 4 | **Moves Exactly as Approved** | The run carries out the plan you approved and never picks another name or folder. A file that changed, was removed, or whose new name was taken in the meantime stays where it is, and the log says so. | FileOutput |
-| 5 | **One-Click Undo** | Reverse the last organization instantly. Files are restored to their original locations with parent directories recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
-| 6 | **Duplicate Detection** | Find duplicate files by two methods: same filename across directories, and identical content via MD5 hash comparison with 64KB block reads. | FileSearch |
-| 7 | **Six-Dimension Filtering** | Filter by minimum/maximum file size, modified-after/before dates, extensions to include only, and extensions to leave out. All filters combine for precise targeting, and the plan says how many files they left out. | ScanSearch |
-| 8 | **Extension Selection Grid** | After scanning, toggle individual file types on/off via interactive pills. Search, select all, or deselect all. Selected types become an implicit whitelist filter. | Layers |
-| 9 | **Real-Time Activity Log** | Color-coded, timestamped log of every operation — scans, plans, moves, errors. Follows new lines while you are at its end, clearable, and exportable to CSV. | FileText |
-| 10 | **Scan Statistics Dashboard** | Visual breakdown showing total files, total size, category distribution, and the top 5 largest files discovered during scanning. | Database |
-| 11 | **Dark & Light Themes** | Full dark/light theme toggle with CSS custom properties. Dark mode default with a slate/sky color palette. | Eye |
+| 5 | **One-Click Undo** | Put the files of the last run back at once, from Tidy or from History. Files return to where they were, with parent folders recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
+| 6 | **Exact Copies** | Find copies by two methods: the same name in different folders, and the same content, compared with an MD5 checksum read in 64 KB blocks. | FileSearch |
+| 7 | **Six-Dimension Filtering** | Filter by smallest and largest size, changed after and before dates, only these file types, and never these file types. All filters combine for precise targeting, and the plan names them in one sentence and counts the files they left out. | ScanSearch |
+| 8 | **File Type Selection Grid** | After looking through a folder, switch file types on and off with interactive pills. Find a type, Select all, or Select none. The chosen types become an implicit "only these" filter. | Layers |
+| 9 | **Real-Time Activity Log** | Colour-coded, timestamped log of every step: looking through, plans, moves, problems. Follows new lines while you are at its end, clearable, and the latest run can be saved as a CSV receipt. | FileText |
+| 10 | **What Is in a Folder** | Visual breakdown showing the number of files, total size, files per rule, and the largest file found while looking through. | Database |
+| 11 | **Light & Dark Themes** | In Settings, choose Same as Windows (Same as macOS, or Same as the system on Linux), Light or Dark. The default follows the system. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Cool grey surfaces with one blue accent (deep blue in light, ice blue in dark); text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings. | Eye |
 | 12 | **Native Desktop Dialogs** | OS-native folder picker and file save dialogs via Electron IPC. Falls back to browser prompts when running without Electron. | HardDrive |
-| 13 | **Path Security** | System, program and app data folders are refused as a source, skipped inside a subfolder run, and refused as a destination. Every destination is checked and must be a full path. Recognised projects and app bundles stay whole, and links are never followed. Export paths are validated. CORS restricted to localhost only. Backend binds exclusively to 127.0.0.1. | Shield |
-| 14 | **Catch-All Organization** | In a one-folder run, files with unknown extensions route to subfolders under "Other Files", organized by extension name. In a subfolder run they stay in place, because they usually belong to something, unless you tick one box. Nothing is skipped silently: the activity log lists what stayed and why. | Radar |
+| 13 | **Path Security** | System, program and app data folders are refused as a source, left alone inside a subfolder run, and refused as a destination. Every rule's folder is checked and must be a full path. Recognised projects and app bundles stay whole, and links are never followed. Export paths are validated. CORS restricted to localhost only. Backend binds exclusively to 127.0.0.1. | Shield |
+| 14 | **Catch-All Folder** | In a one-folder run, files that fit no rule go to subfolders under "Other Files", named after their file type. In a subfolder run they stay in place, because they usually belong to something, unless you tick one box. Nothing is left out silently: the activity log lists what stayed and why. | Radar |
 
 ---
 
 ## 4. USE CASES (5 cards)
 
 ### 4.1 Downloads Folder Cleanup
-**Description:** Your Downloads folder has 500+ files accumulated over months — PDFs, images, installers, ZIPs, random documents. FrostSweep scans it, shows you the breakdown, and organizes everything into category folders in seconds.
+**Description:** Your Downloads folder has 500+ files accumulated over months — PDFs, images, installers, ZIPs, random documents. FrostSweep looks through it, shows you the breakdown and the plan, and moves everything into folders by rule in seconds.
 **Command:**
 ```bash
 cd backend && python main.py --port 19542
-# Then open http://localhost:5173, select ~/Downloads, click Scan → Review plan → Move
+# Then open http://localhost:5173, choose ~/Downloads, click Look through → Review the plan → Move
 ```
 **Tags:** `file-cleanup` `downloads` `bulk-organize`
 
 ### 4.2 Project Asset Sorting
-**Description:** A design project directory has hundreds of mixed assets — PSDs, SVGs, PNGs, fonts, 3D models. Create custom categories for each asset type with specific destination folders, review the plan, then move.
+**Description:** A design project folder has hundreds of mixed assets — PSDs, SVGs, PNGs, fonts, 3D models. Add a rule for each asset type with its own folder, review the plan, then move.
 **Command:**
 ```bash
-# Create categories via the Settings tab, then:
-# Select project folder → Scan → Review plan → Move
+# Add rules in the Rules view (Ctrl+4), then:
+# Choose the project folder → Look through → Review the plan → Move
 ```
-**Tags:** `design-assets` `custom-categories` `project-management`
+**Tags:** `design-assets` `custom-rules` `project-management`
 
 ### 4.3 Duplicate Hunting
-**Description:** Multiple backup copies have created duplicate files everywhere. Use the Duplicates tab to find files with identical content (not just names) via MD5 hashing, then decide what to keep.
+**Description:** Multiple backup copies have left exact copies everywhere. Use the Duplicates view to find files with the same content (not just the same name), then decide what to keep.
 **Command:**
 ```bash
-# Select folder → Click "Scan for Duplicates" with subdirectories enabled
-# Review name duplicates and content duplicates in the report
+# Choose a folder → open Duplicates (Ctrl+3) → tick "Include subfolders" → click "Look for copies"
+# Read "Exact copies" and "Files with the same name" in the report
 ```
-**Tags:** `deduplication` `disk-cleanup` `content-hash`
+**Tags:** `deduplication` `disk-cleanup` `exact-copies`
 
 ### 4.4 Selective File Migration
-**Description:** Moving to a new machine and need to migrate only files modified in the last 6 months that are larger than 1MB, excluding temporary files. Set date and size filters, leave out .tmp and .log extensions, then move.
+**Description:** Moving to a new machine and need to take only files changed in the last 6 months that are at least 1 MB, leaving out temporary files. Set date and size filters, leave out the .tmp and .log file types, then move.
 **Command:**
 ```bash
-# Open Filters panel:
-# Min Size: 1 MB | Modified After: 2024-09-01
-# Never these extensions: .tmp, .log, .cache
-# Click Review plan, then Move
+# Open the Filters panel:
+# Smallest size, in MB: 1 | Changed after: 2024-09-01
+# Never these file types: .tmp .log .cache
+# Click Review the plan, then Move
 ```
 **Tags:** `migration` `filtering` `selective-move`
 
 ### 4.5 Safe Reorganization with Undo
-**Description:** Reorganizing a shared folder but not sure if the new structure works for everyone. Review the plan, move the files, and if it doesn't work out — hit Undo to restore everything to exactly where it was.
+**Description:** Tidying a shared folder but not sure if the new structure works for everyone. Review the plan, move the files, and if it doesn't work out — click Undo to put everything back exactly where it was.
 **Command:**
 ```bash
-# Review plan → Move → Read the result in the Activity Log
-# Not happy? Click Undo → All files restored
+# Review the plan → Move → Read the result in the Activity log
+# Not happy? Click Undo → All files put back
 ```
 **Tags:** `undo` `safe-operations` `reversible`
 
@@ -184,11 +184,11 @@ cd frontend && npm run build
 ## 6. ARCHITECTURE / PIPELINE
 
 ### Phase 1: Electron Shell
-**Description:** Electron spawns the Python backend as a child process on a dynamically allocated free port. Creates the BrowserWindow and injects the API URL into the renderer via `dom-ready` event.
+**Description:** Electron spawns the Python backend as a child process on a dynamically allocated free port. Creates the BrowserWindow (1100 × 800, down to 400 × 500, menu bar hidden until Alt, title taken from the page) and injects the API URL into the renderer via `dom-ready` event.
 **Icon:** HardDrive
 
 ### Phase 2: React Frontend
-**Description:** Vite-built React SPA with 13 components. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, and activity logging. Wraps everything in an ErrorBoundary.
+**Description:** Vite-built React SPA with 18 components and 5 views (Tidy, History, Duplicates, Rules, Settings) behind one nav pane, which becomes a row of tabs in a narrow window through container queries. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, keyboard shortcuts and activity logging. Wraps everything in an ErrorBoundary.
 **Icon:** Layers
 
 ### Phase 3: FastAPI Backend
@@ -200,7 +200,7 @@ cd frontend && npm run build
 **Icon:** Code
 
 ### Phase 5: File Operations
-**Description:** Files are matched to categories by extension and planned first: every destination and new name is decided before anything moves, and the run carries out exactly that plan. A taken name gets a number, or a file whose identical copy is already there stays behind. Folders are created as needed. All moves are recorded for undo support.
+**Description:** Files are matched to rules by file type and planned first: every destination and new name is decided before anything moves, and the run carries out exactly that plan. A taken name gets a number, or a file whose identical copy is already there stays behind. Folders are created as needed. All moves are recorded for undo support.
 **Icon:** FileOutput
 
 ---
@@ -210,17 +210,17 @@ cd frontend && npm run build
 | Feature | FrostSweep | File Juggler | DropIt | Organize (CLI) |
 |---------|-----------|--------------|--------|----------------|
 | Cross-platform desktop app | Yes | Windows only | Windows only | macOS only |
-| Custom category system | Yes | Yes | Yes | Yes |
-| Preview before moving | Yes | No | No | Yes |
+| Custom rules | Yes | Yes | Yes | Yes |
+| Plan to review before moving | Yes | No | No | Yes |
 | One-click undo | Yes | No | No | No |
-| Duplicate detection (content hash) | Yes | No | No | No |
+| Exact copies (by content) | Yes | No | No | No |
 | Six-dimension filtering | Yes | Partial | Partial | Partial |
 | Dark/light theme | Yes | No | No | N/A (CLI) |
 | REST API backend | Yes | No | No | No |
 | Open source | Yes | No | Yes | Yes |
 | Real-time activity log | Yes | Yes | No | No |
-| Extension selection grid | Yes | No | No | No |
-| Export logs to CSV | Yes | No | No | No |
+| File type selection grid | Yes | No | No | No |
+| Save a receipt as CSV | Yes | No | No | No |
 | Price | Free | $40+ | Free | Free |
 
 ---
@@ -229,7 +229,7 @@ cd frontend && npm run build
 
 | Platform | Support | Notes |
 |----------|---------|-------|
-| Windows 10/11 | Full | NSIS installer via electron-builder. Windows, Program Files, ProgramData and AppData protected from organization. |
+| Windows 10/11 | Full | NSIS installer via electron-builder. Windows, Program Files, ProgramData and AppData are never tidied. |
 | macOS 12+ | Full | DMG packaging. Standard macOS window lifecycle (stays open on close). |
 | Linux (Ubuntu, Fedora, Arch) | Full | AppImage packaging. Unix signal handling for graceful shutdown. |
 | Browser (no Electron) | Development | Run backend + Vite dev server, open localhost:5173. Falls back to prompt() for dialogs. |
@@ -242,32 +242,37 @@ cd frontend && npm run build
 
 **Dashboard mockup description:**
 
-- **Sidebar (left, 200px):** FrostSweep logo (Snowflake icon) + three nav items: Organize (active, highlighted blue), Duplicates, Settings. Theme toggle at bottom.
+- **Nav pane (left, 13.5rem):** the FrostSweep mark (a green rounded square with three white lines, longest at the top) and the name, then four views: Tidy (current: blue-tinted background and a 3 px accent bar on its left), History, Duplicates, Rules, and Settings at the bottom. Below 44rem wide it becomes a row of tabs at the top with a 2 px underline on the current one, and Settings moves beside the name.
 
-- **Main content area:**
-  - **Top:** Source folder input bar with Browse and Recent buttons. Folder path: `~/Downloads`
-  - **Action bar:** Scan (blue), Review plan (green), Undo (amber, disabled), Duplicates (red) buttons. Checkbox: Subdirectories. Dropdown: Name taken: add a number.
-  - **Stats cards (4 across):** Total Files: 847 | Total Size: 2.3 GB | Categories: 7 | Largest: design_final_v3.psd
-  - **Extension pills grid:** `.pdf` (selected/blue), `.jpg` (selected), `.png` (selected), `.docx` (selected), `.mp4` (selected), `.zip` (selected), `.exe` (unselected/gray), `.iso` (unselected)
-  - **Category table:** 7 rows showing category name, extensions (editable), destination path (editable), browse/delete buttons
-  - **Activity log (bottom):** Dark terminal-style box with timestamped entries:
+- **Bottom strip (under the page, in every view):** a shield icon and "Nothing moves until you approve a plan. Every run can be undone, even after a restart." In Duplicates, Rules and Settings it reads "Last run today at 14:23: moved 841 files out of Downloads. Every run can be undone." with an "Undo all…" button.
+
+- **Main content area (Tidy):**
+  - **Top:** Folder input bar with "Choose folder…" and "Recent folders" buttons. Folder path: `~/Downloads`
+  - **Notice (only when something needs the person):** a card with a 3 px bar on its left in the colour of its kind, an icon, one bold sentence and one plain one, for example "FrostSweep is already moving files." / "Try again when it has finished."
+  - **Action bar:** Look through, Review the plan and Undo buttons. Review the plan is the one main button, filled with the accent blue; the others are outlined, and Undo has a dashed outline while there is nothing to undo. Checkbox: Include subfolders. Dropdown: Add a number to the name.
+  - **Stats cards (4 across), under "What is in this folder":** Files: 847 | Size: 2.3 GB | Rules with files: 7 | Largest file: design_final_v3.psd
+  - **File type pills grid:** `.pdf` (selected: check mark, blue-tinted), `.jpg` (selected), `.png` (selected), `.docx` (selected), `.mp4` (selected), `.zip` (selected), `.exe` (not selected: no check mark, plain), `.iso` (not selected)
+  - **Rules table (in the Rules view):** 7 rows showing the rule name, its file types (editable), its folder (editable), and buttons to choose a folder and delete the rule
+  - **Activity log (bottom):** Bordered card in the page's colours, in a monospaced font, with timestamped entries (finished steps in green, warnings in amber, errors in red):
     ```
-    [14:23:01] Scanning ~/Downloads...
-    [14:23:02] Left alone. unfinished downloads: 3, hidden items: 2
-    [14:23:02] Found 847 files, 14 extensions
-    [14:23:15] Left alone. unfinished downloads: 3, hidden items: 2
-    [14:23:15] Plan ready: 847 files to move, 5 to leave
-    [14:23:20]   Error: locked_file.docx: in use by another program. It was left where it is.
-    [14:23:20] Moved 846 files, left 5, failed 1
+    [14:23:01] Looking through ~/Downloads…
+    [14:23:02] Left alone: 3 unfinished downloads and 2 hidden or system files.
+    [14:23:02] Found 847 files of 14 file types.
+    [14:23:15] Making a plan for ~/Downloads…
+    [14:23:15] Left alone: 3 unfinished downloads and 2 hidden or system files.
+    [14:23:15] Plan ready. 842 files can go into 7 folders. 5 will stay where they are.
+    [14:23:18] Moving 842 files…
+    [14:23:20]   ~/Downloads/locked_file.docx is open in another program.
+    [14:23:20] Moved 841 files. 5 stayed where they were. 1 could not move.
     ```
-  - **Plan window (over the page):** Title "Move 847 files (2.3 GB) into 7 folders", the source folder and the filters, one collapsible group per category with each file and its new name, a "Left where they are" group with the reason for each file, and the buttons Cancel and Move 847 files.
+  - **Plan window (over the page):** Title "Move 842 files (2.3 GB) into 7 folders", then "From ~/Downloads, without its subfolders. No filters. If a name is taken, a number is added." and "5 stay where they are: 3 unfinished downloads and 2 hidden or system files.", one collapsible group per rule ("to ~/Documents/PDF · 120 files · 340 MB") with each file and its new name, a "Stay where they are" group with the reason for each file in plain words, and the footer "842 files will move. 5 stay where they are." with Cancel and Move 842 files (the main button).
 
 ---
 
 ## 10. SEO
 
 - **Page title:** FrostSweep — Cross-Platform File Organizer
-- **Meta description:** FrostSweep scans, categorizes, and organizes files with preview, undo, duplicate detection, and smart filtering. Built with React, Electron, and Python. Free and open source.
+- **Meta description:** FrostSweep looks through a folder, shows a plan of where each file will go, and moves files by your rules, with undo, exact-copy detection and filters. Built with React, Electron, and Python. Free and open source.
 - **Keywords:** file organizer, file manager, duplicate finder, file categorizer, desktop app, electron app, cross-platform, open source
 
 ---
@@ -287,7 +292,7 @@ cd frontend && npm run build
 
 ## 12. PROJECT CARD (for landing page)
 
-- **Short description:** Cross-platform file organizer with smart categorization, duplicate detection, filtering, and one-click undo. Scan any folder, review the plan, then move.
+- **Short description:** Cross-platform app that tidies folders by your rules, with exact-copy detection, filtering, and one-click undo. Look through any folder, review the plan, then move.
 - **Status:** Active
 - **Lucide icon:** FileOutput
 - **Link label:** Explore FrostSweep →

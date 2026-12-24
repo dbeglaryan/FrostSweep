@@ -1,0 +1,381 @@
+// Run with: npm test
+// The shell of the window: the views and their keys, F6, the window title, the bottom strip and the
+// narrow layout (sections 4.2 to 4.5, 8.1, 8.2 and 10 of the design).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { formatWhen } from '../src/lib/format.ts';
+import {
+  keyShortcut, nextRegion, shortcutActions, shortcutOf, statusFor, stripFor, thisComputer, viewLabel, VIEWS, windowTitle,
+} from '../src/lib/shell.ts';
+
+const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (...parts) => readFileSync(join(FRONTEND, ...parts), 'utf8');
+
+// A key press as the browser reports it. Without a code, the code is the one of the key on a US layout.
+const press = (key, mods = {}, code = undefined) => ({
+  key, code: code ?? (/^[0-9]$/.test(key) ? `Digit${key}` : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key === ',' ? 'Comma' : key),
+  ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods,
+});
+const ctrl = { ctrlKey: true };
+const cmd = { metaKey: true };
+
+test('the nav pane has the four views, then Settings, each with its key', () => {
+  assert.deepEqual(VIEWS.map(v => [v.id, v.label, v.key]), [
+    ['tidy', 'Tidy', '1'], ['history', 'History', '2'], ['duplicates', 'Duplicates', '3'], ['rules', 'Rules', '4'],
+    ['settings', 'Settings', ','],
+  ]);
+  assert.equal(viewLabel('rules'), 'Rules');
+});
+
+test('Ctrl+1 to Ctrl+4 open the four views and Ctrl+, opens Settings', () => {
+  assert.deepEqual(['1', '2', '3', '4', ','].map(k => shortcutOf(press(k, ctrl), false)),
+    ['tidy', 'history', 'duplicates', 'rules', 'settings']);
+  // A French keyboard needs Shift for digits, so the key says "&" while its place says Digit1.
+  assert.equal(shortcutOf(press('&', ctrl, 'Digit1'), false), 'tidy');
+  assert.equal(shortcutOf(press('2', ctrl, 'Numpad2'), false), 'history');
+  // On a French keyboard the comma is where M is on a US one.
+  assert.equal(shortcutOf(press(',', ctrl, 'KeyM'), false), 'settings');
+  for (const k of ['5', '0', '9']) assert.equal(shortcutOf(press(k, ctrl), false), null, `Ctrl+${k}`);
+});
+
+test('on a Mac, Cmd takes the place of Ctrl', () => {
+  assert.equal(shortcutOf(press('1', cmd), true), 'tidy');
+  assert.equal(shortcutOf(press(',', cmd), true), 'settings');
+  assert.equal(shortcutOf(press('o', cmd), true), 'choose-folder');
+  assert.equal(shortcutOf(press('1', ctrl), true), null, 'Ctrl+1 on a Mac');
+  assert.equal(shortcutOf(press('1', cmd), false), null, 'the Windows key and 1');
+  assert.equal(shortcutOf(press('1', { ctrlKey: true, metaKey: true }), false), null);
+  assert.equal(keyShortcut('1', false), 'Control+1');
+  assert.equal(keyShortcut(',', true), 'Meta+,');
+});
+
+test('the other keys of section 8.1 that have something to do', () => {
+  assert.equal(shortcutOf(press('o', ctrl), false), 'choose-folder');
+  assert.equal(shortcutOf(press('O', ctrl), false), 'choose-folder', 'with Caps Lock on');
+  // A layout without Latin letters: the key in the place of O
+  assert.equal(shortcutOf(press('щ', ctrl, 'KeyO'), false), 'choose-folder');
+  assert.equal(shortcutOf(press('Enter', ctrl), false), 'review');
+  assert.equal(shortcutOf(press('s', ctrl), false), 'save');
+  assert.equal(shortcutOf(press('F5'), false), 'look-again');
+  assert.equal(shortcutOf(press('F6'), false), 'next-region');
+  assert.equal(shortcutOf(press('F6', { shiftKey: true }), false), 'previous-region');
+});
+
+test('keys with another meaning are left alone', () => {
+  const none = [
+    press('1'), press('o'), press('Enter'), press('s'),           // typing
+    press('1', { altKey: true }), press('1', { ctrlKey: true, altKey: true }),  // Alt is the menu, AltGr is Ctrl+Alt
+    press('o', { ctrlKey: true, shiftKey: true }), press('1', { ctrlKey: true, shiftKey: true }),
+    press('F5', ctrl), press('F5', { shiftKey: true }), press('F6', ctrl), press('F6', { altKey: true }),
+    press('f', ctrl),   // Where did it go? comes with the history search
+    press('F1'),        // the shortcuts dialog comes with Settings
+    press('z', ctrl), press('Escape'), press('Tab'), press('Delete'),
+  ];
+  for (const p of none) assert.equal(shortcutOf(p, false), null, JSON.stringify(p));
+});
+
+test('no key can move or put back files on its own', () => {
+  // Every key the shortcuts could ever answer, with every mix of modifiers
+  const keys = [
+    ...'abcdefghijklmnopqrstuvwxyz0123456789,.;/'.split(''),
+    ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`), 'Enter', 'Escape', 'Delete', 'Backspace', ' ', 'Tab',
+  ];
+  const seen = new Set();
+  for (const key of keys) {
+    for (let m = 0; m < 16; m++) {
+      const mods = { ctrlKey: !!(m & 1), metaKey: !!(m & 2), altKey: !!(m & 4), shiftKey: !!(m & 8) };
+      for (const mac of [false, true]) {
+        const s = shortcutOf(press(key, mods), mac);
+        if (s) seen.add(s);
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), [
+    'choose-folder', 'duplicates', 'history', 'look-again', 'next-region', 'previous-region', 'review', 'rules',
+    'save', 'settings', 'tidy',
+  ]);
+});
+
+// The page's actions, each recording that it ran. Move and Undo are among them, so the test can
+// see that no key ever reaches them.
+function recorder() {
+  const ran = [];
+  const record = name => (...args) => ran.push([name, ...args]);
+  const actions = {
+    chooseView: record('view'), chooseFolder: record('choose-folder'), lookAgain: record('look'),
+    review: record('review'), save: record('save'), focusRegion: record('region'),
+    approve: record('MOVE'), undo: record('UNDO'), runPlan: record('MOVE'), undoOrganize: record('UNDO'),
+  };
+  return { ran, actions };
+}
+
+test('each key does what its button does, and only while the button can be pressed', () => {
+  const run = (state, shortcut) => {
+    const { ran, actions } = recorder();
+    const handler = shortcutActions({ view: 'tidy', locked: false, ready: true, folder: 'C:\\in', canReview: true, ...state }, actions)[shortcut];
+    if (!handler) return null;
+    handler();
+    return ran;
+  };
+  assert.deepEqual(run({}, 'review'), [['review']]);
+  assert.deepEqual(run({}, 'look-again'), [['look']]);
+  assert.deepEqual(run({}, 'choose-folder'), [['choose-folder']]);
+  assert.deepEqual(run({}, 'history'), [['view', 'history']]);
+  assert.deepEqual(run({}, 'settings'), [['view', 'settings']]);
+  assert.deepEqual(run({}, 'previous-region'), [['region', true]]);
+  assert.deepEqual(run({ view: 'rules' }, 'save'), [['save']]);
+  // Where the button is not, or cannot be pressed, the key has nothing to do
+  assert.equal(run({ view: 'history' }, 'review'), null);
+  assert.equal(run({ canReview: false }, 'review'), null, 'the filters do not make sense');
+  assert.equal(run({ locked: true }, 'review'), null, 'while the file service works');
+  assert.equal(run({ ready: false }, 'look-again'), null, 'before the rules load');
+  assert.equal(run({ folder: '  ' }, 'look-again'), null, 'with no folder');
+  assert.equal(run({ locked: true }, 'choose-folder'), null);
+  assert.equal(run({}, 'save'), null, 'Ctrl+S saves the rules in Rules only');
+  assert.equal(run({ view: 'rules', locked: true }, 'save'), null);
+});
+
+test('no key can move or put back files, in any state of the page', () => {
+  const views = VIEWS.map(v => v.id);
+  for (const view of views) {
+    for (let m = 0; m < 16; m++) {
+      const state = { view, locked: !!(m & 1), ready: !!(m & 2), folder: m & 4 ? 'C:\\in' : '', canReview: !!(m & 8) };
+      const { ran, actions } = recorder();
+      for (const handler of Object.values(shortcutActions(state, actions))) handler?.();
+      const names = new Set(ran.map(([name]) => name));
+      assert.ok(!names.has('MOVE') && !names.has('UNDO'), JSON.stringify(state));
+      for (const name of names) assert.ok(['view', 'choose-folder', 'look', 'review', 'save', 'region'].includes(name), name);
+    }
+  }
+});
+
+test('the page gives the keys the handlers that make a plan, never the ones that move or put back', () => {
+  const app = read('src', 'App.tsx');
+  const start = app.indexOf('useShortcuts(shortcutActions(');
+  assert.ok(start >= 0, 'App.tsx passes the table of shortcutActions to useShortcuts');
+  const call = app.slice(start, app.indexOf('), mac);', start));
+  assert.match(call, /lookAgain: handleScan,/);
+  assert.match(call, /review: handleReview,/);
+  assert.match(call, /save: handleSaveConfig,/);
+  assert.doesNotMatch(call, /handleApprove|handleUndo|undo\(|runPlan|undoOrganize/);
+  // Only the plan dialog's Move runs a plan, and only the Undo buttons and the notice put files back
+  assert.equal(app.match(/api\.runPlan\(/g)?.length, 1);
+  assert.match(app, /const handleApprove = async \(approved: Plan\) => \{[^]*?api\.runPlan\(approved\.plan_id\)[^]*?\n {2}\};/);
+  assert.deepEqual(app.match(/handleApprove\b.*/g), [
+    'handleApprove = async (approved: Plan) => {', 'handleApprove(plan)} onCancel={closePlan}',
+  ]);
+  assert.equal(app.match(/api\.undoOrganize\(/g)?.length, 1);
+  assert.match(app, /const undo = async \(run: UndoRun\) => \{[^]*?api\.undoOrganize\(run\.id\)/);
+  // The plan-making handlers themselves never move a file
+  const body = name => app.slice(app.indexOf(`const ${name} = async`), app.indexOf('\n  };', app.indexOf(`const ${name} = async`)));
+  for (const name of ['handleScan', 'handleReview', 'handleSaveConfig']) {
+    assert.doesNotMatch(body(name), /runPlan|undoOrganize|handleApprove|undo\(/, name);
+  }
+});
+
+test('F6 goes round the nav pane, the page and the strip, and Shift+F6 the other way', () => {
+  assert.deepEqual([0, 1, 2].map(i => nextRegion(i, 3, false)), [1, 2, 0]);
+  assert.deepEqual([0, 1, 2].map(i => nextRegion(i, 3, true)), [2, 0, 1]);
+  // From outside every region, for example after a click on empty space
+  assert.equal(nextRegion(-1, 3, false), 0);
+  assert.equal(nextRegion(-1, 3, true), 2);
+});
+
+test('the window title says where you are, with an en dash between it and the app name', () => {
+  const dl = 'C:\\Users\\you\\Downloads';
+  assert.equal(windowTitle('tidy', '', null), 'FrostSweep');
+  assert.equal(windowTitle('tidy', '   ', null), 'FrostSweep');
+  assert.equal(windowTitle('tidy', dl, null), 'Downloads – FrostSweep');
+  assert.equal(windowTitle('tidy', `${dl}\\`, null), 'Downloads – FrostSweep');
+  assert.equal(windowTitle('tidy', '/home/you/Downloads', null), 'Downloads – FrostSweep');
+  for (const [view, title] of [['history', 'History'], ['duplicates', 'Duplicates'], ['rules', 'Rules'], ['settings', 'Settings']]) {
+    assert.equal(windowTitle(view, dl, null), `${title} – FrostSweep`);
+  }
+  assert.ok(!/ - /.test(windowTitle('rules', dl, null)), 'an en dash, not a hyphen');
+});
+
+test('while FrostSweep works, the title says what it does, in any view', () => {
+  const dl = 'C:\\Users\\you\\Downloads';
+  assert.equal(windowTitle('tidy', dl, { doing: 'look', folder: dl }), 'Looking through Downloads – FrostSweep');
+  assert.equal(windowTitle('rules', dl, { doing: 'plan', folder: dl }), 'Looking through Downloads – FrostSweep');
+  // Until the file service reports progress, the totals only
+  assert.equal(windowTitle('tidy', dl, { doing: 'move', count: 212 }), 'Moving 212 files – FrostSweep');
+  assert.equal(windowTitle('settings', dl, { doing: 'move', count: 1 }), 'Moving 1 file – FrostSweep');
+  assert.equal(windowTitle('history', dl, { doing: 'undo', count: 211 }), 'Putting back 211 files – FrostSweep');
+  // Short jobs keep the title of the view
+  assert.equal(windowTitle('duplicates', dl, { doing: 'copies', folder: dl }), 'Duplicates – FrostSweep');
+  assert.equal(windowTitle('rules', dl, { doing: 'save-rules' }), 'Rules – FrostSweep');
+});
+
+const RUN = { id: 'r1', started: '2026-12-24T14:02:11', folder: 'C:\\Users\\you\\Downloads', count: 211 };
+const NOW = new Date(2026, 11, 24, 18, 0);
+
+test('the strip promises that nothing moves without approval, before and after a run', () => {
+  const promise = {
+    kind: 'promise', undo: false,
+    long: 'Nothing moves until you approve a plan. Every run can be undone, even after a restart.',
+    short: 'Nothing moves until you approve. Every run can be undone.',
+  };
+  for (const view of VIEWS.map(v => v.id)) assert.deepEqual(stripFor(view, false, null, NOW), promise, view);
+  // Tidy and History have their own way to the run, so they do not repeat "Undo all…".
+  assert.deepEqual(stripFor('tidy', false, RUN, NOW), promise);
+  assert.deepEqual(stripFor('history', false, RUN, NOW), promise);
+});
+
+test('in Duplicates, Rules and Settings the strip names the last run and offers Undo all…', () => {
+  const when = formatWhen(RUN.started, NOW);
+  assert.ok(when.startsWith('today at '), when);
+  for (const view of ['duplicates', 'rules', 'settings']) {
+    assert.deepEqual(stripFor(view, false, RUN, NOW), {
+      kind: 'last-run', undo: true,
+      long: `Last run ${when}: moved 211 files out of Downloads. Every run can be undone.`,
+      short: `Last run ${when}: 211 moved.`,
+    }, view);
+  }
+  assert.match(stripFor('rules', false, { ...RUN, count: 1 }, NOW).long, /: moved 1 file out of Downloads\./);
+});
+
+test('when the file service is not running, the strip says so in every view, with nothing to press', () => {
+  for (const view of VIEWS.map(v => v.id)) {
+    assert.deepEqual(stripFor(view, true, RUN, NOW), {
+      kind: 'service', undo: false,
+      long: 'The file service is not running. Nothing can move until it restarts.',
+      short: 'The file service is not running.',
+    }, view);
+  }
+});
+
+const line = (id, message, view) => ({ id, time: '14:02:11', message, level: 'info', view });
+
+test('a result is read out wherever the person is, and shown in the view that made it', () => {
+  const last = line(7, 'Plan ready. 28 files can go into 7 folders.', 'tidy');
+  assert.deepEqual(statusFor({ view: 'tidy', last, noticeLine: null, connecting: false }),
+    { visible: last.message, spoken: last.message });
+  for (const view of ['history', 'duplicates', 'rules', 'settings']) {
+    assert.deepEqual(statusFor({ view, last, noticeLine: null, connecting: false }), { visible: '', spoken: last.message }, view);
+  }
+  const copies = line(8, 'Found 2 sets of exact copies and 0 sets of files with the same name.', 'duplicates');
+  assert.equal(statusFor({ view: 'duplicates', last: copies, noticeLine: null, connecting: false }).visible, copies.message);
+  assert.equal(statusFor({ view: 'rules', last: copies, noticeLine: null, connecting: false }).visible, '');
+  // A line no view wrote, such as the one when the file service answers at last, shows on Tidy
+  const back = line(9, 'Connected to the file service.', null);
+  assert.equal(statusFor({ view: 'tidy', last: back, noticeLine: null, connecting: false }).visible, back.message);
+  assert.equal(statusFor({ view: 'settings', last: back, noticeLine: null, connecting: false }).visible, '');
+  assert.deepEqual(statusFor({ view: 'tidy', last: undefined, noticeLine: null, connecting: false }), { visible: '', spoken: '' });
+});
+
+test('the words of a notice are not said twice, not even once the notice is gone', () => {
+  const error = line(5, 'C:\\in\\gone is no longer there. It may have been moved or renamed.', 'duplicates');
+  // An error is read out by the alert, so the status says nothing
+  assert.deepEqual(statusFor({ view: 'duplicates', last: error, noticeLine: { id: 5, danger: true }, connecting: false }),
+    { visible: '', spoken: '' });
+  // A warning has no alert, so the status reads it, but the screen shows it only in the notice
+  const warning = line(6, 'FrostSweep is already moving files. Try again when it has finished.', 'tidy');
+  assert.deepEqual(statusFor({ view: 'tidy', last: warning, noticeLine: { id: 6, danger: false }, connecting: false }),
+    { visible: '', spoken: warning.message });
+  // A newer line is shown again
+  const next = line(7, 'Found 3 files of 2 file types.', 'tidy');
+  assert.equal(statusFor({ view: 'tidy', last: next, noticeLine: { id: 6, danger: false }, connecting: false }).visible, next.message);
+});
+
+test('while the rules load, the views that need them say so, unless a notice says why they cannot', () => {
+  const words = 'Connecting to the file service.';
+  const at = view => statusFor({ view, last: undefined, noticeLine: null, connecting: true });
+  assert.deepEqual(at('tidy'), { visible: words, spoken: words });
+  assert.equal(at('duplicates').visible, words);
+  assert.equal(at('rules').visible, `${words} The rules appear when it answers.`);
+  assert.equal(at('history').visible, '', 'History has its own sentence');
+  assert.equal(at('settings').visible, '');
+  // The file service is not running: its notice is the only message, in every view
+  const down = line(1, "FrostSweep's file service is not running. Your files are safe. Restart the file service to continue.", null);
+  for (const view of VIEWS.map(v => v.id)) {
+    assert.deepEqual(statusFor({ view, last: down, noticeLine: { id: 1, danger: true }, connecting: false }), { visible: '', spoken: '' }, view);
+  }
+});
+
+test('the computer is named the way its system names it', () => {
+  assert.deepEqual(['win32', 'darwin', 'linux'].map(thisComputer), ['this PC', 'this Mac', 'this computer']);
+});
+
+// The layout is CSS, so its rules are checked where they are written.
+const CSS = read('src', 'App.css').replace(/\/\*[\s\S]*?\*\//g, '');
+function rule(css, selector) {
+  const at = css.search(new RegExp(`(^|[}\\s,])${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{`));
+  assert.ok(at >= 0, `a rule for ${selector}`);
+  const start = css.indexOf('{', at);
+  return css.slice(start + 1, css.indexOf('}', start));
+}
+function block(query) {
+  const at = CSS.indexOf(query);
+  assert.ok(at >= 0, query);
+  // The block ends where its braces balance
+  let depth = 0;
+  for (let i = CSS.indexOf('{', at); i < CSS.length; i++) {
+    if (CSS[i] === '{') depth++;
+    else if (CSS[i] === '}' && --depth === 0) return CSS.slice(CSS.indexOf('{', at) + 1, i);
+  }
+  throw new Error(`${query} is not closed`);
+}
+const container = width => block(`@container app (max-width: ${width})`);
+
+test('the app root is the container, with the nav pane beside a page of at most 48rem', () => {
+  assert.match(rule(CSS, '.shell'), /container:\s*app \/ inline-size;/);
+  assert.match(rule(CSS, '.app'), /grid-template-columns:\s*13\.5rem minmax\(0, 1fr\);/);
+  assert.match(rule(CSS, '.page'), /max-width:\s*48rem;/);
+  assert.match(rule(CSS, '.scroll'), /overflow:\s*auto;/, 'the page scrolls on its own');
+  assert.match(rule(CSS, '.strip-short'), /display:\s*none;/, 'a wide window shows the long text');
+  assert.match(rule(CSS, '.nav-narrow'), /display:\s*none;/, 'Settings stays at the bottom of the pane');
+});
+
+test('below 44rem the nav pane is a top row of tabs, and the strip has its short text', () => {
+  const narrow = container('44rem');
+  assert.match(rule(narrow, '.app'), /grid-template-columns:\s*minmax\(0, 1fr\);/);
+  assert.match(rule(narrow, '.nav'), /flex-direction:\s*row;/);
+  assert.match(rule(narrow, '.nav-narrow'), /display:\s*inline-flex;/, 'Settings beside the brand');
+  assert.match(rule(narrow, '.nav-end'), /display:\s*none;/);
+  assert.match(rule(narrow, '.nav-list'), /flex-direction:\s*row;/);
+  assert.match(rule(narrow, '.nav-item[aria-current=page]::before'), /bottom:\s*0;[\s\S]*height:\s*2px;/, 'a 2 px underline');
+  assert.match(rule(narrow, '.scroll'), /padding:\s*16px;/);
+  assert.match(rule(narrow, '.strip-long'), /display:\s*none;/);
+  assert.match(rule(narrow, '.strip-short'), /display:\s*inline;/);
+  assert.match(rule(narrow, '.list .acts'), /grid-column:\s*2;/, 'list actions move under the text');
+});
+
+test('below 30rem the tabs lose their icons and may wrap', () => {
+  const tiny = container('30rem');
+  assert.match(rule(tiny, '.nav-item > svg'), /display:\s*none;/);
+  assert.match(rule(tiny, '.nav-list'), /flex-wrap:\s*wrap;/);
+});
+
+test('in a window under 20rem high, as at 400% zoom, the top bar and the strip scroll away with the page', () => {
+  const short = block('@media (max-height: 20rem)');
+  assert.match(rule(short, '.app'), /height:\s*auto;\s*min-height:\s*100vh;/);
+  assert.match(short, /\.shell, \.app \{/, 'the shell grows with the page too');
+  assert.match(rule(short, '.scroll'), /overflow:\s*visible;/, 'the window scrolls, not the page alone');
+});
+
+test('every view starts with a heading that can take the focus', () => {
+  const views = readdirSync(join(FRONTEND, 'src', 'views')).filter(f => f.endsWith('.tsx')).sort();
+  assert.deepEqual(views, ['DuplicatesView.tsx', 'HistoryView.tsx', 'RulesView.tsx', 'SettingsView.tsx', 'TidyView.tsx']);
+  for (const file of views) {
+    const headings = read('src', 'views', file).match(/<h1\b[^>]*>/g) ?? [];
+    assert.equal(headings.length, 1, `${file} has one h1`);
+    assert.match(headings[0], /tabIndex=\{-1\}/, file);
+    // A heading hidden from sight shows while the keyboard has it, or its focus ring could not be seen
+    if (/\bsr-only\b/.test(headings[0])) assert.match(headings[0], /\bfocus-visible:not-sr-only\b/, file);
+  }
+  // The shell looks for the heading inside the page, and F6 for the three regions, by these ids.
+  const shell = ['App.tsx', 'components/AppNav.tsx', 'components/PromiseStrip.tsx'].map(f => read('src', f)).join('\n');
+  for (const id of ['app-nav', 'app-page', 'app-strip']) assert.ok(shell.includes(`id="${id}"`), id);
+  assert.ok(read('src', 'App.tsx').includes("'#app-page h1'"));
+  assert.match(read('src', 'hooks', 'useShortcuts.ts'), /'app-nav'[\s\S]*'app-page'[\s\S]*'app-strip'/);
+});
+
+test('the unused template files are gone', () => {
+  for (const file of ['src/assets/hero.png', 'src/assets/react.svg', 'src/assets/vite.svg', 'public/icons.svg']) {
+    assert.ok(!existsSync(join(FRONTEND, file)), file);
+  }
+});

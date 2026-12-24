@@ -1,13 +1,12 @@
-import { Search, ListChecks, Undo2, Copy } from 'lucide-react';
+import { Search, ListChecks, Undo2 } from 'lucide-react';
 import type { UndoRun } from '../types';
-import { countFiles } from '../lib/plan';
+import { countFiles, formatWhen } from '../lib/format';
 
 interface Props {
   onScan: () => void;
   onReview: () => void;
   problem: string | null;
   onUndo: () => void;
-  onDetectDuplicates: () => void;
   undoRun: UndoRun | null;
   recursive: boolean;
   onRecursiveChange: (v: boolean) => void;
@@ -21,46 +20,43 @@ interface Props {
 export default function ActionBar(props: Props) {
   return (
     <div className="flex items-center gap-2 flex-wrap">
-      <button onClick={props.onScan} disabled={props.loading} className="btn-primary flex items-center gap-1.5">
-        <Search size={15} /> Scan
+      <button id="look-through" onClick={props.onScan} disabled={props.loading} className="btn">
+        <Search size={16} /> Look through
       </button>
+      {/* The one main button on this screen: nothing moves without a reviewed plan */}
       <button id="review-plan" onClick={props.onReview} disabled={props.loading || props.problem !== null}
-        aria-describedby={props.problem ? 'review-problem' : undefined} className="btn-success flex items-center gap-1.5">
-        <ListChecks size={15} /> Review plan
+        aria-describedby={props.problem ? 'review-problem' : undefined} className="btn btn-main">
+        <ListChecks size={16} /> Review the plan
       </button>
-      <button onClick={props.onUndo} disabled={!props.undoRun || props.loading} className="btn-warning flex items-center gap-1.5"
-        title={props.undoRun ? `${props.undoRun.folder}, ${new Date(props.undoRun.started).toLocaleString()}` : undefined}>
-        <Undo2 size={15} /> {props.undoRun ? `Undo ${countFiles(props.undoRun.count)}` : 'Undo'}
-      </button>
-      <button onClick={props.onDetectDuplicates} disabled={props.loading} className="btn-danger flex items-center gap-1.5">
-        <Copy size={15} /> Duplicates
+      <button onClick={props.onUndo} disabled={!props.undoRun || props.loading} className="btn"
+        title={props.undoRun ? `Last run: ${formatWhen(props.undoRun.started)}, from ${props.undoRun.folder}` : undefined}>
+        <Undo2 size={16} /> {props.undoRun ? `Undo ${countFiles(props.undoRun.count)}` : 'Undo'}
       </button>
 
-      <div className="border-l h-6 mx-1" style={{ borderColor: 'var(--border)' }} />
+      <div className="border-l border-line h-6 mx-1" />
 
-      <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-        <input type="checkbox" checked={props.recursive} onChange={e => props.onRecursiveChange(e.target.checked)} className="accent-sky-500" />
-        Subdirectories
+      <label className="check text-xs">
+        <input type="checkbox" checked={props.recursive} onChange={e => props.onRecursiveChange(e.target.checked)} />
+        Include subfolders
       </label>
       {props.recursive && (
-        <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-          <input type="checkbox" checked={props.moveUnknown} onChange={e => props.onMoveUnknownChange(e.target.checked)} className="accent-sky-500" />
-          Also move file types that are in no category
+        <label className="check text-xs">
+          <input type="checkbox" checked={props.moveUnknown} onChange={e => props.onMoveUnknownChange(e.target.checked)} />
+          Also move files that fit no rule
         </label>
       )}
 
       <select
-        aria-label="If a file is already there"
+        aria-label="If a file with the same name is already there"
         value={props.dupStrategy}
         onChange={e => props.onDupStrategyChange(e.target.value)}
-        className="px-2 py-1.5 rounded text-xs"
-        style={{ background: 'var(--bg-input)', color: 'var(--text)', border: '1px solid var(--border)' }}
+        className="input w-auto max-w-full text-xs"
       >
-        <option value="Rename">Name taken: add a number</option>
-        <option value="Skip duplicates">Leave identical copies behind</option>
+        <option value="Rename">Add a number to the name</option>
+        <option value="Skip duplicates">Leave exact copies where they are</option>
       </select>
       {/* Always on the page: a screen reader announces a live region's new text, not a new region */}
-      <span id="review-problem" role="status" className="text-xs" style={{ color: 'var(--warning)' }}>{props.problem ?? ''}</span>
+      <span id="review-problem" role="status" className="text-xs text-warn">{props.problem ?? ''}</span>
     </div>
   );
 }
