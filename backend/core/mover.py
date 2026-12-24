@@ -13,6 +13,8 @@ import stat
 import time
 from collections.abc import Callable
 
+from .safety import is_junction
+
 # POSIX rename replaces its target, so there we claim the name with an empty file first.
 CLAIMS_NAMES = os.name != 'nt'
 
@@ -134,6 +136,36 @@ def discard_claim(path: str) -> None:
     """Delete the empty file left by a claim that was not used."""
     if CLAIMS_NAMES and os.path.isfile(path) and os.path.getsize(path) == 0:
         discard(path)
+
+
+def real_location(path: str) -> str:
+    """Where path really leads, links resolved, in a form that compares as the system does."""
+    return os.path.normcase(os.path.realpath(path))
+
+
+def remove_empty_dirs(folders: list[str], made_at: dict[str, str] | None = None) -> list[str]:
+    """Remove folders a run made, newest first, while they are empty. Return the ones that stay.
+
+    made_at maps each folder to its real_location() when the run made it. A folder that leads
+    somewhere else now has a link or junction above it, so it is not the folder the run made.
+    Without made_at only the folder itself is checked. rmdir refuses a folder that holds
+    anything, so nothing else can be lost.
+    """
+    kept: list[str] = []
+    for folder in reversed(folders):
+        try:
+            # On Windows rmdir would remove a link or junction even when its target is full,
+            # and one put in place of the folder is not the folder the run made.
+            if (os.path.islink(folder) or is_junction(folder)
+                    or (made_at is not None and made_at.get(folder) != real_location(folder))):
+                kept.append(folder)
+            else:
+                os.rmdir(folder)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            kept.append(folder)
+    return kept[::-1]
 
 
 def explain(e: Exception) -> str:

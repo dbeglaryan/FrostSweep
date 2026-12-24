@@ -7,7 +7,14 @@ export interface FilterParams {
   ext_blacklist?: string[] | null;
 }
 
+export interface LeftAlone {
+  counts: Record<string, number>;
+  items: { path: string; reason: string; kind: 'file' | 'folder'; detail: string }[];
+  total: number;
+}
+
 export interface ScanResult {
+  left_alone: LeftAlone;
   extensions: string[];
   stats: ScanStats;
 }
@@ -28,6 +35,7 @@ export interface PreviewItem {
 }
 
 export interface OrganizeResult {
+  left_alone: LeftAlone;
   dry_run: boolean;
   total_processed: number;
   total_moved: number;
@@ -35,6 +43,7 @@ export interface OrganizeResult {
   already_organized: number;
   log_data: LogEntry[];
   moves: [string, string][];
+  created_dirs: string[];
   errors: { file: string; error: string }[];
 }
 
@@ -62,6 +71,7 @@ export interface UndoRun {
 }
 
 export interface DuplicateReport {
+  left_alone: LeftAlone;
   name_duplicates: Record<string, string[]>;
   content_duplicates: Record<string, string[]>;
   summary: {

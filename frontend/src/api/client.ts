@@ -1,6 +1,6 @@
 import type {
   ScanResult, PreviewItem, OrganizeResult, UndoResult, UndoRun,
-  DuplicateReport, ConfigResponse, FilterParams,
+  DuplicateReport, ConfigResponse, FilterParams, LeftAlone,
 } from '../types';
 
 // In the desktop app the backend listens on a random port that can change after a restart, so ask
@@ -51,21 +51,22 @@ export async function scanFolder(folder: string, recursive: boolean) {
 }
 
 export async function previewOrganize(
-  folder: string, recursive: boolean, filters: FilterParams, dup_strategy: string
+  folder: string, recursive: boolean, filters: FilterParams, dup_strategy: string,
+  move_unknown: boolean | null
 ) {
-  return request<{ preview: PreviewItem[]; total: number }>('/api/preview', {
+  return request<{ preview: PreviewItem[]; total: number; left_alone: LeftAlone }>('/api/preview', {
     method: 'POST',
-    body: JSON.stringify({ folder, recursive, filters, dup_strategy }),
+    body: JSON.stringify({ folder, recursive, filters, dup_strategy, move_unknown }),
   });
 }
 
 export async function organizeFiles(
   folder: string, recursive: boolean, filters: FilterParams,
-  dup_strategy: string, dry_run: boolean
+  dup_strategy: string, dry_run: boolean, move_unknown: boolean | null
 ) {
   return request<OrganizeResult>('/api/organize', {
     method: 'POST',
-    body: JSON.stringify({ folder, recursive, filters, dup_strategy, dry_run }),
+    body: JSON.stringify({ folder, recursive, filters, dup_strategy, dry_run, move_unknown }),
   });
 }
 

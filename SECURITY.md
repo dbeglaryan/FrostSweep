@@ -21,5 +21,10 @@ FrostSweep is a local desktop application. Security concerns include:
 
 - The Python backend binds exclusively to `127.0.0.1` (localhost), never to `0.0.0.0`
 - File operations validate paths before execution
+- Links are neither followed nor moved: a symbolic link or NTFS junction is never entered during a subfolder run, and a symbolic link to a file stays where it is
+- System, program and app data folders are refused as a source and as a destination, and skipped inside a subfolder run. A drive or folder that holds Windows or the user's home folder is refused as a source. Paths are compared after resolving links. The `\\?\` and `\\.\` forms of a drive path or a network share are compared without that prefix
+- Not covered: the system drive is known only by its letter, so a network path to it such as `\\localhost\C$` is accepted as a source, though the Windows and Program Files folders inside it are still skipped. App data in `~/snap` on Linux is not protected
+- A destination must be a full path. `~` is expanded, but `%VAR%` and `$VAR` are not
+- Undo removes only folders that the run itself created, only while they are empty, and never a link or junction put in their place. A folder that is now reached through a link or junction put in above it stays too
 - No external network calls are made
 - Config files are JSON with no code execution

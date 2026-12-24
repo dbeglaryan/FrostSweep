@@ -18,10 +18,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from core import config as cfg
-from core import duplicates, journal, scanner
+from core import duplicates, journal, safety, scanner
 from core.config import ConfigDict
 from core.filters import apply_filters
-from core.organizer import build_preview, organize_files, undo_run
+from core.organizer import DestinationError, build_preview, organize_files, undo_run
 
 logger = logging.getLogger(__name__)
 
@@ -68,25 +68,20 @@ def _busy(_request: Request, _exc: journal.Busy) -> JSONResponse:
     return JSONResponse({"detail": "FrostSweep is already moving files. Try again when it has finished."}, 409)
 
 
+@app.exception_handler(DestinationError)
+def _bad_destination(_request: Request, exc: DestinationError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, 400)
+
+
 # --- Path validation ---
 def _validate_folder(folder: str) -> str:
     """Validate and resolve a folder path. Raises HTTPException on invalid input."""
     resolved = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(resolved):
         raise HTTPException(400, "Invalid folder path")
-    # Block system-critical paths
-    blocked: list[str] = []
-    if os.name == 'nt':
-        blocked = [os.environ.get('SYSTEMROOT', r'C:\Windows').lower(),
-                   os.path.join(os.environ.get('SYSTEMROOT', r'C:\Windows'), 'System32').lower()]
-    else:
-        blocked = ['/bin', '/sbin', '/usr/bin', '/usr/sbin', '/etc', '/boot', '/proc', '/sys']
-    resolved_lower = resolved.replace('\\', '/').lower().rstrip('/')
-    for b in blocked:
-        for b_variant in {b, os.path.realpath(b)}:
-            b_norm = b_variant.replace('\\', '/').lower().rstrip('/')
-            if resolved_lower == b_norm or resolved_lower.startswith(b_norm + '/'):
-                raise HTTPException(403, f"Access to system directory '{resolved}' is blocked")
+    refusal = safety.source_refusal(resolved)
+    if refusal:
+        raise HTTPException(403, refusal)
     return resolved
 
 
@@ -120,6 +115,7 @@ class OrganizeRequest(BaseModel):
     recursive: bool = False
     filters: FilterParams = Field(default_factory=FilterParams)
     dup_strategy: str = "Rename"
+    move_unknown: bool | None = None  # None: yes for one folder, no for subfolders
     dry_run: bool = False
 
 class UndoRequest(BaseModel):
@@ -130,6 +126,7 @@ class PreviewRequest(BaseModel):
     recursive: bool = False
     filters: FilterParams = Field(default_factory=FilterParams)
     dup_strategy: str = "Rename"
+    move_unknown: bool | None = None  # None: yes for one folder, no for subfolders
 
 class DuplicatesRequest(BaseModel):
     folder: str
@@ -145,6 +142,34 @@ class ExportLogRequest(BaseModel):
 
 class ConfigUpdateRequest(BaseModel):
     categories: list[dict[str, Any]] = []
+
+
+# --- Shared by preview and organize ---
+def _collect(
+    folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
+    config: ConfigDict,
+) -> tuple[list[str], dict[str, Any]]:
+    """Files a run may move, and a summary of what it leaves alone.
+
+    Preview and organize both use this, so they always start from the same list.
+    """
+    found = scanner.scan_folder(folder, recursive)
+    files = apply_filters(
+        found.files,
+        min_size_mb=filters.min_size_mb,
+        max_size_mb=filters.max_size_mb,
+        after_date=filters.after_date,
+        before_date=filters.before_date,
+        ext_whitelist=filters.ext_whitelist,
+        ext_blacklist=filters.ext_blacklist,
+        known=scanner.known_extensions(config),
+    )
+    # Unknown types inside subfolders usually belong to something. Leave them by default.
+    if not (move_unknown if move_unknown is not None else not recursive):
+        files, unknown = scanner.split_unknown(files, config)
+        for path in unknown:
+            found.skip(path, 'unknown type')
+    return files, found.summary()
 
 
 # --- Endpoints ---
@@ -165,6 +190,15 @@ def get_config() -> dict[str, Any]:
 @app.put("/api/config")
 def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
     global _app_config
+    destinations = [
+        cfg.normalize_destination(c.get('destination'), str(c.get('name', '')))
+        for c in req.categories
+    ]
+    problems = [error for _, error in destinations if error]
+    if problems:
+        raise HTTPException(400, " ".join(problems))
+    for category, (path, _) in zip(req.categories, destinations):
+        category['destination'] = path
     with _state_lock:
         if req.categories:
             _app_config = cfg.update_config_from_categories(req.categories, _app_config)
@@ -184,29 +218,22 @@ def scan_directory(req: ScanRequest) -> dict[str, Any]:
     folder = _validate_folder(req.folder)
     with _state_lock:
         _recent_folders = cfg.save_recent_folder(_recent_path, folder, _recent_folders)
-    files = scanner.iter_files(folder, req.recursive)
-    extensions = scanner.scan_extensions(files)
-    with _state_lock:
-        stats = scanner.compute_scan_stats(files, _app_config, _categories())
-    return {"extensions": extensions, "stats": stats}
+        config = copy.deepcopy(_app_config)
+    # Reading every file takes a while, so it happens outside the lock that guards the settings.
+    found = scanner.scan_folder(folder, req.recursive)
+    extensions = scanner.scan_extensions(found.files, scanner.known_extensions(config))
+    stats = scanner.compute_scan_stats(found.files, config, cfg.get_categories(config))
+    return {"extensions": extensions, "stats": stats, "left_alone": found.summary()}
 
 
 @app.post("/api/preview")
 def preview(req: PreviewRequest) -> dict[str, Any]:
     folder = _validate_folder(req.folder)
-    files = scanner.iter_files(folder, req.recursive)
-    files = apply_filters(
-        files,
-        min_size_mb=req.filters.min_size_mb,
-        max_size_mb=req.filters.max_size_mb,
-        after_date=req.filters.after_date,
-        before_date=req.filters.before_date,
-        ext_whitelist=req.filters.ext_whitelist,
-        ext_blacklist=req.filters.ext_blacklist,
-    )
     with _state_lock:
-        result = build_preview(files, _app_config, _categories(), req.dup_strategy)
-    return {"preview": result, "total": len(result)}
+        config = copy.deepcopy(_app_config)
+    files, left_alone = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
+    result = build_preview(files, config, cfg.get_categories(config), req.dup_strategy)
+    return {"preview": result, "total": len(result), "left_alone": left_alone}
 
 
 @app.post("/api/organize")
@@ -216,17 +243,9 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
         config = copy.deepcopy(_app_config)
     with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
         journal.load_all(_runs_dir())  # settle an interrupted run before its files move again
-        files = apply_filters(
-            scanner.iter_files(folder, req.recursive),
-            min_size_mb=req.filters.min_size_mb,
-            max_size_mb=req.filters.max_size_mb,
-            after_date=req.filters.after_date,
-            before_date=req.filters.before_date,
-            ext_whitelist=req.filters.ext_whitelist,
-            ext_blacklist=req.filters.ext_blacklist,
-        )
+        files, left_alone = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
         try:
-            return organize_files(
+            result = organize_files(
                 files, config, cfg.get_categories(config),
                 dup_strategy=req.dup_strategy,
                 dry_run=req.dry_run,
@@ -235,6 +254,8 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
             )
         except OSError as e:
             raise HTTPException(500, f"Nothing was moved, because the undo record could not be saved: {e}")
+    result['left_alone'] = left_alone
+    return result
 
 
 @app.get("/api/undo")
@@ -267,15 +288,19 @@ def undo(req: UndoRequest | None = None) -> dict[str, Any]:
 @app.post("/api/duplicates")
 def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
     folder = _validate_folder(req.folder)
-    files = scanner.iter_files(folder, req.recursive)
-    return duplicates.detect_duplicates(files)
+    found = scanner.scan_folder(folder, req.recursive)
+    return {**duplicates.detect_duplicates(found.files), "left_alone": found.summary()}
 
 
 @app.post("/api/categories")
 def add_category(req: AddCategoryRequest) -> dict[str, Any]:
     global _app_config
+    key = req.name.strip().lower().replace(' ', '_')
+    destination, error = cfg.normalize_destination(req.destination, key)
+    if error:
+        raise HTTPException(400, error)
     with _state_lock:
-        _app_config, error = cfg.add_category(_app_config, req.name, req.extensions, req.destination)
+        _app_config, error = cfg.add_category(_app_config, req.name, req.extensions, destination)
         if error:
             raise HTTPException(400, error)
         cfg.save_config(_config_path, _app_config)

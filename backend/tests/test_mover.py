@@ -175,7 +175,9 @@ def test_recovery_after_a_crash_at_each_step(tmp_path, monkeypatch, point, left_
 
     [run] = journal.load_all(str(runs))
     assert src.exists() == left_in_source
-    assert _names(out) == left_in_dest
+    # When nothing reached it, the folder the run made is removed with the run (FS-T3).
+    assert out.exists() == bool(left_in_dest)
+    assert left_in_dest == [] or _names(out) == left_in_dest
     assert all((out / n).read_text() == "mine" for n in left_in_dest)
     assert bool(run.undoable()) == (not left_in_source)
     if not left_in_source:
@@ -293,7 +295,9 @@ def test_a_file_where_the_destination_folder_should_be(tmp_path):
 def test_scratch_copies_are_not_organized(tmp_path):
     part = tmp_path / ".frostsweep-000001-ab-0.part"
     part.write_text("half")
-    cfg = {'documents': [], 'other_files': [], 'other_files_location': str(tmp_path / "out")}
+    # A category with no destination now stops the run (FS-T3), so this one gets one.
+    cfg = {'documents': [], 'documents_location': str(tmp_path / "out"),
+           'other_files': [], 'other_files_location': str(tmp_path / "out")}
     assert organize_files([str(part)], cfg, ['other_files'])['total_moved'] == 0
     assert part.exists()
 

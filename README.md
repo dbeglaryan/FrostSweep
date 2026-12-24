@@ -8,7 +8,9 @@ A cross-platform file organizer that scans, categorizes, and moves files into or
 - **Category System** — Define custom categories with extension rules and destination folders
 - **Preview Mode** — See exactly what will happen before any files move
 - **Dry Run** — Simulate organization without touching files
-- **Undo** — Reverse the last organization with one click, also after a restart. Undo never replaces a newer file: it keeps both
+- **Undo** — Reverse the last organization with one click, also after a restart. Undo never replaces a newer file: it keeps both. Folders the run created are removed once they are empty
+- **Leaves alone what must not move** — Recognised projects (a folder that holds `.git`, `package.json`, `pyproject.toml` or a similar file), app bundles, and program folders with the `.exe` and `.dll` side by side stay whole. Links, hidden items, unfinished downloads and cloud-only files stay where they are. The activity log says what was left alone and why
+- **Protected folders** — System, program and app data folders are refused as a source and as a destination, and skipped inside a subfolder run. A destination must be a full path. [docs/USAGE.md](docs/USAGE.md#what-frostsweep-leaves-alone) lists these rules and what they do not cover
 - **Duplicate Detection** — Find files with identical names or content (MD5 hash)
 - **Filters** — Filter by file size, modification date, extension whitelist/blacklist
 - **Statistics** — View file counts, sizes, and category breakdowns after scanning
@@ -112,6 +114,8 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | DELETE | `/api/categories/{name}` | Remove a category |
 | POST | `/api/export-log` | Export operation log to CSV |
 | GET | `/api/recent-folders` | Get recently used folders |
+
+Scan, preview, organize and duplicates also return `left_alone`: a count per reason, the total, and up to 200 of the files and folders left alone, folders first and kept projects and apps at the top. Organize also returns `created_dirs`, the folders the run made. Preview and organize take `move_unknown`: `true` or `false` decides whether file types that are in no category move, and `null` (the default) moves them in a run on one folder only. A folder that may not be organized gives 403. A destination that is not a full path, or is in a protected folder, gives 400 when it is saved. If an older settings file has one, preview and organize give 400 and nothing moves.
 
 ## Project Structure
 

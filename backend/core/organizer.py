@@ -8,10 +8,16 @@ from datetime import datetime
 from typing import Any, Callable
 
 from . import journal
-from .config import ConfigDict
-from .mover import PART_PREFIX, explain, safe_move
+from .config import ConfigDict, destination_problems
+from .mover import PART_PREFIX, explain, real_location, remove_empty_dirs, safe_move
+from .scanner import file_ext, known_extensions
 
 logger = logging.getLogger(__name__)
+
+
+class DestinationError(ValueError):
+    """A saved destination is not safe to use, so nothing was moved."""
+
 
 ProgressCallback = Callable[[int, int, str], None] | None
 
@@ -50,6 +56,25 @@ def match_category_and_destination(
     return destination, category_tag
 
 
+def _check_destinations(config: ConfigDict) -> None:
+    problems = destination_problems(config)
+    if problems:
+        raise DestinationError(' '.join(problems))
+
+
+def _missing_dirs(path: str) -> list[str]:
+    """The folders on the way to path that do not exist yet, outermost first."""
+    missing: list[str] = []
+    current = path
+    while not os.path.lexists(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            break  # a drive that is not there; the move fails and says so
+        missing.append(current)
+        current = parent
+    return missing[::-1]
+
+
 def _free_path(folder: str, base: str, taken: dict[str, int]) -> str:
     """A path in folder that is free on disk and not promised to another file in this plan.
 
@@ -82,6 +107,8 @@ def plan_moves(
     dup_strategy: str = "Rename",
 ) -> dict[str, Any]:
     """Decide every move without touching the disk. Preview, dry run and the real run share this."""
+    _check_destinations(config)  # one bad destination stops the whole run before it starts
+    known = known_extensions(config)
     items: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     in_place = 0
@@ -93,7 +120,7 @@ def plan_moves(
             continue
         try:
             destination, category = match_category_and_destination(
-                os.path.splitext(fp)[1].lower(), config, categories)
+                file_ext(fp, known), config, categories)
             if not destination:
                 continue
             if _same_folder(os.path.dirname(fp), destination):
@@ -185,6 +212,11 @@ def organize_files(
     finally:
         run.close()
 
+    created = run.made_dirs()
+    if errors:
+        # A move that failed may have left one empty.
+        created = remove_empty_dirs(created, run.made_at())
+
     moves = [] if dry_run else [(e['original_path'], e['new_path']) for e in log_data]
     return {
         'dry_run': dry_run,
@@ -194,6 +226,7 @@ def organize_files(
         'already_organized': plan['in_place'],
         'log_data': log_data,
         'moves': moves,
+        'created_dirs': created,
         'errors': errors,
     }
 
@@ -201,6 +234,15 @@ def organize_files(
 def _move_item(run: journal.Run, n: int, item: dict[str, Any], taken: dict[str, int]) -> str:
     dst: str = item['dst']
     destination = os.path.dirname(dst)
+    made = _missing_dirs(destination)
+    if made:
+        try:
+            # On disk before the folders exist, so Undo can remove them even after a crash.
+            # Where each one leads tells it apart later from a folder behind a new link.
+            run.mark(n, 'plan', sync=True, made=made, real=[real_location(d) for d in made])
+        except (OSError, ValueError) as e:
+            # Not a reason to stop: losing this record only leaves empty folders after Undo.
+            logger.error(f"Could not record the new folders for Undo: {e}")
     os.makedirs(destination, exist_ok=True)
     for _ in range(MAX_NAME_TRIES):
         try:
@@ -245,6 +287,8 @@ def undo_run(run: journal.Run) -> dict[str, Any]:
                 conflicts.append({'original_path': src, 'restored_as': target})
     finally:
         run.close()
+    # Only the empty ones go. A folder still in use, or reached through a new link, stays.
+    remove_empty_dirs(run.made_dirs(), run.made_at())
     return {
         'success': success, 'failed': len(errors), 'errors': errors,
         'conflicts': conflicts, 'remaining': len(run.undoable()),
@@ -270,7 +314,10 @@ def _undo_item(run: journal.Run, n: int, src: str, dst: str) -> str:
     raise OSError(f"could not find a free name in {parent}")
 
 
-def undo_moves(moves: list[tuple[str, str]]) -> dict[str, Any]:
+def undo_moves(moves: list[tuple[str, str]], created_dirs: list[str] | None = None) -> dict[str, Any]:
+    """Undo a run that has no journal. Pass the run's created_dirs to remove those left empty."""
     run = journal.Run()
     run.items = {n: {'s': 'moved', 'src': src, 'dst': dst} for n, (src, dst) in enumerate(moves)}
-    return undo_run(run)
+    result = undo_run(run)
+    remove_empty_dirs(created_dirs or [])
+    return result

@@ -29,6 +29,11 @@ Thank you for your interest in contributing!
 - **New API endpoint**: Add to `backend/main.py` and the relevant `core/` module. Add tests in `backend/tests/`.
 - **New UI component**: Create in `frontend/src/components/`. Wire into `App.tsx`.
 - **New file type category**: Update `DEFAULT_CONFIG` in `backend/core/config.py`.
+- **What must not be moved**: The rules live in `backend/core/safety.py`, and `scanner.scan_folder` is the one walk that applies them. Scan, preview, organize and duplicates all use that walk, so change a rule there, never in one endpoint. Every skip gets a reason that the app reports. Add a test in `backend/tests/test_leave_alone.py`.
+
+## Tests and your own files
+
+Tests create invented files under pytest's `tmp_path` and nowhere else. Never point a test at a real home, Downloads or system folder. A test about real system folders may call the check only, and must not list or move anything. `backend/tests/conftest.py` gives every test run a throwaway home folder, so a default destination such as `~/Downloads/PDF` never reaches yours.
 
 ## Reporting Bugs
 

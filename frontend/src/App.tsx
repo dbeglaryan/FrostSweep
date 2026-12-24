@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Snowflake, FolderKanban, Copy, Settings } from 'lucide-react';
-import type { ScanStats, FilterParams, ActivityEntry, CategoryData, DuplicateReport as DupReportType, UndoRun } from './types';
+import type { ScanStats, FilterParams, ActivityEntry, CategoryData, DuplicateReport as DupReportType, UndoRun, LeftAlone } from './types';
 import * as api from './api/client';
 import ThemeToggle from './components/ThemeToggle';
 import SourcePicker from './components/SourcePicker';
@@ -18,6 +18,13 @@ type Tab = 'organize' | 'duplicates' | 'settings';
 
 let logId = 0;
 
+const LEFT_ALONE_LABELS: Record<string, string> = {
+  project: 'projects', app: 'app folders', link: 'links', system: 'system folders',
+  hidden: 'hidden items', unfinished: 'unfinished downloads', 'cloud-only': 'cloud-only files',
+  unreadable: 'could not be read', special: 'special files',
+  'unknown type': 'files of a type in no category',
+};
+
 export default function App() {
   const [dark, setDark] = useState(true);
   const [tab, setTab] = useState<Tab>('organize');
@@ -29,6 +36,7 @@ export default function App() {
   const [categories, setCategories] = useState<CategoryData[]>([]);
   const [filters, setFilters] = useState<FilterParams>({});
   const [recursive, setRecursive] = useState(false);
+  const [moveUnknown, setMoveUnknown] = useState(false);
   const [dryRun, setDryRun] = useState(false);
   const [dupStrategy, setDupStrategy] = useState('Rename');
   const [progress, setProgress] = useState(0);
@@ -42,6 +50,21 @@ export default function App() {
     const time = new Date().toLocaleTimeString('en-US', { hour12: false });
     setLog(prev => [...prev, { id: ++logId, time, message, level }]);
   }, []);
+
+  // One summary line, then up to 20 projects and apps kept whole, and folders that could not be
+  // read. Hidden, linked and system folders are only counted: a home folder has dozens of them.
+  const logLeftAlone = useCallback((left: LeftAlone) => {
+    if (left.total === 0) return;
+    const parts = Object.entries(left.counts).map(([reason, n]) => `${LEFT_ALONE_LABELS[reason] || reason}: ${n}`);
+    addLog(`Left alone. ${parts.join(', ')}`, 'info');
+    const folders = left.items.filter(i => i.kind === 'folder');
+    folders.filter(i => i.reason === 'project' || i.reason === 'app').slice(0, 20).forEach(i => {
+      addLog(`  Kept whole: ${i.path} (${i.reason}${i.detail ? `: ${i.detail}` : ''})`, 'info');
+    });
+    folders.filter(i => i.reason === 'unreadable').slice(0, 20).forEach(i => {
+      addLog(`  Could not read ${i.path}: ${i.detail}`, 'warning');
+    });
+  }, [addLog]);
 
   // Build effective filters by merging selectedExts into ext_whitelist
   const getEffectiveFilters = useCallback((): FilterParams => {
@@ -103,6 +126,7 @@ export default function App() {
       setStats(result.stats);
       setProgress(1);
       addLog(`Found ${result.stats.total_files} files, ${result.extensions.length} extensions`, 'success');
+      logLeftAlone(result.left_alone);
       const recent = await api.getRecentFolders();
       setRecentFolders(recent.folders);
     } catch (e: any) {
@@ -117,9 +141,10 @@ export default function App() {
     setProgress(0.1);
     try {
       const effectiveFilters = getEffectiveFilters();
-      const result = await api.previewOrganize(folder, recursive, effectiveFilters, dupStrategy);
+      const result = await api.previewOrganize(folder, recursive, effectiveFilters, dupStrategy, recursive ? moveUnknown : null);
       setProgress(1);
       addLog(`Preview: ${result.total} files would be organized`, 'info');
+      logLeftAlone(result.left_alone);
       result.preview.forEach(p => {
         addLog(`  ${p.current_path} -> ${p.destination_path} [${p.category}]${p.duplicate ? ' (DUP)' : ''}`, 'info');
       });
@@ -143,8 +168,9 @@ export default function App() {
       const effectiveFilters = getEffectiveFilters();
       addLog(dryRun ? 'Starting dry run...' : 'Organizing files...', 'info');
       setProgress(0.3);
-      const result = await api.organizeFiles(folder, recursive, effectiveFilters, dupStrategy, dryRun);
+      const result = await api.organizeFiles(folder, recursive, effectiveFilters, dupStrategy, dryRun, recursive ? moveUnknown : null);
       setProgress(1);
+      logLeftAlone(result.left_alone);
       if (result.dry_run) {
         addLog(`Dry run complete: ${result.total_processed} files analyzed`, 'info');
         result.log_data.forEach(e => addLog(`  [DRY RUN] ${e.original_path} -> ${e.new_path}`, 'info'));
@@ -191,6 +217,7 @@ export default function App() {
       setProgress(1);
       setDupReport(result);
       addLog(`Found ${result.summary.name_dupe_groups} name groups, ${result.summary.content_dupe_groups} content groups`, 'success');
+      logLeftAlone(result.left_alone);
       setTab('duplicates');
     } catch (e: any) {
       addLog(e.message, 'danger');
@@ -289,6 +316,7 @@ export default function App() {
                 onScan={handleScan} onPreview={handlePreview} onOrganize={handleOrganize}
                 onUndo={handleUndo} onDetectDuplicates={handleDetectDuplicates}
                 undoRun={undoRun} recursive={recursive} onRecursiveChange={setRecursive}
+                moveUnknown={moveUnknown} onMoveUnknownChange={setMoveUnknown}
                 dryRun={dryRun} onDryRunChange={setDryRun}
                 dupStrategy={dupStrategy} onDupStrategyChange={setDupStrategy}
                 loading={loading}

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from datetime import datetime
+
+from .scanner import file_ext
 
 
 def apply_filters(
@@ -14,9 +17,13 @@ def apply_filters(
     before_date: str | None = None,
     ext_whitelist: list[str] | None = None,
     ext_blacklist: list[str] | None = None,
+    known: Collection[str] = (),
 ) -> list[str]:
     whitelist = _normalize_exts(ext_whitelist) if ext_whitelist else []
     blacklist = _normalize_exts(ext_blacklist) if ext_blacklist else []
+
+    # An extension the user typed counts as one, even if it is only digits.
+    known = {*known, *whitelist, *blacklist}
 
     after_ts = _parse_date(after_date)
     before_ts = _parse_date(before_date)
@@ -30,7 +37,7 @@ def apply_filters(
         except OSError:
             continue
 
-        ext = os.path.splitext(f)[1].lower()
+        ext = file_ext(f, known)
 
         if min_size_mb is not None and size_mb < min_size_mb:
             continue

@@ -55,7 +55,7 @@
 | 2 | **Custom Category System** | Create, edit, and delete file categories with custom extension rules and destination folder paths. Seven built-in categories included out of the box. | Layers |
 | 3 | **Organization Preview** | See exactly where every file would move before touching anything. Full move plan with source paths, destinations, and category tags displayed in the activity log. | Eye |
 | 4 | **Dry Run Mode** | Simulate the entire organization operation — logs every move that would happen without actually moving a single file. Safe experimentation. | Terminal |
-| 5 | **One-Click Undo** | Reverse the last organization instantly. Files are restored to their original locations with parent directories recreated as needed. | ArchiveRestore |
+| 5 | **One-Click Undo** | Reverse the last organization instantly. Files are restored to their original locations with parent directories recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
 | 6 | **Duplicate Detection** | Find duplicate files by two methods: same filename across directories, and identical content via MD5 hash comparison with 64KB block reads. | FileSearch |
 | 7 | **Six-Dimension Filtering** | Filter by minimum/maximum file size, modified-after/before dates, extension whitelist, and extension blacklist. All filters combine for precise targeting. | ScanSearch |
 | 8 | **Extension Selection Grid** | After scanning, toggle individual file types on/off via interactive pills. Search, select all, or deselect all. Selected types become an implicit whitelist filter. | Layers |
@@ -63,8 +63,8 @@
 | 10 | **Scan Statistics Dashboard** | Visual breakdown showing total files, total size, category distribution, and the top 5 largest files discovered during scanning. | Database |
 | 11 | **Dark & Light Themes** | Full dark/light theme toggle with CSS custom properties. Dark mode default with a slate/sky color palette. | Eye |
 | 12 | **Native Desktop Dialogs** | OS-native folder picker and file save dialogs via Electron IPC. Falls back to browser prompts when running without Electron. | HardDrive |
-| 13 | **Path Security** | System-critical directories are blocked from organization. Export paths are validated. CORS restricted to localhost only. Backend binds exclusively to 127.0.0.1. | Shield |
-| 14 | **Catch-All Organization** | Files with unknown extensions automatically route to categorized subfolders under "Other Files" — organized by extension name, never silently dropped. | Radar |
+| 13 | **Path Security** | System, program and app data folders are refused as a source, skipped inside a subfolder run, and refused as a destination. Every destination is checked and must be a full path. Recognised projects and app bundles stay whole, and links are never followed. Export paths are validated. CORS restricted to localhost only. Backend binds exclusively to 127.0.0.1. | Shield |
+| 14 | **Catch-All Organization** | In a one-folder run, files with unknown extensions route to subfolders under "Other Files", organized by extension name. In a subfolder run they stay in place, because they usually belong to something, unless you tick one box. Nothing is skipped silently: the activity log lists what stayed and why. | Radar |
 
 ---
 
@@ -227,7 +227,7 @@ cd frontend && npm run build
 
 | Platform | Support | Notes |
 |----------|---------|-------|
-| Windows 10/11 | Full | NSIS installer via electron-builder. System32 blocked from organization. |
+| Windows 10/11 | Full | NSIS installer via electron-builder. Windows, Program Files, ProgramData and AppData protected from organization. |
 | macOS 12+ | Full | DMG packaging. Standard macOS window lifecycle (stays open on close). |
 | Linux (Ubuntu, Fedora, Arch) | Full | AppImage packaging. Unix signal handling for graceful shutdown. |
 | Browser (no Electron) | Development | Run backend + Vite dev server, open localhost:5173. Falls back to prompt() for dialogs. |
@@ -246,12 +246,13 @@ cd frontend && npm run build
   - **Top:** Source folder input bar with Browse and Recent buttons. Folder path: `~/Downloads`
   - **Action bar:** Scan (blue), Preview (gray), Organize (green), Undo (amber, disabled), Duplicates (red) buttons. Checkboxes: Subdirectories, Dry Run. Dropdown: Rename Duplicates.
   - **Stats cards (4 across):** Total Files: 847 | Total Size: 2.3 GB | Categories: 7 | Largest: design_final_v3.psd
-  - **Extension pills grid:** `.pdf` (selected/blue), `.jpg` (selected), `.png` (selected), `.docx` (selected), `.mp4` (selected), `.zip` (selected), `.exe` (unselected/gray), `.tmp` (unselected)
+  - **Extension pills grid:** `.pdf` (selected/blue), `.jpg` (selected), `.png` (selected), `.docx` (selected), `.mp4` (selected), `.zip` (selected), `.exe` (unselected/gray), `.iso` (unselected)
   - **Category table:** 7 rows showing category name, extensions (editable), destination path (editable), browse/delete buttons
   - **Activity log (bottom):** Dark terminal-style box with timestamped entries:
     ```
     [14:23:01] Scanning ~/Downloads...
     [14:23:02] Found 847 files, 14 extensions
+    [14:23:02] Left alone. unfinished downloads: 3, hidden items: 2
     [14:23:15] Preview: 847 files would be organized
     [14:23:20] Organized 812 files
     [14:23:20]   Error: locked_file.docx: Permission denied

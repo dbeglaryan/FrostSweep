@@ -5,6 +5,8 @@ One JSON-lines file per run. The first line describes the run. Every other line 
 
   plan     about to move src to dst (all plan lines reach the disk before the first move)
            copied=true: a complete cross-drive copy exists, src may be deleted
+           made=[...]: folders about to be created for this item, outermost first
+           real=[...]: where each of them really leads, links resolved
   moved    the file is at dst
   failed   nothing moved
   undoing  about to move dst back to "to"
@@ -12,6 +14,11 @@ One JSON-lines file per run. The first line describes the run. Every other line 
   gone     the file was no longer at dst when undo ran
 
 "part" on a finished item is a scratch copy that could not be deleted yet.
+
+Undo removes the "made" folders that are empty, also after a restart. So does recovery
+for a run that moved nothing, because a crash can stop a run between the two steps. A
+folder that no longer leads to its "real" location is reached through a link put in later,
+so it stays.
 """
 
 from __future__ import annotations
@@ -27,7 +34,9 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import IO, Any
 
-from .mover import PART_PREFIX, discard, discard_claim, rename_exclusive, sync_folder
+from .mover import (
+    PART_PREFIX, discard, discard_claim, remove_empty_dirs, rename_exclusive, sync_folder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +105,29 @@ class Run:
     def undoable(self) -> list[int]:
         return [n for n, i in self.items.items() if i['s'] == 'moved' and os.path.lexists(i['dst'])]
 
+    def made_dirs(self) -> list[str]:
+        """Folders the run created, in the order it created them."""
+        found: list[str] = []
+        for n in sorted(self.items):
+            made = self.items[n].get('made')
+            if isinstance(made, list):
+                # Only full paths: a damaged line must never point rmdir at the working folder.
+                found += [d for d in made if isinstance(d, str) and os.path.isabs(d)]
+        return list(dict.fromkeys(found))
+
+    def made_at(self) -> dict[str, str]:
+        """Where each folder the run created really led when it was made.
+
+        A folder with no record here is never removed.
+        """
+        found: dict[str, str] = {}
+        for item in self.items.values():
+            made, real = item.get('made'), item.get('real')
+            if isinstance(made, list) and isinstance(real, list) and len(made) == len(real):
+                found.update((d, r) for d, r in zip(made, real)
+                             if isinstance(d, str) and isinstance(r, str))
+        return found
+
 
 def start(folder: str, source: str, plan: list[dict[str, Any]]) -> Run:
     """Write the whole plan to disk. Raises OSError if that fails; then nothing may be moved."""
@@ -119,8 +151,9 @@ def start(folder: str, source: str, plan: list[dict[str, Any]]) -> Run:
 def load_all(folder: str) -> list[Run]:
     """All runs, newest first, with interrupted items settled. Call with the job lock held.
 
-    Drops runs that moved nothing, and runs beyond KEEP_RUNS. Never drops an unsettled run: it
-    may be the only thing that knows a scratch copy is the user's file.
+    Drops runs that moved nothing, after removing the empty folders they made, and runs beyond
+    KEEP_RUNS. Never drops an unsettled run: it may be the only thing that knows a scratch copy
+    is the user's file.
     """
     runs: list[Run] = []
     kept = 0
@@ -133,10 +166,15 @@ def load_all(folder: str) -> list[Run]:
         _recover(run)
         states = {i['s'] for i in run.items.values()}
         settled = not states & {'plan', 'undoing'} and not any(i.get('part') for i in run.items.values())
+        moved_nothing = settled and states <= {'failed'}
+        if moved_nothing:
+            # A crash between making a folder and the first move into it leaves the folder
+            # empty, and this run is about to be forgotten. Nothing of the user's is in it.
+            remove_empty_dirs(run.made_dirs(), run.made_at())
         if settled and kept >= KEEP_RUNS:
             discard(os.path.join(folder, name))
             continue
-        if settled and states <= {'failed'}:
+        if moved_nothing:
             discard(os.path.join(folder, name))  # nothing to undo or export
         else:
             kept += 1

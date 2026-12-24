@@ -275,12 +275,14 @@ def test_a_second_recursive_run_renames_nothing(api, tmp_path):
     downloads.mkdir()
     (downloads / "a.pdf").write_text("a")
     (downloads / "b.xyz").write_text("b")
-    _organize(api, downloads, recursive=True)
+    # A type in no category stays put in a subfolder run unless asked (FS-T3).
+    _organize(api, downloads, recursive=True, move_unknown=True)
     tidy = _tree(downloads)
     assert tidy == {"PDF/a.pdf": "a", "Other/XYZ/b.xyz": "b"}
     for _ in range(2):
-        assert api.post("/api/preview", json={"folder": str(downloads), "recursive": True}).json()["total"] == 0
-        result = _organize(api, downloads, recursive=True)
+        body = {"folder": str(downloads), "recursive": True, "move_unknown": True}
+        assert api.post("/api/preview", json=body).json()["total"] == 0
+        result = _organize(api, downloads, recursive=True, move_unknown=True)
         assert (result["total_moved"], result["already_organized"]) == (0, 2)
         assert _tree(downloads) == tidy
 

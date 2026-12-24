@@ -10,6 +10,8 @@ interface Props {
   undoRun: UndoRun | null;
   recursive: boolean;
   onRecursiveChange: (v: boolean) => void;
+  moveUnknown: boolean;
+  onMoveUnknownChange: (v: boolean) => void;
   dryRun: boolean;
   onDryRunChange: (v: boolean) => void;
   dupStrategy: string;
@@ -43,6 +45,12 @@ export default function ActionBar(props: Props) {
         <input type="checkbox" checked={props.recursive} onChange={e => props.onRecursiveChange(e.target.checked)} className="accent-sky-500" />
         Subdirectories
       </label>
+      {props.recursive && (
+        <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+          <input type="checkbox" checked={props.moveUnknown} onChange={e => props.onMoveUnknownChange(e.target.checked)} className="accent-sky-500" />
+          Also move file types that are in no category
+        </label>
+      )}
       <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
         <input type="checkbox" checked={props.dryRun} onChange={e => props.onDryRunChange(e.target.checked)} className="accent-sky-500" />
         Dry Run

@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import Any
+
+from .safety import is_protected
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,84 @@ def get_default_config() -> ConfigDict:
     return dict(DEFAULT_CONFIG)
 
 
+def default_destination(name: str) -> str:
+    """The folder a category gets when the user leaves its destination blank."""
+    built_in = DEFAULT_CONFIG.get(f"{name}_location")
+    if not isinstance(built_in, str):
+        built_in = os.path.expanduser(f"~/Downloads/{name.replace('_', ' ').title()}")
+    return os.path.normpath(built_in)
+
+
+def _label(name: str) -> str:
+    """A category name as the Settings tab shows it: 'setup_files' is 'Setup Files'."""
+    return re.sub(r'\b\w', lambda m: m.group().upper(), name.replace('_', ' '), flags=re.ASCII)
+
+
+def normalize_destination(raw: Any, name: str) -> tuple[str, str | None]:
+    """Return (path, None) or ('', message). Blank means the default. '~' is expanded.
+
+    Never raises, because loading the settings at startup goes through here.
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return default_destination(name), None
+    label = _label(name)
+    if not isinstance(raw, str):
+        return '', f"The destination of '{label}' must be text."
+    if '\0' in raw:
+        # No system allows it in a path, and some Python versions raise on it.
+        return '', (f"The destination of '{label}' must be a full path. "
+                    "It holds a character that no path can hold.")
+    path = os.path.expanduser(raw.strip())
+    # Older Pythons call '\\folder' absolute on Windows, but it depends on the current drive.
+    if not os.path.isabs(path) or (os.name == 'nt' and not os.path.splitdrive(path)[0]):
+        return '', f"The destination of '{label}' must be a full path. '{raw}' is not one."
+    path = os.path.normpath(path)
+    try:
+        protected = is_protected(path)
+    except (OSError, ValueError) as e:
+        # The check resolves links, so it asks the disk. A drive or share that does not
+        # answer cannot be checked, and a move into it would fail anyway.
+        return '', f"The destination of '{label}' cannot be checked: {e}"
+    if protected:
+        return '', (f"The destination of '{label}' must not be in a system, program or app data "
+                    f"folder. '{path}' is in one.")
+    return path, None
+
+
+def destination_problems(config: ConfigDict) -> list[str]:
+    """Messages for every saved destination that is not safe to move files into."""
+    problems: list[str] = []
+    for name in get_categories(config):
+        raw = config.get(f"{name}_location")
+        if raw is None and name == 'other_files':
+            continue  # organizer falls back to the default
+        path, error = normalize_destination(raw, name)
+        if error is None and path != os.path.normpath(raw or ''):
+            error = f"The destination of '{_label(name)}' is not set to a full path."
+        if error:
+            problems.append(error)
+    return problems
+
+
+def repair_destinations(config: ConfigDict) -> None:
+    """Fix blank and '~' destinations saved by older versions.
+
+    Relative and protected ones are kept as they are: the run refuses them by name,
+    because guessing a new folder would move files somewhere the user never chose.
+    """
+    for name in get_categories(config):
+        raw = config.get(f"{name}_location")
+        path, error = normalize_destination(raw, name)
+        if error:
+            logger.warning(error)
+            continue
+        if not (isinstance(raw, str) and raw.strip()):
+            # Blank did not mean the default in older versions, so say where its files go now.
+            logger.warning(f"The destination of '{_label(name)}' was blank, so its files now go "
+                           f"to the default folder: {path}")
+        config[f"{name}_location"] = path
+
+
 def load_config(config_path: str) -> ConfigDict:
     config = get_default_config()
     try:
@@ -42,6 +123,7 @@ def load_config(config_path: str) -> ConfigDict:
                 config.update(loaded)
     except Exception as e:
         logger.error(f"Failed to load config: {e}")
+    repair_destinations(config)
     return config
 
 
