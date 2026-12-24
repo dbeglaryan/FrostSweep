@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -23,6 +24,9 @@ class FolderScan:
     """Files that may be moved, and what was left alone and why."""
     files: list[str] = field(default_factory=list)
     left_alone: list[dict[str, str]] = field(default_factory=list)
+    # What the chosen folder was when it was listed (safety.entry_id), so that a later step can
+    # tell whether something else has taken its place since. None if it was not listed.
+    folder_id: safety.EntryId | None = None
 
     def skip(self, path: str, reason: str, kind: str = 'file', detail: str = '') -> None:
         self.left_alone.append({'path': path, 'reason': reason, 'kind': kind, 'detail': detail})
@@ -45,16 +49,31 @@ def _reason(e: Exception) -> str:
 
 
 def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
-    """List the files FrostSweep may move. The folder name is always taken literally."""
+    """List the files FrostSweep may move. The folder name is always taken literally.
+
+    Never follows a link. Even looking at a link's target can make Windows contact the computer
+    it names, and send the user's sign-in there, or hang on a dead network mount.
+    """
     result = FolderScan()
-    is_protected = safety.protection_check()
+    # The walk enters no link and checks that no folder on its way was swapped for one (below),
+    # so under a resolved folder its paths need no resolving. Resolving one would follow a link
+    # that took a folder's place after the folder was listed.
+    is_protected = safety.protection_check(resolve=os.path.realpath(folder) != folder)
     if safety.is_unit_name(os.path.basename(os.path.normpath(folder))):
         result.skip(folder, 'app', 'folder', 'package or bundle')
         return result
-    stack = [folder]
+    # Each folder still to list, with its lstat from when its parent was listed. If it, or a
+    # folder above it, is swapped for a link after that, its path leads to another folder, and
+    # that folder has another identity.
+    stack: list[tuple[str, os.stat_result | None]] = [(folder, None)]
     while stack:
-        current = stack.pop()
+        current, found_as = stack.pop()
         try:
+            before = os.lstat(current)
+            if found_as is not None and _swapped(before, found_as):
+                # This folder, or one above it, was swapped since its parent was listed.
+                result.skip(current, 'link', 'folder')
+                continue
             with os.scandir(current) as it:
                 entries = list(it)
         except OSError as e:
@@ -71,47 +90,87 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
             continue
 
         siblings = frozenset(n.lower() for n in names)
-        subfolders: list[str] = []
+        # What this listing finds counts only if the folder is still itself after the listing.
+        here = FolderScan()
+        subfolders: list[tuple[str, os.stat_result]] = []
         for entry in entries:
             try:
                 # On Windows this uses data the listing already returned, which is also
-                # the only place RECALL_ON_OPEN is reported.
+                # the only place RECALL_ON_OPEN is reported. It describes a link itself.
                 st = entry.stat(follow_symlinks=False)
-                is_dir = entry.is_dir()
             except OSError as e:
-                result.skip(entry.path, 'unreadable', 'file', _reason(e))
+                here.skip(entry.path, 'unreadable', 'file', _reason(e))
+                continue
+            if safety.is_link(st):
+                # Folder or file is read from the link itself, never from its target.
+                # Folder links count only in a walk of subfolders, like other folders.
+                if safety.is_folder_link(st):
+                    if recursive:
+                        here.skip(entry.path, 'link', 'folder')
+                else:
+                    here.skip(entry.path, 'link')
+                continue
+            is_dir = stat.S_ISDIR(st.st_mode)
+            if safety.is_reserved_name(entry.name):
+                if recursive or not is_dir:
+                    here.skip(entry.path, 'reserved name', 'folder' if is_dir else 'file')
                 continue
             if is_dir:
                 if not recursive:
                     continue
-                if safety.is_link(entry, st):
-                    result.skip(entry.path, 'link', 'folder')
-                elif safety.is_hidden_dir(entry.name, st):
-                    result.skip(entry.path, 'hidden', 'folder')
+                if safety.is_hidden_dir(entry.name, st):
+                    here.skip(entry.path, 'hidden', 'folder')
                 elif safety.is_unit_name(entry.name):
-                    result.skip(entry.path, 'app', 'folder', 'package or bundle')
+                    here.skip(entry.path, 'app', 'folder', 'package or bundle')
                 else:
                     try:
                         protected = is_protected(entry.path)
                     except (OSError, ValueError) as e:
-                        # The check resolves links, so it asks the disk. A folder that does
-                        # not answer cannot be shown to be safe.
-                        result.skip(entry.path, 'unreadable', 'folder', _reason(e))
+                        # A check that resolves links asks the disk. A folder that does not
+                        # answer cannot be shown to be safe.
+                        here.skip(entry.path, 'unreadable', 'folder', _reason(e))
                         continue
                     if protected:
-                        result.skip(entry.path, 'system', 'folder')
+                        here.skip(entry.path, 'system', 'folder')
+                        continue
+                    try:
+                        # Its identity, for the check before it is listed. A Windows listing
+                        # carries no file id.
+                        sub = os.lstat(entry.path)
+                    except OSError as e:
+                        here.skip(entry.path, 'unreadable', 'folder', _reason(e))
+                        continue
+                    if safety.is_link(sub) or not stat.S_ISDIR(sub.st_mode):
+                        here.skip(entry.path, 'link', 'folder')  # swapped since the listing
                     else:
-                        subfolders.append(entry.path)
-            elif safety.is_link(entry, st):
-                result.skip(entry.path, 'link')
+                        subfolders.append((entry.path, sub))
             else:
                 reason = safety.file_skip_reason(entry.name, st, siblings)
                 if reason:
-                    result.skip(entry.path, reason)
+                    here.skip(entry.path, reason)
                 else:
-                    result.files.append(entry.path)
+                    here.files.append(entry.path)
+        try:
+            # If this folder, or one above it, was swapped while it was listed, the listing and
+            # the lstats of its subfolders may be of another folder. Then none of it counts.
+            swapped = _swapped(os.lstat(current), before)
+        except OSError as e:
+            result.skip(current, 'unreadable', 'folder', _reason(e))
+            continue
+        if swapped:
+            result.skip(current, 'link', 'folder')
+            continue
+        if found_as is None:
+            result.folder_id = safety.entry_id(before)  # the chosen folder, as it was listed
+        result.files += here.files
+        result.left_alone += here.left_alone
         stack.extend(reversed(subfolders))
     return result
+
+
+def _swapped(now: os.stat_result, then: os.stat_result) -> bool:
+    """now is another entry than then: another folder, or a link that took its place."""
+    return safety.entry_id(now) != safety.entry_id(then)
 
 
 def iter_files(folder: str, recursive: bool = False) -> list[str]:
@@ -148,7 +207,7 @@ def split_unknown(files: list[str], config: ConfigDict) -> tuple[list[str], list
 def scan_extensions(files: list[str], known: Collection[str] = ()) -> list[str]:
     extensions: set[str] = set()
     for fp in files:
-        if os.path.isfile(fp):
+        if safety.file_stat(fp) is not None:
             ext = file_ext(fp, known)
             if ext:
                 extensions.add(ext)
@@ -160,18 +219,15 @@ def compute_scan_stats(
 ) -> dict[str, Any]:
     from .organizer import match_category_and_destination
 
-    file_list = [f for f in files if os.path.isfile(f)]
+    file_list = [(f, st) for f in files if (st := safety.file_stat(f)) is not None]
     total_count = len(file_list)
     known = known_extensions(config)
     total_size = 0
     breakdown: dict[str, dict[str, Any]] = {}
     sizes: list[dict[str, Any]] = []
 
-    for f in file_list:
-        try:
-            size = os.path.getsize(f)
-        except OSError:
-            size = 0
+    for f, st in file_list:
+        size = st.st_size
         total_size += size
         ext = file_ext(f, known)
         _, cat = match_category_and_destination(ext, config, categories)

@@ -8,7 +8,7 @@ import os
 import re
 from typing import Any
 
-from .safety import is_protected
+from .safety import is_protected, link_below, reserved_part
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +73,11 @@ def category_name_problem(key: str) -> str | None:
     return None
 
 
-def normalize_destination(raw: Any, name: str) -> tuple[str, str | None]:
+def normalize_destination(raw: Any, name: str, resolve: bool = True) -> tuple[str, str | None]:
     """Return (path, None) or ('', message). Blank means the default. '~' is expanded.
 
-    Never raises, because loading the settings at startup goes through here.
+    Never raises, because loading the settings at startup goes through here. resolve=False
+    checks for system folders by the path as written and follows no link in it.
     """
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         # Checked like a folder the user typed: the default is built from the name.
@@ -93,11 +94,15 @@ def normalize_destination(raw: Any, name: str) -> tuple[str, str | None]:
     if not os.path.isabs(path) or (os.name == 'nt' and not os.path.splitdrive(path)[0]):
         return '', f"The destination of '{label}' must be a full path. '{raw}' is not one."
     path = os.path.normpath(path)
+    if reserved_part(path):
+        # Every later step would use another folder: to Windows 'docs.' is 'docs'.
+        return '', (f"Windows reads the destination of '{label}' as another name: {path}. "
+                    "Choose another folder.")
     try:
-        protected = is_protected(path)
+        protected = is_protected(path, resolve)
     except (OSError, ValueError) as e:
-        # The check resolves links, so it asks the disk. A drive or share that does not
-        # answer cannot be checked, and a move into it would fail anyway.
+        # A check that resolves links asks the disk. A drive or share that does not answer
+        # cannot be checked, and a move into it would fail anyway.
         return '', f"The destination of '{label}' cannot be checked: {e}"
     if protected:
         return '', (f"The destination of '{label}' must not be in a system, program or app data "
@@ -105,19 +110,47 @@ def normalize_destination(raw: Any, name: str) -> tuple[str, str | None]:
     return path, None
 
 
-def destination_problems(config: ConfigDict) -> list[str]:
-    """Messages for every saved destination that is not safe to move files into."""
+def destination_problems(config: ConfigDict, folder: str = '') -> list[str]:
+    """Messages for every saved destination that is not safe to move files into.
+
+    folder is the folder being sorted, if any. A destination that goes through a link inside it
+    is refused before the other checks, because they resolve the destination, which follows
+    the link.
+    """
     problems: list[str] = []
     for name in get_categories(config):
         raw = config.get(f"{name}_location")
         if raw is None and name == 'other_files':
             continue  # organizer falls back to the default
-        path, error = normalize_destination(raw, name)
-        if error is None and path != os.path.normpath(raw or ''):
-            error = f"The destination of '{_label(name)}' is not set to a full path."
+        # The link check needs the folder the checks below resolve, which for a blank or padded
+        # setting is not the text itself, so that folder is worked out first without resolving.
+        path, error = normalize_destination(raw, name, resolve=False)
+        if error is None:
+            error = link_problem(folder, path, name)
+        if error is None:
+            path, error = normalize_destination(raw, name)
+            if error is None and path != os.path.normpath(raw or ''):
+                error = f"The destination of '{_label(name)}' is not set to a full path."
         if error:
             problems.append(error)
     return problems
+
+
+def link_problem(folder: str, destination: Any, name: str) -> str | None:
+    """Why the category name may not use destination in a run of folder, or None.
+
+    The scan leaves links inside the folder being sorted alone, and the move must not go
+    through one either: an archive can leave a link named like a destination folder, and it
+    may point anywhere, even to another computer. A destination outside folder may be a link
+    the user made, so only the part below folder is looked at, with lstat, from folder down.
+    """
+    if not folder or not isinstance(destination, str):
+        return None
+    link = link_below(folder, os.path.expanduser(destination))
+    if link is None:
+        return None
+    return (f"The destination of '{_label(name)}' goes through a link inside the folder being "
+            f"sorted: {link}. FrostSweep does not move files through links it finds there.")
 
 
 def repair_destinations(config: ConfigDict) -> None:
@@ -128,7 +161,9 @@ def repair_destinations(config: ConfigDict) -> None:
     """
     for name in get_categories(config):
         raw = config.get(f"{name}_location")
-        path, error = normalize_destination(raw, name)
+        # Not resolved: this runs at every start, and resolving would open any link a
+        # destination goes through. Each run checks for links before it resolves anything.
+        path, error = normalize_destination(raw, name, resolve=False)
         if error:
             logger.warning(error)
             continue

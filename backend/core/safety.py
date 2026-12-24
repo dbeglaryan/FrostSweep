@@ -6,9 +6,11 @@ One place for the rules, so scan, preview, organize and duplicates cannot disagr
 from __future__ import annotations
 
 import os
+import re
 import stat
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Callable
 
 # A folder that directly holds one of these is a unit: it moves whole or not at all.
@@ -35,9 +37,24 @@ PARTIAL_SUFFIXES = (
 # Not all of these names exist in the stat module on every Python we support.
 _ATTR_HIDDEN = 0x2
 _ATTR_SYSTEM = 0x4
+_ATTR_DIRECTORY = 0x10
 _ATTR_CLOUD = 0x1000 | 0x40000 | 0x400000  # OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
 _TAG_MOUNT_POINT = 0xA0000003              # NTFS junction or mounted volume
+_TAG_NAME_SURROGATE = 0x20000000           # the reparse point stands for another place
 _SF_DATALESS = 0x40000000                  # macOS: content is only in the cloud
+
+# A listing returns names that Win32 then reads as other names: 'invoice.' opens 'invoice',
+# and 'NUL' opens a device. Inside a folder Windows 11 still reads NUL as a device, and
+# Windows 10 and older also read 'aux.pdf' or 'com1.txt' as devices. Leaving a file alone is
+# safe and moving the wrong one is not, so the older, wider rule applies everywhere.
+_DEVICE_NAMES = frozenset(
+    {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'}
+    | {f'{port}{n}' for port in ('COM', 'LPT') for n in '0123456789\u00b9\u00b2\u00b3'})
+_UNUSABLE_IN_NAMES = re.compile(r'[\x00-\x1f<>:"/\\|?*]')
+# Whatever could make a part of a path one that Win32 rewrites: an unusable character, or a
+# dot or space at the end of a part. A path with none of these needs no look at each part.
+# Keep the characters in step with _UNUSABLE_IN_NAMES (the separators aside).
+_MAYBE_REWRITTEN = re.compile(r'[\x00-\x1f<>:"|?*]|[. ](?=[\\/]|$)')
 
 _WINDOWS_ROOT_DIRS = frozenset({
     'windows', 'windows.old', 'program files', 'program files (x86)', 'programdata',
@@ -47,8 +64,22 @@ _WINDOWS_ROOT_DIRS = frozenset({
 
 # --- Protected folders ---
 
+def fold(path: str) -> str:
+    """A path or name in the form the file system compares it, so equal names get equal keys.
+
+    Windows and macOS ignore case by default. APFS and HFS+ also treat the composed and the
+    decomposed form of an accented letter as one name. NTFS keeps those forms apart, and keeps
+    'ss' apart from the sharp s, so Windows only lower-cases. Linux compares names as they are.
+    """
+    if sys.platform == 'darwin':
+        return unicodedata.normalize('NFC', path).lower()
+    if sys.platform == 'win32':
+        return path.lower()
+    return path
+
+
 def _key(path: str) -> str:
-    """Comparable form of a path. Windows and macOS ignore case by default."""
+    """Comparable form of a path."""
     if os.name == 'nt':
         slashed = path.replace('/', '\\')
         # The long forms of a drive path and of \\server\share. Drop the prefix before
@@ -59,8 +90,7 @@ def _key(path: str) -> str:
                 path = slashed[4:]
             elif slashed[4:8].upper() == 'UNC\\':
                 path = '\\' + slashed[7:]
-    path = os.path.normcase(os.path.normpath(path))
-    return path.lower() if sys.platform == 'darwin' else path
+    return fold(os.path.normcase(os.path.normpath(path)))
 
 
 def _within(path: str, parent: str) -> bool:
@@ -89,8 +119,13 @@ def protected_roots() -> list[str]:
     return sorted({_real_key(p) for p in found if p})
 
 
-def protection_check() -> Callable[[str], bool]:
-    """Build one check from the current environment. Reuse it for a whole walk."""
+def protection_check(resolve: bool = True) -> Callable[[str], bool]:
+    """Build one check from the current environment. Reuse it for a whole walk.
+
+    resolve=False compares each path as given and never follows a link. Use it only for paths
+    with no link in them, such as the paths a walk that never enters a link builds below a
+    resolved folder.
+    """
     roots = protected_roots()
     # Temp and (on some Linux systems) home legitimately sit inside a protected folder.
     allowed = [_real_key(tempfile.gettempdir()), _real_key(os.path.expanduser('~'))]
@@ -102,7 +137,7 @@ def protection_check() -> Callable[[str], bool]:
         allowed.append(_real_key('/mnt'))  # a link to /var/mnt on some Linux systems
 
     def check(path: str) -> bool:
-        key = _real_key(path)
+        key = _real_key(path) if resolve else _key(path)
         if os.name == 'nt':
             first = os.path.splitdrive(key)[1].strip('\\').split('\\')[0]
             if first in _WINDOWS_ROOT_DIRS:
@@ -115,9 +150,12 @@ def protection_check() -> Callable[[str], bool]:
     return check
 
 
-def is_protected(path: str) -> bool:
-    """True when path is a system, program or app data folder, or lies inside one."""
-    return protection_check()(path)
+def is_protected(path: str, resolve: bool = True) -> bool:
+    """True when path is a system, program or app data folder, or lies inside one.
+
+    resolve=False compares path as written and never follows a link in it.
+    """
+    return protection_check(resolve)(path)
 
 
 def source_refusal(folder: str) -> str | None:
@@ -160,9 +198,105 @@ def is_unit_name(name: str) -> bool:
 
 # --- Single entries ---
 
-def is_link(entry: os.DirEntry[str], st: os.stat_result) -> bool:
-    """Symlink or NTFS junction. Cloud folders use other reparse tags and are not links."""
-    return entry.is_symlink() or getattr(st, 'st_reparse_tag', 0) == _TAG_MOUNT_POINT
+def is_link(st: os.stat_result) -> bool:
+    """Symlink, NTFS junction or other Windows link. st describes the entry, never its target.
+
+    Cloud files use reparse tags that do not stand for another place, so they are not links.
+    """
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, 'st_reparse_tag', 0) & _TAG_NAME_SURROGATE)
+
+
+def is_folder_link(st: os.stat_result) -> bool:
+    """A link that Windows opens as a folder: a junction, or a symlink made for a folder.
+
+    A POSIX link has no kind of its own. Finding out means following it, which can reach a
+    network share or hang on a dead mount, so such a link is counted as a file.
+    """
+    return bool(getattr(st, 'st_file_attributes', 0) & _ATTR_DIRECTORY)
+
+
+EntryId = tuple[int, int, bool, bool]
+
+
+def entry_id(st: os.stat_result) -> EntryId:
+    """Which entry st describes. A folder swapped for a link, or for another folder, has another
+    id, also when the path to it reads the same."""
+    return st.st_dev, st.st_ino, is_link(st), stat.S_ISDIR(st.st_mode)
+
+
+def file_stat(path: str) -> os.stat_result | None:
+    """The file's own metadata if it is still a regular file, else None. Never follows a link,
+    so a link that has taken a scanned file's place since the scan is not looked through."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return st if stat.S_ISREG(st.st_mode) and not is_link(st) else None
+
+
+def link_below(folder: str, path: str) -> str | None:
+    """The first part of path below folder that is a link, or None. None also when path is
+    not below folder. Looks at each part with lstat, from folder down, so it never follows the
+    link it finds."""
+    top = _key(folder)
+    if not _within(_key(path), top):
+        return None  # without a look: a run asks this before every move, mostly of such paths
+    current = os.path.normpath(path)
+    names: list[str] = []
+    while _key(current) != top:
+        current, name = os.path.split(current)
+        if not name:
+            return None  # reached the top of the disk without meeting folder
+        names.append(name)
+    for name in reversed(names):
+        current = os.path.join(current, name)
+        try:
+            st = os.lstat(current)
+        except (OSError, ValueError):
+            return None  # a part that does not exist yet, or cannot, is not a link
+        if is_link(st):
+            return current
+    return None
+
+
+def is_reserved_name(name: str) -> bool:
+    """True on Windows when Win32 would read name as another name or a device, or cannot use it.
+
+    POSIX has no such rule: there 'invoice.' is an ordinary name.
+    """
+    return sys.platform == 'win32' and _win32_reserved(name)
+
+
+def reserved_part(path: str) -> str | None:
+    """The first part of path that Win32 would read as another name, or None. None off Windows.
+
+    A device name counts only as the last part: 'Other\\PRN\\a.prn' is a file in a folder.
+    """
+    if sys.platform != 'win32':
+        return None
+    rest = os.path.splitdrive(path)[1]
+    last = rest[max(rest.rfind('\\'), rest.rfind('/')) + 1:]
+    if not _MAYBE_REWRITTEN.search(rest) and not _is_device_name(last):
+        return None  # nearly every path: one search instead of a look at each part
+    *folders, name = re.split(r'[\\/]', rest)
+    for part in folders:
+        if _win32_rewrites(part):
+            return part
+    return name if _win32_reserved(name) else None
+
+
+def _win32_rewrites(part: str) -> bool:
+    """Win32 drops trailing dots and spaces, and cannot use some characters at all."""
+    return part not in ('', '.', '..') and (
+        part[-1:] in ('.', ' ') or bool(_UNUSABLE_IN_NAMES.search(part)))
+
+
+def _win32_reserved(name: str) -> bool:
+    return _win32_rewrites(name) or _is_device_name(name)
+
+
+def _is_device_name(name: str) -> bool:
+    return name.partition('.')[0].rstrip(' ').upper() in _DEVICE_NAMES
 
 
 def is_junction(path: str) -> bool:

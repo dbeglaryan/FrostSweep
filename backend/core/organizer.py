@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
@@ -11,8 +12,10 @@ from datetime import datetime
 from typing import Any, Callable
 
 from . import duplicates, journal, safety
-from .config import ConfigDict, destination_problems
-from .mover import PART_PREFIX, explain, real_location, remove_empty_dirs, safe_move
+from .config import ConfigDict, destination_problems, link_problem
+from .mover import (
+    PART_PREFIX, explain, real_location, refuse_reserved, remove_empty_dirs, safe_move,
+)
 from .scanner import file_ext, known_extensions
 
 logger = logging.getLogger(__name__)
@@ -32,6 +35,9 @@ SKIP_IDENTICAL = "Skip duplicates"
 
 ALREADY_THERE = "Already in the right folder"
 NAME_TAKEN = "Its new name was taken after the plan was made"
+# Something was put in place of a folder after the scan or the plan looked at it.
+LINK_ON_THE_WAY = "A folder on its way is now a link"
+FOLDER_REPLACED = "The folder being sorted was replaced"
 
 # How each reason of the scan reads in the plan. A folder kept whole is one row.
 _LEFT_ALONE = {
@@ -44,6 +50,7 @@ _LEFT_ALONE = {
     'cloud-only': "Cloud-only file",
     'unreadable': "Could not be read",
     'special': "Special file",
+    'reserved name': "Name Windows cannot use",
     'unknown type': "Type in no category",
 }
 
@@ -80,9 +87,12 @@ def match_category_and_destination(
     return destination, category_tag
 
 
-def check_destinations(config: ConfigDict) -> None:
-    """Raise DestinationError, naming every category, if a saved destination is not safe to use."""
-    problems = destination_problems(config)
+def check_destinations(config: ConfigDict, folder: str = "") -> None:
+    """Raise DestinationError, naming every category, if a saved destination is not safe to use.
+
+    folder is the folder being sorted: no destination may go through a link inside it.
+    """
+    problems = destination_problems(config, folder)
     if problems:
         raise DestinationError(' '.join(problems))
 
@@ -103,15 +113,16 @@ def _missing_dirs(path: str) -> list[str]:
 def _free_path(folder: str, base: str, taken: dict[str, int]) -> str:
     """A path in folder that is free on disk and not promised to another file. Undo uses it.
 
-    taken maps a promised path to the next suffix to try for that name.
+    taken maps a promised path, in the form the file system compares it, to the next suffix
+    to try for that name.
     """
     root, ext = os.path.splitext(base)
-    key = os.path.normcase(os.path.join(folder, base))
+    key = safety.fold(os.path.normpath(os.path.join(folder, base)))
     n = taken.get(key, 0)
     while True:
         path = os.path.join(folder, f"{root}_{n}{ext}" if n else base)
         n += 1
-        path_key = os.path.normcase(path)
+        path_key = safety.fold(os.path.normpath(path))
         if path_key not in taken and not os.path.lexists(path):
             taken[path_key] = 1
             taken[key] = n
@@ -139,6 +150,46 @@ class PlanSkip:
 class Plan:
     items: list[PlanItem]
     skipped: list[PlanSkip]
+    folder_id: safety.EntryId | None = None  # the folder being sorted, as the scan listed it
+
+
+def _entry_id(path: str) -> safety.EntryId | None:
+    """What stands at path itself, never what a link there leads to. None if nothing does."""
+    try:
+        return safety.entry_id(os.lstat(path))
+    except (OSError, ValueError):
+        return None
+
+
+def folder_replaced(folder: str, folder_id: safety.EntryId | None) -> bool:
+    """True if something else now stands where folder stood when folder_id was taken.
+
+    Then every look below it goes to wherever that leads. A folder that is gone is not
+    replaced: nothing below it can be reached, so looking finds nothing.
+    """
+    if not folder or folder_id is None:
+        return False
+    now = _entry_id(folder)
+    return now is not None and now != folder_id
+
+
+def _way_changed(folder: str, folder_id: safety.EntryId | None, *paths: str) -> str | None:
+    """Why a look at these folders would not see what the scan or the plan saw, or None.
+
+    folder is the folder being sorted and folder_id what it was then. The scan enters no link
+    and makes sure no folder on its way was swapped for one, but a link can take a folder's
+    place at any time after that, and every look below it, by path, would go through the link:
+    on Windows a link to \\\\host\\share makes Windows contact that computer. A few lstats, from
+    folder down, which never follow the link they find. Folders outside folder are not looked
+    at: a link there may be the user's own.
+    """
+    if not folder:
+        return None
+    if folder_replaced(folder, folder_id):
+        return FOLDER_REPLACED
+    if any(safety.link_below(folder, path) for path in paths):
+        return LINK_ON_THE_WAY
+    return None
 
 
 def _name_key(name: str) -> str:
@@ -197,11 +248,13 @@ class _Destination:
             for entry in self._entries:
                 try:
                     # On Windows this uses data the listing already returned, which is also
-                    # the only place RECALL_ON_OPEN is reported.
+                    # the only place RECALL_ON_OPEN is reported. It describes a link itself.
                     st = entry.stat(follow_symlinks=False)
                 except OSError:
                     continue
-                if safety.is_link(entry, st) or safety.file_skip_reason(entry.name, st, siblings):
+                # Opening a name Windows reads as another would read that other file.
+                if (safety.is_link(st) or safety.is_reserved_name(entry.name)
+                        or safety.file_skip_reason(entry.name, st, siblings)):
                     continue
                 self._by_size.setdefault(st.st_size, []).append(entry.path)
         return self._by_size.setdefault(size, [])
@@ -224,18 +277,33 @@ def build_plan(
     categories: list[str],
     dup_strategy: str = RENAME,
     left_alone: Iterable[dict[str, str]] = (),
+    folder: str = "",
+    folder_id: safety.EntryId | None = None,
 ) -> Plan:
     """Decide the fate of every file. Moves nothing.
 
-    Every file ends up in items or in skipped, except one that is gone by now. left_alone is
-    what the scan did not return, in the scan's own form; it is added to skipped, so the plan
-    also lists those. Raises DestinationError first if a saved destination is not safe to use.
+    Every file ends up in items or in skipped, except one that is gone, or no longer a plain
+    file, by now. left_alone is what the scan did not return, in the scan's own form; it is
+    added to skipped, so the plan also lists those. folder is the folder being sorted: no
+    destination may go through a link inside it. folder_id is what folder was when the scan
+    listed it; without it, the plan takes what folder is now. Raises DestinationError first if
+    a saved destination is not safe to use, and as soon as it meets a destination through such
+    a link.
     """
-    check_destinations(config)  # one bad destination stops the whole run before it starts
+    if folder_id is None and folder:
+        folder_id = _entry_id(folder)
+    # One bad destination stops the whole run before it starts. But if something else now
+    # stands where the folder being sorted stood, every check of a destination inside it would
+    # look through that, so then none is made: every file becomes a row of skipped below.
+    if not folder_replaced(folder, folder_id):
+        check_destinations(config, folder)
     known = known_extensions(config)
     items: list[PlanItem] = []
     skipped: list[PlanSkip] = []
     destinations: dict[str, _Destination] = {}
+    # By spelling: two spellings with one key below may still be two folders, one behind a link.
+    link_checked: set[str] = set()
+    ways: dict[str, str | None] = {}  # each source folder: why the scan's look no longer holds
     source_folders: dict[str, tuple[int, int] | str | None] = {}
     hashes: dict[str, str | None] = {}
     promised: dict[str, str] = {}  # source to target, for the files this plan moves
@@ -246,26 +314,46 @@ def build_plan(
         return hashes[path]
 
     def plan_one(fp: str, source: str) -> None:
-        if not os.path.isfile(fp):
+        parent = os.path.dirname(source)
+        if parent not in ways:
+            # Before any look at the file: through a link put in place of a folder the scan
+            # listed, it would see another place's file under this one's name.
+            ways[parent] = _way_changed(folder, folder_id, parent)
+        way = ways[parent]
+        if way:
+            skipped.append(PlanSkip(source, way))
             return
-        if os.path.basename(source).startswith(PART_PREFIX):
-            skipped.append(PlanSkip(source, "A scratch copy of FrostSweep"))
-            return
-        folder, category = match_category_and_destination(file_ext(fp, known), config, categories)
-        if not isinstance(folder, str) or not folder.strip():
-            skipped.append(PlanSkip(source, f"Category '{category}' has no destination folder"))
-            return
-        # The plan shows where a file really goes, so it holds full paths only.
-        folder = os.path.abspath(os.path.expanduser(folder))
         try:
-            st = os.stat(fp)
+            st = os.lstat(fp)  # never through a link: one may have taken the file's place
+        except FileNotFoundError:
+            return
         except OSError as e:
             skipped.append(PlanSkip(source, f"Cannot be read: {e.strerror or e}"))
             return
-        key = os.path.normcase(folder)
+        if not stat.S_ISREG(st.st_mode) or safety.is_link(st):
+            return  # no longer the plain file the scan found
+        if os.path.basename(source).startswith(PART_PREFIX):
+            skipped.append(PlanSkip(source, "A scratch copy of FrostSweep"))
+            return
+        destination, category = match_category_and_destination(
+            file_ext(fp, known), config, categories)
+        if not isinstance(destination, str) or not destination.strip():
+            skipped.append(PlanSkip(source, f"Category '{category}' has no destination folder"))
+            return
+        # The plan shows where a file really goes, so it holds full paths only.
+        destination = os.path.abspath(os.path.expanduser(destination))
+        if destination not in link_checked:
+            # Before anything looks at the folder, because that would follow such a link. This
+            # also covers Other/<TYPE>, a folder per type that no saved destination names.
+            problem = link_problem(folder, destination, category)
+            if problem:
+                raise DestinationError(problem)
+            link_checked.add(destination)
+        # Two spellings of one folder, as the file system compares them, share what it holds.
+        key = safety.fold(os.path.normcase(destination))
         if key not in destinations:
             try:
-                destinations[key] = _Destination(folder)
+                destinations[key] = _Destination(destination)
             except OSError as e:
                 skipped.append(PlanSkip(
                     source, f"Its destination folder cannot be used: {e.strerror or e}"))
@@ -273,7 +361,6 @@ def build_plan(
         dest = destinations[key]
 
         # Compared by device and file number, so case and links do not matter.
-        parent = os.path.dirname(source)
         if parent not in source_folders:
             source_folders[parent] = _folder_id(parent)
         if dest.folder_id is not None and dest.folder_id == source_folders[parent]:
@@ -295,7 +382,7 @@ def build_plan(
 
         base = os.path.basename(source)
         name = dest.reserve(base)
-        target = os.path.join(folder, name)
+        target = os.path.join(destination, name)
         promised[source] = target
         items.append(PlanItem(
             source=source, target=target, category=category,
@@ -303,22 +390,31 @@ def build_plan(
         ))
 
     for fp in files:
+        if safety.reserved_part(fp):
+            # Before abspath, lstat or open, which would each act on the name Windows makes of
+            # this one: another file's. normpath keeps the name as it is.
+            skipped.append(PlanSkip(os.path.normpath(os.path.join(os.getcwd(), fp)),
+                                    _LEFT_ALONE['reserved name']))
+            continue
         source = os.path.abspath(fp)  # the journal needs full paths whatever the working folder is
         try:
             plan_one(fp, source)
+        except DestinationError:
+            raise  # it stops the whole run, like a bad destination found before the loop
         except Exception as e:  # one odd file or setting must not stop the plan
             logger.error(f"Error planning {fp}: {e}")
             skipped.append(PlanSkip(source, f"Could not be planned: {explain(e)}"))
-    return Plan(items, skipped + left_alone_rows(left_alone))
+    return Plan(items, skipped + left_alone_rows(left_alone), folder_id)
 
 
 def _why_not_now(item: PlanItem) -> str | None:
     """Why this item can no longer be carried out as planned, or None if it can."""
     try:
-        st = os.stat(item.source)
+        st = os.lstat(item.source)  # a link that took the file's place is not looked through
     except FileNotFoundError:
         return "No longer there"
-    if (st.st_size, st.st_mtime_ns) != (item.size, item.mtime_ns):
+    if (not stat.S_ISREG(st.st_mode) or safety.is_link(st)
+            or (st.st_size, st.st_mtime_ns) != (item.size, item.mtime_ns)):
         return "Changed after the plan was made"
     return None
 
@@ -349,16 +445,40 @@ def execute_plan(
 ) -> dict[str, Any]:
     """Carry out a plan exactly. It never picks another name or folder: the user approved these.
 
-    A file that no longer fits the plan is left where it is and reported. With journal_dir,
-    raises OSError before the first move if the undo record cannot be written.
+    A file that no longer fits the plan is left where it is and reported, as is one whose way
+    now goes through a link inside folder, the folder being sorted, and every file if folder
+    itself was replaced. Raises DestinationError before anything moves if a destination now
+    goes through such a link. With journal_dir, raises OSError before the first move if the
+    undo record cannot be written.
     """
+    # The plan may have waited on screen while a link was put in place of a folder: of the
+    # folder being sorted, of a destination or of a folder a file is in. Every look below such
+    # a folder would go through what took its place, so these checks come first, and the one
+    # of the folder being sorted before all others, which look below it.
+    if not folder_replaced(folder, plan.folder_id):
+        checked: set[str] = set()
+        for item in plan.items:
+            destination = os.path.dirname(item.target)
+            if destination not in checked:
+                checked.add(destination)
+                problem = link_problem(folder, destination, item.category)
+                if problem:
+                    raise DestinationError(problem)
     # A journal line claims its name for this run: after a crash, recovery takes a file found at
     # that name for one the run moved, so Undo would move it, and on macOS and Linux an empty one
     # would be deleted. The plan may have waited on screen for a long time, so only what can
     # still be carried out now is written down.
     late: list[PlanSkip] = []
     todo: list[PlanItem] = []
+    ways: dict[str, str | None] = {}
     for item in plan.items:
+        parent = os.path.dirname(item.source)
+        if parent not in ways:
+            ways[parent] = _way_changed(folder, plan.folder_id, parent)
+        way = ways[parent]
+        if way:
+            late.append(_late_skip(item, way))
+            continue
         try:
             reason = _why_not_now(item) or (NAME_TAKEN if os.path.lexists(item.target) else None)
         except (OSError, ValueError):
@@ -382,6 +502,16 @@ def execute_plan(
             if progress_callback:
                 progress_callback(n + 1, len(todo), base)
             now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            # Again just before this file moves, because a run can take minutes. Between this
+            # check and the move a swap is still possible, but only in that moment.
+            way = _way_changed(folder, plan.folder_id, os.path.dirname(item.source),
+                               os.path.dirname(item.target))
+            if way:
+                late.append(_late_skip(item, way))
+                # Without the target: the look for a scratch copy beside it would go through the
+                # link too. There is none, because this file never started to move.
+                run.finish(n, 'failed', sync=True)
+                continue
             try:
                 reason = _why_not_now(item)
                 if reason is None:
@@ -445,14 +575,15 @@ def build_preview(
     config: ConfigDict,
     categories: list[str],
     dup_strategy: str = RENAME,
+    folder: str = "",
 ) -> list[dict[str, Any]]:
-    """The plan in the shape of the old preview."""
+    """The plan in the shape of the old preview. folder is the folder being sorted."""
     return [{
         'current_path': item.source,
         'destination_path': item.target,
         'category': item.category,
         'duplicate': item.renamed,
-    } for item in build_plan(files, config, categories, dup_strategy).items]
+    } for item in build_plan(files, config, categories, dup_strategy, folder=folder).items]
 
 
 def organize_files(
@@ -468,9 +599,10 @@ def organize_files(
 ) -> dict[str, Any]:
     """Plan and, unless dry_run, carry out in one call. The UI does not use this: it approves a plan.
 
-    With journal_dir, raises OSError before the first move if the journal cannot be written.
+    folder is the folder being sorted. With journal_dir, raises OSError before the first move
+    if the journal cannot be written.
     """
-    plan = build_plan(files, config, categories, dup_strategy, left_alone)
+    plan = build_plan(files, config, categories, dup_strategy, left_alone, folder)
     if dry_run:
         return dry_run_result(plan)
     return execute_plan(plan, progress_callback, journal_dir, folder)
@@ -531,6 +663,10 @@ def undo_run(run: journal.Run) -> dict[str, Any]:
 
 
 def _undo_item(run: journal.Run, n: int, src: str, dst: str) -> str:
+    # An older version may have moved a file out of a folder such as 'photos ', which Windows
+    # reads as 'photos'. The move back refuses that name, and makedirs would first make the
+    # folder Windows reads it as, so the refusal comes first.
+    refuse_reserved(src)
     parent = os.path.dirname(src)
     os.makedirs(parent, exist_ok=True)
     root, ext = os.path.splitext(os.path.basename(src))

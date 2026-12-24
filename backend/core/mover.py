@@ -13,7 +13,7 @@ import stat
 import time
 from collections.abc import Callable
 
-from .safety import is_junction
+from .safety import file_stat, is_junction, reserved_part
 
 # POSIX rename replaces its target, so there we claim the name with an empty file first.
 CLAIMS_NAMES = os.name != 'nt'
@@ -28,7 +28,9 @@ def safe_move(src: str, dst: str, part: str, on_copied: Callable[[], None] = lam
     part is a scratch path in dst's folder, used only when dst is on another drive. Then
     on_copied is called when the copy is complete and named, just before src is deleted.
     """
-    if os.path.isdir(src) and not os.path.islink(src):
+    refuse_reserved(src)
+    refuse_reserved(dst)
+    if stat.S_ISDIR(os.lstat(src).st_mode):  # a link is moved as itself, never looked through
         raise IsADirectoryError(errno.EISDIR, "is a folder, not a file", src)
     try:
         rename_exclusive(src, dst)
@@ -38,6 +40,14 @@ def safe_move(src: str, dst: str, part: str, on_copied: Callable[[], None] = lam
         if e.errno != errno.EXDEV:
             raise
         _move_across_drives(src, dst, part, on_copied)
+
+
+def refuse_reserved(path: str) -> None:
+    """Raise if Windows would read path as another file or a device: to it 'invoice.' is
+    'invoice'. Check before any abspath, lstat or open of the path, because each of them would
+    already act on the other file."""
+    if reserved_part(path):
+        raise OSError(errno.EINVAL, "a name Windows reserves. It was left where it is.", path)
 
 
 def rename_exclusive(src: str, dst: str) -> None:
@@ -133,8 +143,12 @@ def discard(path: str) -> None:
 
 
 def discard_claim(path: str) -> None:
-    """Delete the empty file left by a claim that was not used."""
-    if CLAIMS_NAMES and os.path.isfile(path) and os.path.getsize(path) == 0:
+    """Delete the empty file left by a claim that was not used. A link that has taken the name
+    is not ours: it is neither looked through nor deleted."""
+    if not CLAIMS_NAMES:
+        return
+    st = file_stat(path)
+    if st is not None and st.st_size == 0:
         discard(path)
 
 

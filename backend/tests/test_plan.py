@@ -297,7 +297,11 @@ def test_a_link_is_never_the_other_copy(box, monkeypatch, link):
         real = os.path.islink
         monkeypatch.setattr(os.path, "islink", lambda p: os.path.basename(p) == "link.pdf" or real(p))
     else:
-        monkeypatch.setattr(safety, "is_link", lambda entry, st: entry.name == "link.pdf")
+        # What the listing says of an entry carries no name, so link.pdf gets a time of its own.
+        marked = 1_000_000_000_000_000_000
+        os.utime(out / "docs" / "link.pdf", ns=(marked, marked))
+        real = safety.is_link
+        monkeypatch.setattr(safety, "is_link", lambda st: st.st_mtime_ns == marked or real(st))
     plan = make_plan(client, src, dup_strategy="Skip duplicates")
     assert str(src / "real.pdf") in [i["source"] for i in plan["items"]]
     assert plan["skipped"] == []
@@ -473,7 +477,8 @@ def test_a_destination_that_became_unsafe_stops_an_approved_plan(box, monkeypatc
     put(src, {"a.pdf": "1", "b.jpg": "2"})
     plan = make_plan(client, src)
     real = config.is_protected
-    monkeypatch.setattr(config, "is_protected", lambda p: p.startswith(str(out / "docs")) or real(p))
+    monkeypatch.setattr(config, "is_protected",
+                        lambda p, resolve=True: p.startswith(str(out / "docs")) or real(p, resolve))
     r = approve(client, plan)
     assert r.status_code == 400 and "'Documents'" in r.json()["detail"]
     assert sorted(tree(src)) == [str(src / "a.pdf"), str(src / "b.jpg")]
@@ -504,7 +509,7 @@ def test_a_blank_destination_is_checked_like_a_typed_one(box, monkeypatch):
     """The default folder is built from the name, so it must pass the same checks (FS-T3)."""
     from core import config
     src, out, client = box
-    monkeypatch.setattr(config, "is_protected", lambda p: True)
+    monkeypatch.setattr(config, "is_protected", lambda p, resolve=True: True)
     before = dict(app_module._app_config)
     for r in (save(client, ("fonts", [".ttf"], "")),
               client.post("/api/categories", json={"name": "Fonts", "extensions": [".ttf"]})):

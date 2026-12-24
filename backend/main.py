@@ -24,7 +24,8 @@ from core import duplicates, journal, safety, scanner
 from core.config import ConfigDict
 from core.filters import apply_filters
 from core.organizer import (
-    DestinationError, Plan, build_plan, check_destinations, dry_run_result, execute_plan, undo_run,
+    DestinationError, Plan, build_plan, check_destinations, dry_run_result, execute_plan,
+    folder_replaced, undo_run,
 )
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,9 @@ def _validate_folder(folder: str) -> str:
     if not folder.strip():
         # realpath('') is the backend's own working folder, which nobody chose.
         raise HTTPException(400, "Choose a folder")
+    if safety.reserved_part(os.path.expanduser(folder)):
+        # Resolving would turn 'photos.' into 'photos', and the run would sort the wrong folder.
+        raise HTTPException(400, "Windows reads this folder's name as another name. Rename it first.")
     resolved = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(resolved):
         raise HTTPException(400, "Invalid folder path")
@@ -223,10 +227,12 @@ def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
         for c in req.categories
     ]
     # A name that cannot be used has no default folder to check. update_config_from_categories
-    # refuses it by name.
+    # refuses it by name. Not resolved: a destination may go through a link an archive left in
+    # a folder FrostSweep sorts. Each run resolves its destinations only after checking for that.
     keys = [cfg.category_key(c['name']) for c in categories]
     destinations = [
-        ('', None) if cfg.category_name_problem(key) else cfg.normalize_destination(c['destination'], key)
+        ('', None) if cfg.category_name_problem(key)
+        else cfg.normalize_destination(c['destination'], key, resolve=False)
         for c, key in zip(categories, keys)
     ]
     problems = [error for _, error in destinations if error]
@@ -275,7 +281,8 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         version = _categories_version
     # Listing and comparing files takes a while, so it happens outside the lock.
     files, found, filtered_out = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
-    plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone)
+    plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone,
+                      folder=folder, folder_id=found.folder_id)
     plan_id = uuid.uuid4().hex
     left_alone = found.summary()
     with _state_lock:
@@ -321,12 +328,18 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
                 # Any change to the categories clears the plan, so these are the ones it was made with.
                 config = copy.deepcopy(_app_config)
             # The plan may have waited on screen while a destination became unsafe, for example
-            # through a link put in its place. Check again, as a new plan would.
-            check_destinations(config)
+            # through a link put in its place. Check again, as a new plan would. The run itself
+            # checks the folder each file is in and the one it goes to, before it starts and
+            # before each move. Not if the folder being sorted was replaced meanwhile: this
+            # check would look below it through what took its place, and then the run moves
+            # nothing anyway.
+            if not folder_replaced(folder, plan.folder_id):
+                check_destinations(config, folder)
         else:
             files, found, _ = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
             left_alone = found.summary()
-            plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone)
+            plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy,
+                              found.left_alone, folder=folder, folder_id=found.folder_id)
             if req.dry_run:
                 return {**dry_run_result(plan), 'left_alone': left_alone}
         try:
@@ -376,8 +389,10 @@ def add_category(req: AddCategoryRequest) -> dict[str, Any]:
     global _app_config
     key = cfg.category_key(req.name)
     # A name that cannot be used has no default folder to check. add_category refuses it.
+    # Not resolved, as in update_config.
     destination, error = (
-        ('', None) if cfg.category_name_problem(key) else cfg.normalize_destination(req.destination, key))
+        ('', None) if cfg.category_name_problem(key)
+        else cfg.normalize_destination(req.destination, key, resolve=False))
     if error:
         raise HTTPException(400, error)
     with _state_lock:

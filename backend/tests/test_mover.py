@@ -389,6 +389,7 @@ def test_across_drives_a_file_locked_in_finder_is_left_alone(pair, primitive, cr
     real = os.lstat
 
     class Locked:
+        st_mode = stat.S_IFREG | 0o644
         st_flags = stat.UF_IMMUTABLE
     monkeypatch.setattr(os, 'lstat', lambda p, **kw: Locked() if str(p) == str(src) else real(p, **kw))
     with pytest.raises(PermissionError):

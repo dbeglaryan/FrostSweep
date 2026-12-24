@@ -317,16 +317,53 @@ def test_a_destination_with_a_nul_character_is_refused_everywhere(client, tmp_pa
 
 
 def test_a_destination_that_cannot_be_checked_is_refused_by_name(client, tmp_path, monkeypatch):
+    """Saving looks at a destination as written and opens no link in it. A run asks the disk
+    where the destination leads, and a share that does not answer stops it."""
     from core import config
+    real = config.is_protected
 
-    def no_answer(_path):
-        raise OSError(1326, 'The share did not answer')
+    def no_answer(path, resolve=True):
+        if resolve:  # only a check that resolves links asks the disk
+            raise OSError(1326, 'The share did not answer')
+        return real(path, resolve)
     monkeypatch.setattr(config, 'is_protected', no_answer)
-    r = save_destinations(client, obj=str(tmp_path / 'Sorted'))
-    assert r.status_code == 400 and "'Obj'" in r.json()['detail']
+    assert save_destinations(client, obj=str(tmp_path / 'Sorted')).status_code == 200
+    chair = put(tmp_path / 'src' / 'chair.obj')
+    for endpoint in ('preview', 'organize'):
+        r = client.post(f'/api/{endpoint}', json={'folder': str(tmp_path / 'src')})
+        assert r.status_code == 400, r.text
+        assert "'Obj'" in r.json()['detail'] and 'cannot be checked' in r.json()['detail']
+    assert chair.exists()
     path = tmp_path / 'old.json'
     path.write_text(json.dumps({'obj': ['.obj'], 'obj_location': str(tmp_path / 'Sorted')}))
     assert config.load_config(str(path))['obj_location'] == str(tmp_path / 'Sorted')
+
+
+def test_a_destination_that_leads_into_a_system_folder_is_refused_before_a_run(
+        client, tmp_path, monkeypatch):
+    """Saved as written, because saving opens no link. The run resolves the destination, so
+    a link into a protected folder is refused there, naming the category."""
+    from core import safety
+    programs = tmp_path / 'disk' / 'Programs'
+    programs.mkdir(parents=True)
+    real = safety.protected_roots
+    monkeypatch.setattr(safety, 'protected_roots', lambda: [*real(), safety._real_key(str(programs))])
+    shortcut = tmp_path / 'shortcut'
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(str(programs), str(shortcut))  # needs no special right
+    else:
+        os.symlink(programs, shortcut, target_is_directory=True)
+    try:
+        assert save_destinations(client, obj=str(shortcut / 'Models')).status_code == 200
+        chair = put(tmp_path / 'src' / 'chair.obj')
+        for endpoint in ('preview', 'organize'):
+            r = client.post(f'/api/{endpoint}', json={'folder': str(tmp_path / 'src')})
+            assert r.status_code == 400, r.text
+            assert "'Obj' must not be in a system, program or app data folder" in r.json()['detail']
+        assert chair.exists() and os.listdir(programs) == []
+    finally:
+        (os.rmdir if WINDOWS else os.unlink)(shortcut)  # the link only, never what it leads to
 
 
 def test_blank_destination_becomes_the_default(client):
@@ -438,8 +475,8 @@ def test_folders_that_cannot_be_checked_or_listed_are_reported_and_the_walk_goes
     put(tmp_path / 'src' / 'fine' / 'b.pdf')
     real = safety.protection_check
 
-    def check():
-        inner = real()
+    def check(resolve=True):
+        inner = real(resolve)
 
         def odd_fails(path):
             if os.path.basename(path) == 'odd':

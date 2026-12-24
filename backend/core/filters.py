@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Collection
 from datetime import datetime
 
+from .safety import file_stat, reserved_part
 from .scanner import file_ext
 
 
@@ -31,34 +31,27 @@ def apply_filters(
 
     filtered: list[str] = []
     for f in files:
-        if not os.path.isfile(f):
-            continue
-        try:
-            size_mb = os.path.getsize(f) / (1024 * 1024)
-        except OSError:
-            continue
-
         ext = file_ext(f, known)
-
+        if whitelist is not None and ext not in whitelist:
+            continue
+        if blacklist and ext in blacklist:
+            continue
+        if reserved_part(f):
+            # Kept without a look: Windows would show the size and date of the file it reads
+            # this name as. The plan lists it as left where it is.
+            filtered.append(f)
+            continue
+        st = file_stat(f)  # one look, and never through a link
+        if st is None:
+            continue
+        size_mb = st.st_size / (1024 * 1024)
         if min_size_mb is not None and size_mb < min_size_mb:
             continue
         if max_size_mb is not None and size_mb > max_size_mb:
             continue
-        if after_ts is not None:
-            try:
-                if os.path.getmtime(f) < after_ts:
-                    continue
-            except OSError:
-                continue
-        if before_ts is not None:
-            try:
-                if os.path.getmtime(f) > before_ts:
-                    continue
-            except OSError:
-                continue
-        if whitelist is not None and ext not in whitelist:
+        if after_ts is not None and st.st_mtime < after_ts:
             continue
-        if blacklist and ext in blacklist:
+        if before_ts is not None and st.st_mtime > before_ts:
             continue
         filtered.append(f)
     return filtered
