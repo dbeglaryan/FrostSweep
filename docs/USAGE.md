@@ -85,10 +85,13 @@ moment after your last change.
   stay whole.
 - **File types to sort** has a box for each rule, with the number of files it would move. The
   files of a rule you untick stay where they are. **Select none** unticks them all, so you can pick
-  the few you want.
+  the few you want. The boxes go by names: numbered copies such as `app.log.1` follow their type,
+  and a PDF named just `invoice` has no type here, so unticking Documents does not hold it back.
 - **Changed after**, **Changed before**, **Smallest size, in MB** and **Largest size, in MB** keep
   only the files within those limits. The other files stay where they are.
-- **Only these file types** and **Never these file types** take types such as `.pdf .docx`.
+- **Only these file types** and **Never these file types** take types such as `.pdf .docx`. They go
+  by names too. A file kept together with another one, such as a film's subtitles, can still go with
+  it (see "Files kept together" below).
 - **Files that fit no rule**: **Leave them where they are**, the first choice, or **Move them to a
   folder called Other**. See section 3.
 
@@ -97,15 +100,26 @@ moment after your last change.
 ## 3) Check the rules
 Open **Rules** (Ctrl+4), or click **Edit rules** beside **Where files will go**. Each rule has a
 list of file types and the folder they go to.
+
+A new install starts with Images, Documents, Installers, Archives, Music and Video, each moving
+files into a folder of the same name in Downloads, such as `Downloads/Images`, and Other Files for
+the files that fit none of them. Settings saved by an earlier version keep their names and folders,
+such as Documents in `Downloads/PDF`. An earlier install that never saved settings keeps the old
+rules too, if its recent folders or the record of a run are where it keeps its settings (see the
+README).
+
 Click **Add a rule** to make a new one. Changes you have not saved are marked. They are saved when
 you click **Save rules**, and also when you click **Review the plan**, so a plan always uses the
 rules on screen. **Discard** brings back the saved ones. A rule you delete stays deleted.
+File types are saved the way FrostSweep reads them: `*.PDF` and `pdf` become `.pdf`.
 
 A rule's folder must be a full path, such as `D:\Sorted\Models` or `~/Sorted/Models` (`~` is your
-home folder). Leave it blank to get the default folder in Downloads, such as `Downloads/PDF` for
-Documents, or `Downloads/3D Models` for a new rule named 3D Models. Older versions did not use the
-default for a blank folder, so after an upgrade, use **Review the plan** to see where those files go
-now.
+home folder). Leave it blank to get the default folder in Downloads, such as `Downloads/Images` for
+Images, or `Downloads/3D Models` for a new rule named 3D Models. In settings saved by an earlier
+version, the default folder is the one that version used: a blank Documents gets `Downloads/PDF`,
+beside the files it already put there, not a second folder. Older versions did not use the default
+for a blank folder, so after an upgrade, use **Review the plan** to see where those files go now.
+
 A path that is not full, or that lies in a system, program or app data folder, is refused when you
 save. So is one that Windows reads as another name, such as `D:\Sorted\docs.`, which Windows opens
 as `D:\Sorted\docs`. Saving checks a rule's folder as it is written and never opens a link in it,
@@ -115,7 +129,7 @@ and moves nothing. A rule name cannot hold `/`, `\` or `:`, or be only dots, bec
 folder is named after it. If an older version saved such a name, saving names it: delete that rule.
 
 A rule's folder inside the folder you tidy must not go through a link or junction in that folder.
-An archive can leave a link named like a rule's folder, such as `Downloads/PDF`, that leads
+An archive can leave a link named like a rule's folder, such as `Downloads/Documents`, that leads
 anywhere, even to another computer. Then **Review the plan** and **Move** stop, name the rule and
 the link, and move nothing, also when the link appeared while the plan waited on screen. Remove the
 link, or set the rule's folder to the folder it leads to. A link outside the folder you tidy, such
@@ -126,8 +140,34 @@ to something. The plan counts them among the files that stay. To move them, choo
 folder called Other** under **Files that fit no rule** in the options: they then go to **Other
 Files**, into a folder named after their type, or `UNKNOWN` when they have none. If you untick
 **Other Files** in **File types to sort**, they stay all the same. Text after the last dot counts
-as a type only if it has no spaces and is not all digits, so `Invoice No. 45` and `app.log.1` have
-none, unless a rule lists that ending. Older versions moved these files in a run on one folder.
+as a type only if it has no spaces and is not all digits, so `Invoice No. 45` has none, unless a
+rule lists that ending. A type that would make a poor folder name gets a safer one: `.aux` files go
+in `AUX_`, because Windows reads `AUX` as a device, and characters that Windows refuses become `_`.
+Older versions moved these files in a run on one folder.
+
+A new install's Other Files lists no file types of its own. The one in older settings lists `.psd`,
+`.ai` and `.eps`, so there those files do fit a rule. They go to Other Files even when files that fit no rule stay.
+
+### How a file finds its rule
+- The end of its name decides. Of the last two parts, the longest one a rule lists wins, so
+  `backup.tar.gz` goes to a rule that lists `.tar.gz` before one that lists `.gz`. An inner part
+  never wins over the last one: `invoice.pdf.exe` is a program, not a document.
+- A `.tar` archive packed with something no rule lists, such as `site.tar.lz4`, goes with the `.tar`
+  files.
+- A number at the end is looked past once: `app.log.1` goes with `.log` files and `movie.7z.001`
+  with `.7z` files, if a rule lists those.
+- A file type in two rules goes to the first one. Other Files always comes last, so a rule you make
+  for one of its types wins.
+- A file whose name gives no type a rule lists, such as `invoice`, `download.php` or
+  `Invoice No. 45` saved by a browser, can go with the type its first bytes show, if a rule lists
+  that type: a PDF goes with `.pdf` files and keeps its name. FrostSweep reads at most the first
+  4 KB and never changes the file.
+
+FrostSweep reads those first bytes only when **Include subfolders** is off, or when you chose **Move
+them to a folder called Other**. Otherwise such a file stays where it is, because inside subfolders
+it usually belongs to something. It never second-guesses a type a rule lists, and text has no such
+mark, so a text file keeps going by its name. Links, hidden files and cloud-only files are never
+opened, and neither is one piece of a file cut into parts, such as `movie.mkv.001`.
 
 ## 4) Review and move
 Click **Review the plan** under the summary. A window opens, for example "Move 212 files (1.2 GB)
@@ -151,7 +191,7 @@ and the groups are back as they were.
 
 **See why** opens the last group, **Stay where they are**. It has a row for each reason, with the
 number of items, why in plain words, and up to three of the names, for example **3 that fit no
-rule.** "No rule says where they go, so they stay." `data.zzq, podcast.m4a, save-game.sav`.
+rule.** "No rule says where they go, so they stay." `data.zzq, book.m4b, save-game.sav`.
 **Add a rule** under that row opens **Rules**, and so does **Edit rules** under files whose rule
 has no folder.
 
@@ -170,7 +210,8 @@ changed, was removed, or whose new name was taken after the plan was made stays 
 the Activity log names it. So does a file when the folder it is in, or one above it inside the
 folder you tidy, became a link or junction after FrostSweep looked through it, or when its
 destination folder did while files were moving. If the folder you tidy was itself replaced, every
-file stays. FrostSweep does not look through such a link. The last line says what happened,
+file stays. FrostSweep does not look through such a link. Files kept together, such as a film and
+its subtitles, move together or not at all. The last line says what happened,
 for example `Moved 40 files. 3 stayed where they were. 1 could not move.` A notice at the top then says why and
 what to do, for example "1 file stayed where it was. report.pdf is open in another program. Close
 it, then tidy Downloads again." A plan is carried out once. Changing the rules, or reviewing a new
@@ -185,6 +226,16 @@ A file with the same name but other content moves and gets the next free name: `
 files always move. Links, hidden files and cloud-only files are never opened to compare. This is not
 an option. Older versions had a choice for it, and unless you changed it they moved exact copies
 too, with a number.
+
+A file that goes to another drive, such as a video going from `C:` to `D:\Videos`, cannot simply
+change folders. FrostSweep copies it, checks the copy, then removes the original, so big files take
+longer.
+
+A folder that OneDrive, Dropbox or iCloud Drive keeps in sync is also in the cloud and on your other
+devices. When a file moves out of it, the service removes it from the cloud and from those devices.
+FrostSweep does not stop such a move. If those files should stay in the cloud, choose a folder
+inside the synced one for their rule. Undo brings them back, and the service uploads them again. A
+move within the synced folder, or into it, takes nothing out of the cloud.
 
 Files that are already in their folder stay where they are, as "Already in the right folder". This
 happens with **Include subfolders** when a rule's folder is inside the chosen folder.
@@ -202,20 +253,27 @@ Some files only make sense beside another one, so FrostSweep keeps them together
 They must be in one folder and share a name, apart from the type and, for subtitles, a language
 or a mark such as `.en` or `.forced`. Capital letters do not keep them apart, nor does the way an
 accented letter is stored. The first file of each set, such as the photo or the film, finds its
-category as usual, and the others go into the same folder, whatever their own type: a Live
-Photo's `.mov` goes to Images, not Video, and the plan lists it under Images. They keep their
+rule as usual, and the others go into the same folder, whatever their own type: a Live Photo's
+`.mov` goes to Images, not Video, and the plan lists it under Images. They keep their
 names, and when one name is taken they all get the same number, so `movie_1.mkv` keeps
 `movie_1.en.srt`. A disc and its cue sheet keep their own names, because the sheet names the disc
 inside it: when one name is taken, both stay.
 
 A set moves whole or not at all. When one of its files stays, for example because it is still
-downloading, all of them stay, and the plan says which file kept them. The filters judge a set by
-its first file: subtitles smaller than the size you set, or of a type you switched off after the
-scan, still go with their film, and when the film is left out, its subtitles stay too. A type you
-list under **Never these extensions** never moves, not even with its set, so then the whole set
-stays. If a file of a set cannot move during the run, the files that already moved go back. One
-that cannot go back stays where it moved, the result says so, and Undo can still bring it back.
-Undo puts every file back under its own name.
+downloading, all of them stay, and the plan names the file that kept them. The options judge a set
+by its first file: subtitles smaller than the size you set, or missing from **Only these file
+types**, still go with their film, and when the film is left out, its subtitles stay too. So do
+files that fit no rule of their own, such as the `.aae` file of a photo's edits: they go with their
+photo. When an exact copy of the first file is already in the folder it would go to, the whole set
+stays.
+
+A type you list under **Never these file types**, or whose rule you untick in **File types to
+sort**, never moves, not even with its set, so then the whole set stays. If you untick Video, for
+example, a Live Photo stays whole, because its `.mov` is a video type.
+
+If a file of a set cannot move during the run, the files that already moved go back. One that cannot
+go back stays where it moved, the Activity log names it, and Undo can still bring it back. Undo puts
+every file back under its own name.
 
 A `.mov` beside a photo of the same name is a Live Photo only while it is at most 20 MB and has
 no subtitles. A bigger one is a film, and goes to Video on its own.
@@ -227,8 +285,9 @@ no subtitles. A bigger one is a film, and goes to Video on its own.
   `Cargo.toml`, `go.mod`, a `.sln` file or another project file stays whole. If the folder you chose
   is one, nothing moves and the log names the file. Move that file away, or choose a folder inside.
 - **Apps and bundles.** `node_modules`, `.git`, macOS apps, libraries and documents that are really
-  folders (`.app`, `.photoslibrary`, `.logicx`, `.pages` and others), and a subfolder that holds a
-  program with its `.dll` files beside the `.exe`.
+  folders (`.app`, `.photoslibrary`, `.logicx`, `.pages` and others), older macOS installers that
+  are folders (`.pkg`, `.mpkg`; a `.pkg` file is sorted with Installers), and a subfolder that holds
+  a program with its `.dll` files beside the `.exe`.
 - **Links.** Symbolic links and junctions are neither followed nor moved. FrostSweep does not even
   look at where a link leads: on Windows, that alone can contact the computer the link names. A
   folder that is replaced by a link while FrostSweep looks through it is left alone as a link too.
@@ -251,6 +310,9 @@ no subtitles. A bigger one is a film, and goes to Video on its own.
 
 A plan also leaves files that fit no rule, unless you chose **Move them to a folder called Other**.
 The summary counts them among the files that stay.
+A numbered copy or a packed `.tar` of a type that a rule lists is not one of these: it moves with its
+type. A PDF named just `invoice` is one of them when subfolders are included, because its first
+bytes are not read then (see "How a file finds its rule" in section 3).
 
 The plan counts each of these under **Stay where they are**, in a row for its reason with the
 reason in plain words and up to three of the names. A folder kept whole counts as one item. The
@@ -270,11 +332,9 @@ These rules do not cover everything:
   `x.Ab3dEf.iso.part` beside an empty `x.iso`, the part file stays but the empty `x.iso` moves.
 - A network path to the system drive, such as `\\localhost\C$`, is accepted. See section 1.
 - App data in `~/snap` on Linux is not protected.
-- A saved web page and its `_files` folder, a photo and its RAW copy, or a video and its subtitles
-  can end up in different folders.
 - Only links inside the folder you tidy are refused as a way to a rule's folder, because one outside
   it may be your own. So when you tidy, say, the Desktop with the default folders, a link that an
-  archive left at `Downloads/PDF` is followed.
+  archive left at `Downloads/Documents` is followed.
 - The link check compares paths as they are written. When the folder you tidy and a rule's folder
   reach one folder by different paths, such as a mapped drive and its network path, or a home
   folder reached through a link, the check does not see that the rule's folder is inside.
@@ -286,6 +346,22 @@ These rules do not cover everything:
   version leaves alone, such as `aux.pdf` or `COM1.txt` (ordinary names on Windows 11, devices on
   Windows 10), or a file from a folder whose name ends in a space. Undo names the file, leaves it
   where it is and keeps offering that run. Move such a file back by hand.
+- Files kept together must sit in one folder: subtitles in a `Subs` folder beside the film are
+  sorted on their own. Apple's edited copies such as `IMG_E1234.HEIC` are not seen as part of
+  `IMG_1234.HEIC`, a cue sheet that names other disc files than its own name is not kept with
+  them, and the extra files a video downloader saves beside a video, such as `.info.json`, are
+  sorted on their own.
+- A saved web page is found by its folder's English name, `_files` or `.files`. A page saved by
+  a browser in another language, with a folder such as `_Dateien` or `_fichiers`, is not, so the
+  page and the files in its folder are sorted on their own.
+- A short `.mov` beside a photo of the same name is taken for a Live Photo, also when it is a
+  clip of its own. It goes to the photo's folder.
+- Where first bytes are read, only the start of a file is. A `.tar.gz` saved as `backup` goes with
+  `.gz` files, if a rule lists them, and most Windows installers saved without `.msi` are not recognised.
+  A copy with a type no rule lists, such as `report.pdf.bak`, goes with what it holds: here, with
+  the PDFs.
+- The plan in the window does not point out files that leave a synced folder, or that are copied to
+  another drive. See section 4.
 
 ## 5) Undo
 **Undo** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
@@ -336,7 +412,8 @@ the digit grouping of your system, such as 1,204 files. A time is "today at 14:0
 ## Settings
 Settings are kept in `frostsweep_config.json`. See "Where settings are stored" in the README.
 The file holds the whole list of rules. A file you edit by hand is used as it is, so rules it does
-not list are not added back.
+not list are not added back. FrostSweep writes the file when it first starts, so it always starts
+again with the same rules.
 
 ## Appearance
 **Appearance**, in **Settings** (Ctrl+,), sets the colours of the window:
