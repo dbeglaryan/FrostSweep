@@ -80,6 +80,7 @@ function loadMain({ saved, systemDark = false } = {}) {
       this.backgrounds = [];
       this.loaded = [];
       this.sourceAtCreate = nativeTheme.themeSource;
+      this.webContents = { on() {}, setWindowOpenHandler() {} };
       windows.push(this);
     }
     on() {}
@@ -104,7 +105,7 @@ function loadMain({ saved, systemDark = false } = {}) {
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
     nativeTheme,
   };
-  const python = { getApiPort: () => null, startPython: () => new Promise(() => {}), stopPython() {} };
+  const python = { getApiInfo: () => null, startPython: () => new Promise(() => {}), stopPython() {} };
 
   const realLoad = Module._load;
   Module._load = (id, ...rest) => {

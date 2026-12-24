@@ -1,4 +1,5 @@
 import { spawn, ChildProcess } from 'child_process';
+import { randomBytes } from 'crypto';
 import * as path from 'path';
 import * as net from 'net';
 import { app } from 'electron';
@@ -7,9 +8,18 @@ import { app } from 'electron';
 const APP_ROOT = path.join(__dirname, '..', '..');
 const START_TIMEOUT_MS = 60000;
 
+/** The header that carries the backend's secret. The backend refuses every call without it. */
+export const TOKEN_HEADER = 'X-FrostSweep-Token';
+
+/** Where the running backend answers, and the secret it asks for. Never log or print this. */
+export interface ApiInfo {
+  url: string;
+  token: string;
+}
+
 let pythonProcess: ChildProcess | null = null;
-let starting: Promise<number> | null = null;
-let apiPort: number | null = null; // set only while a healthy backend is running
+let starting: Promise<ApiInfo> | null = null;
+let api: ApiInfo | null = null; // set only while a healthy backend is running
 let stops = 0; // raised by stopPython(), so a start that has not spawned yet can see it
 
 function findFreePort(): Promise<number> {
@@ -39,14 +49,14 @@ function getBackendCommand(port: number): { command: string; args: string[] } {
 }
 
 /**
- * Start the backend and resolve with its port once it answers.
+ * Start the backend and resolve with its address and secret once it answers.
  * Rejects as soon as the process cannot run or exits, with its last error output.
  * onCrash is called if a backend that was healthy stops without stopPython().
  */
-export function startPython(onCrash: (detail: string) => void): Promise<number> {
-  if (apiPort !== null) return Promise.resolve(apiPort);
+export function startPython(onCrash: (detail: string) => void): Promise<ApiInfo> {
+  if (api !== null) return Promise.resolve(api);
   if (!starting) {
-    const mine: Promise<number> = launch(onCrash).finally(() => {
+    const mine: Promise<ApiInfo> = launch(onCrash).finally(() => {
       if (starting === mine) starting = null;
     });
     starting = mine;
@@ -54,15 +64,19 @@ export function startPython(onCrash: (detail: string) => void): Promise<number> 
   return starting;
 }
 
-async function launch(onCrash: (detail: string) => void): Promise<number> {
+async function launch(onCrash: (detail: string) => void): Promise<ApiInfo> {
   const stopsBefore = stops;
   const port = await findFreePort();
   if (stops !== stopsBefore) throw new Error('The backend was stopped while it was starting.');
+  // A new secret for each start, so one from an earlier start is worth nothing. It goes in the
+  // environment and never in the arguments: other programs can read those, and they are logged below.
+  const mine: ApiInfo = { url: `http://127.0.0.1:${port}`, token: randomBytes(32).toString('hex') };
   const { command, args } = getBackendCommand(port);
   console.log(`Starting Python backend: ${command} ${args.join(' ')}`);
 
   const proc = spawn(command, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, FROSTSWEEP_TOKEN: mine.token },
     windowsHide: true, // the backend is a console program; never show its window
   });
   pythonProcess = proc;
@@ -89,20 +103,20 @@ async function launch(onCrash: (detail: string) => void): Promise<number> {
   const isCurrent = () => pythonProcess === proc;
 
   try {
-    await Promise.race([waitForHealth(port, isCurrent), ended]);
+    await Promise.race([waitForHealth(mine, isCurrent), ended]);
   } catch (err) {
     if (isCurrent()) stopPython();
     throw err;
   }
 
-  apiPort = port;
+  api = mine;
   ended.catch((err: Error) => {
     if (!isCurrent()) return;
     pythonProcess = null;
-    apiPort = null;
+    api = null;
     onCrash(err.message);
   });
-  return port;
+  return mine;
 }
 
 export function stopPython() {
@@ -113,7 +127,7 @@ export function stopPython() {
 
   console.log('Stopping Python backend...');
   pythonProcess = null;
-  apiPort = null;
+  api = null;
 
   if (process.platform === 'win32') {
     // On Windows, kill() always terminates immediately
@@ -133,16 +147,28 @@ export function stopPython() {
   }
 }
 
-/** Port of the running backend, or null when there is none. */
-export function getApiPort(): number | null {
-  return apiPort;
+/** Address and secret of the running backend, or null when there is none. */
+export function getApiInfo(): ApiInfo | null {
+  return api;
 }
 
-async function waitForHealth(port: number, isCurrent: () => boolean): Promise<void> {
+/**
+ * Call the backend from the main process. Every call sends the secret. The backend never redirects,
+ * so a redirect is an error: following one would send the secret to wherever it points.
+ */
+export function callBackend(to: ApiInfo, path: string): Promise<Response> {
+  return fetch(`${to.url}${path}`, {
+    headers: { [TOKEN_HEADER]: to.token },
+    redirect: 'error',
+    signal: AbortSignal.timeout(2000),
+  });
+}
+
+async function waitForHealth(to: ApiInfo, isCurrent: () => boolean): Promise<void> {
   const deadline = Date.now() + START_TIMEOUT_MS;
   while (isCurrent() && Date.now() < deadline) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
+      const res = await callBackend(to, '/api/health');
       if (res.ok && isCurrent()) return;
     } catch {
       // Backend not ready yet

@@ -82,12 +82,12 @@ async function withApp(check) {
   const gone = new Promise(resolve => app.once('exit', resolve));
   try {
     const evaluate = await Promise.race([connect(debugPort), exited]);
-    const port = await Promise.race([check(evaluate), exited]);
+    const { url } = await Promise.race([check(evaluate), exited]);
     // Close the window the way a user does, then the backend must be gone.
     evaluate('window.close()').catch(() => {});
     // Generous: on a busy Windows PC even an empty Electron app took over 30 seconds to leave memory.
     if (process.platform !== 'darwin') await until('the app to quit', () => app.exitCode !== null, 180000);
-    await until('the backend to stop', () => fetch(`http://127.0.0.1:${port}/api/health`).then(() => false, () => true), 10000);
+    await until('the backend to stop', () => fetch(`${url}/api/health`).then(() => false, () => true), 10000);
   } finally {
     if (app.pid && app.exitCode === null) {
       app.kill();
@@ -127,25 +127,67 @@ async function checkUi(evaluate) {
       "performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/api/')).join(' ')")}`);
   });
   assert.match(await evaluate('location.href'), /^file:.*frontend\/dist\/index\.html$/);
-  return evaluate('window.electronAPI.getApiPort()');
+  // The address and the secret of this start. Never print the secret, also not in an error.
+  const api = await evaluate('window.electronAPI.getApiInfo()');
+  assert.ok(typeof api?.url === 'string' && api.token?.length >= 32, 'the page got no address and secret');
+  return api;
+}
+
+const saveRule = (name) => ({
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ name, extensions: ['.smoke'], destination: profile }),
+});
+
+// The packaged backend must refuse a call without the secret of this start, or with a wrong one, and
+// do nothing. A program on this computer can call it with any headers, so this does too.
+async function checkSecret({ url, token }) {
+  const secret = { 'X-FrostSweep-Token': token };
+  const codeOf = async (path, opts) => {
+    const res = await fetch(`${url}${path}`, opts);
+    return res.ok ? 'allowed' : `${res.status} ${(await res.json()).code}`;
+  };
+  for (const [what, header] of [['no secret', {}], ['a wrong secret', { 'X-FrostSweep-Token': 'x'.repeat(token.length) }]]) {
+    assert.equal(await codeOf('/api/config', { headers: header }), '401 wrong_token', `reading settings with ${what}`);
+    const save = saveRule('smoke_refused');
+    save.headers = { ...save.headers, ...header };
+    assert.equal(await codeOf('/api/categories', save), '401 wrong_token', `adding a rule with ${what}`);
+  }
+  assert.equal(await codeOf('/api/config', { headers: { ...secret, Origin: 'https://example.com' } }), '403 wrong_origin', 'another page');
+  const settings = await (await fetch(`${url}/api/config`, { headers: secret })).json();
+  assert.ok(settings.categories.length > 0, 'the secret does not open the settings');
+  assert.ok(!settings.categories.includes('smoke_refused'), 'a refused call changed the settings');
+}
+
+// The window must not go to another page, because its preload bridge goes along. The backend's own
+// health reply stands for that page: it needs no network, and Chromium itself has nothing against it.
+async function checkNavigation(evaluate, { url }) {
+  const before = await evaluate('location.href');
+  assert.equal(await evaluate("window.open('about:blank') === null"), true, 'a new window opened');
+  await evaluate(`void (location.href = ${JSON.stringify(`${url}/api/health`)})`);
+  await sleep(1000);
+  assert.equal(await evaluate('location.href'), before, 'the window went to another page');
 }
 
 try {
   await withApp(async (evaluate) => {
-    const port = await checkUi(evaluate);
-    await evaluate(`fetch('http://127.0.0.1:${port}/api/categories', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'smoke_test', extensions: ['.smoke'], destination: ${JSON.stringify(profile)} }),
-    }).then(r => { if (!r.ok) throw new Error('status ' + r.status); })`);
-    return port;
+    const api = await checkUi(evaluate);
+    await checkSecret(api);
+    await checkNavigation(evaluate, api);
+    // From the page, as the page itself calls. The secret stays in the page's own code.
+    const save = saveRule('smoke_test');
+    await evaluate(`window.electronAPI.getApiInfo().then(({ url, token }) => fetch(url + '/api/categories', {
+      method: 'POST', headers: { ...${JSON.stringify(save.headers)}, 'X-FrostSweep-Token': token },
+      body: ${JSON.stringify(save.body)},
+    })).then(r => { if (!r.ok) throw new Error('status ' + r.status); })`);
+    return api;
   });
   assert.ok(fs.existsSync(path.join(profile, 'frostsweep_config.json')), 'settings are not in the user data folder');
   await withApp(async (evaluate) => {
-    const port = await checkUi(evaluate);
+    const api = await checkUi(evaluate);
     assert.match(await evaluate('document.body.innerText'), /smoke.test/i, 'the category was lost after a restart');
-    return port;
+    return api;
   });
-  console.log('SMOKE OK: the app starts, reaches its backend, keeps settings and stops cleanly');
+  console.log('SMOKE OK: the app starts, reaches its backend, refuses calls without the secret, keeps settings and stops cleanly');
 } catch (err) {
   console.error(`SMOKE FAILED: ${err.message}`);
   process.exitCode = 1;

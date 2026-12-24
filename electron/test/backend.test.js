@@ -11,7 +11,9 @@ const HEALTHY = `
   const arg = (n) => process.argv[process.argv.indexOf(n) + 1];
   require('http').createServer((q, r) => {
     if (q.url === '/crash') { console.error('disk on fire'); process.exit(7); }
-    r.end(JSON.stringify({ pid: process.pid, configDir: arg('--config-dir') }));
+    if (q.url === '/away') { r.writeHead(307, { Location: '/api/health' }); r.end(); return; }
+    r.end(JSON.stringify({ pid: process.pid, configDir: arg('--config-dir'), argv: process.argv,
+      environment: process.env.FROSTSWEEP_TOKEN, header: q.headers['x-frostsweep-token'] }));
   }).listen(Number(arg('--port')), '127.0.0.1');`;
 
 let root, backend, electron;
@@ -40,21 +42,22 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
-const get = (port, url = '/api/health') => fetch(`http://127.0.0.1:${port}${url}`).then(r => r.json());
+const get = (api, url = '/api/health') => fetch(`${api.url}${url}`).then(r => r.json());
 const noCrash = (detail) => assert.fail(`unexpected crash callback: ${detail}`);
 
 async function rejectsFast(pattern) {
   const start = Date.now();
   await assert.rejects(backend.startPython(noCrash), pattern);
   assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
-  assert.equal(backend.getApiPort(), null);
+  assert.equal(backend.getApiInfo(), null);
 }
 
 test('starts backend/main.py and passes the user data folder', async () => {
   setup(HEALTHY);
-  const port = await backend.startPython(noCrash);
-  assert.equal(backend.getApiPort(), port);
-  assert.equal((await get(port)).configDir, path.join(root, 'userData'));
+  const api = await backend.startPython(noCrash);
+  assert.deepEqual(backend.getApiInfo(), api);
+  assert.match(api.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal((await get(api)).configDir, path.join(root, 'userData'));
 });
 
 test('a missing interpreter is reported at once', async () => {
@@ -81,7 +84,7 @@ test('two quick starts share one backend', async () => {
   assert.equal(a, b);
 });
 
-test('a later crash calls back once, clears the port and allows a restart', async () => {
+test('a later crash calls back once, clears the address and allows a restart', async () => {
   setup(HEALTHY);
   let crashes = 0;
   let crashed;
@@ -89,7 +92,7 @@ test('a later crash calls back once, clears the port and allows a restart', asyn
   const first = await backend.startPython((d) => { crashes += 1; crashed(d); });
   await get(first, '/crash').catch(() => {});
   assert.match(await detail, /exit code 7[^]*disk on fire/);
-  assert.equal(backend.getApiPort(), null);
+  assert.equal(backend.getApiInfo(), null);
   await get(await backend.startPython(noCrash));
   assert.equal(crashes, 1);
 });
@@ -97,11 +100,11 @@ test('a later crash calls back once, clears the port and allows a restart', asyn
 test('a deliberate stop ends the process and is not a crash', async () => {
   setup(HEALTHY);
   let crashes = 0;
-  const port = await backend.startPython(() => { crashes += 1; });
+  const api = await backend.startPython(() => { crashes += 1; });
   backend.stopPython();
-  assert.equal(backend.getApiPort(), null);
+  assert.equal(backend.getApiInfo(), null);
   await new Promise(r => setTimeout(r, 500));
-  await assert.rejects(get(port));
+  await assert.rejects(get(api));
   assert.equal(crashes, 0);
 });
 
@@ -111,7 +114,7 @@ test('stopping during start rejects and leaves nothing running', async () => {
   await new Promise(r => setTimeout(r, 300));
   backend.stopPython();
   await assert.rejects(start);
-  assert.equal(backend.getApiPort(), null);
+  assert.equal(backend.getApiInfo(), null);
 });
 
 test('a stop before the process exists prevents the start', async () => {
@@ -119,7 +122,7 @@ test('a stop before the process exists prevents the start', async () => {
   const start = backend.startPython(noCrash);
   backend.stopPython();
   await assert.rejects(start, /stopped while it was starting/);
-  assert.equal(backend.getApiPort(), null);
+  assert.equal(backend.getApiInfo(), null);
 });
 
 test('a start right after a stop gets its own backend', async () => {
@@ -128,8 +131,50 @@ test('a start right after a stop gets its own backend', async () => {
   first.catch(() => {});
   await new Promise(r => setTimeout(r, 30));
   backend.stopPython();
-  const port = await backend.startPython(noCrash);
-  await get(port);
-  assert.equal(backend.getApiPort(), port);
+  const api = await backend.startPython(noCrash);
+  await get(api);
+  assert.deepEqual(backend.getApiInfo(), api);
   await assert.rejects(first);
+});
+
+test('each start has a new secret, passed in the environment and never in the arguments or the log', async () => {
+  setup(HEALTHY);
+  process.env.FROSTSWEEP_TOKEN = 'left over in the environment';
+  const logged = [];
+  const real = { log: console.log, error: console.error };
+  console.log = console.error = (...words) => logged.push(words.join(' '));
+  const tokens = [];
+  try {
+    for (let i = 0; i < 2; i += 1) {
+      const api = await backend.startPython(noCrash);
+      const seen = await get(api);
+      assert.match(api.token, /^[0-9a-f]{64}$/);
+      assert.equal(seen.environment, api.token);
+      assert.ok(!seen.argv.join(' ').includes(api.token), 'other programs can read the arguments');
+      assert.ok(!api.url.includes(api.token));
+      tokens.push(api.token);
+      backend.stopPython();
+    }
+  } finally {
+    Object.assign(console, real);
+    delete process.env.FROSTSWEEP_TOKEN;
+  }
+  assert.notEqual(tokens[0], tokens[1]);
+  assert.ok(logged.some(line => line.includes('--port')), 'the start is logged');
+  assert.ok(!logged.some(line => tokens.some(token => line.includes(token))), 'the secret is not');
+});
+
+test('a call from the main process sends the secret and follows no redirect', async () => {
+  setup(HEALTHY);
+  const api = await backend.startPython(noCrash);
+  assert.equal((await (await backend.callBackend(api, '/api/health')).json()).header, api.token);
+  await assert.rejects(backend.callBackend(api, '/away'));
+});
+
+test('the health check sends the secret too', async () => {
+  // Answers only a call that has it, as an endpoint other than health does
+  setup(HEALTHY.replace("if (q.url === '/crash')", `
+    if (q.headers['x-frostsweep-token'] !== process.env.FROSTSWEEP_TOKEN) { r.writeHead(401); r.end(); return; }
+    if (q.url === '/crash')`));
+  assert.ok((await backend.startPython(noCrash)).token);
 });

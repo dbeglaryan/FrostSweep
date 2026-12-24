@@ -82,7 +82,7 @@ function loadMain(paths) {
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
     nativeTheme: { themeSource: 'system', shouldUseDarkColors: false, on() {} },
   };
-  const python = { getApiPort: () => null, startPython: () => new Promise(() => {}), stopPython() {} };
+  const python = { getApiInfo: () => null, startPython: () => new Promise(() => {}), stopPython() {} };
   const realLoad = Module._load;
   Module._load = (id, ...rest) => {
     if (id === 'electron') return electron;

@@ -185,7 +185,7 @@ cd frontend && npm run build
 ## 6. ARCHITECTURE / PIPELINE
 
 ### Phase 1: Electron Shell
-**Description:** Electron spawns the Python backend as a child process on a dynamically allocated free port. Creates the BrowserWindow (1100 × 800, down to 400 × 500, menu bar hidden until Alt, title taken from the page) and injects the API URL into the renderer via `dom-ready` event.
+**Description:** Electron spawns the Python backend as a child process on a dynamically allocated free port. Creates the BrowserWindow (1100 × 800, down to 400 × 500, menu bar hidden until Alt, title taken from the page) and keeps it on the app's own page. Makes a new secret for each start of the backend and gives it, with the API URL, to that page only.
 **Icon:** HardDrive
 
 ### Phase 2: React Frontend

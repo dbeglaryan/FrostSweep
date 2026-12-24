@@ -1,12 +1,10 @@
-import { app, BrowserWindow, ipcMain, dialog, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, nativeTheme, type IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
 import { knownFolders } from './folders';
-import { getApiPort, startPython, stopPython } from './python';
+import { DEV_URL, UI_FILE, isAppPage } from './page';
+import { callBackend, getApiInfo, startPython, stopPython } from './python';
 import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
 
-const DEV_URL = 'http://localhost:5173';
-// Compiled code runs from <root>/electron/dist, so the project root is two folders up.
-const UI_FILE = path.join(__dirname, '..', '..', 'frontend', 'dist', 'index.html');
 // Must match the application-name meta tag in frontend/index.html
 const UI_MARKER = '<meta name="application-name" content="FrostSweep"';
 
@@ -59,7 +57,19 @@ ipcMain.handle('dialog:openSave', async (_event, defaultName: string, fileTypes:
   return result.canceled ? null : result.filePath;
 });
 
-ipcMain.handle('get-api-port', () => getApiPort());
+/** Whether a message comes from the app's own page, in the app's own window, and not from a frame in it. */
+function isFromAppPage({ sender, senderFrame }: IpcMainInvokeEvent): boolean {
+  return mainWindow !== null && sender === mainWindow.webContents
+    // null once the page that asked is gone
+    && !!senderFrame && senderFrame.parent === null && isAppPage(senderFrame.url, app.isPackaged);
+}
+
+// Where the backend answers and its secret, or null while none runs. Whoever has the secret can move
+// files, so no other page gets it.
+ipcMain.handle('get-api-info', event => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  return getApiInfo();
+});
 
 // Downloads and Desktop for the welcome page, with the service that syncs each. The page sends
 // nothing here, so nothing it sends can name a path: this only returns the paths the system gives.
@@ -151,9 +161,19 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
   mainWindow = win;
+  // The window shows the app's page and nothing else: no link, dropped file or script can take it to
+  // another page, which would then have the preload bridge. Loads that main starts do not come here.
+  win.webContents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame || !isAppPage(event.url, app.isPackaged)) event.preventDefault();
+  });
+  win.webContents.on('will-redirect', event => {
+    if (!isAppPage(event.url, app.isPackaged)) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -166,14 +186,15 @@ async function createWindow() {
   // Files survive a kill in the middle of a run, but the run stops half way, so ask first.
   let closing = false;
   win.on('close', event => {
-    const port = getApiPort();
-    if (closing || port === null) return; // no backend running, so nothing is being moved
+    const api = getApiInfo();
+    if (closing || api === null) return; // no backend running, so nothing is being moved
     event.preventDefault();
     (async () => {
       let busy = false;
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/undo`, { signal: AbortSignal.timeout(2000) });
-        busy = (await res.json() as { busy: boolean }).busy;
+        // Looking through a folder or for copies changes nothing, so only these two are asked about.
+        const { kind } = await (await callBackend(api, '/api/job')).json() as { kind: string | null };
+        busy = kind === 'organize' || kind === 'undo';
       } catch {
         // Backend gone: nothing is running
       }

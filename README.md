@@ -154,7 +154,7 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 
 ### Who may call
 
-Every call except `/api/health` must send the backend's secret in the header `X-FrostSweep-Token`, or it gets 401 `wrong_token`. The secret comes from whoever starts the backend, in the environment variable `FROSTSWEEP_TOKEN`: the desktop shell makes a new one for each start and gives it to its own page. The backend takes it out of its environment at once, compares it in constant time, and never writes it to a log, a file, an address or a reply. To call the API from a script, start a backend of your own and choose the secret:
+Every call except `/api/health` must send the backend's secret in the header `X-FrostSweep-Token`, or it gets 401 `wrong_token`. The secret comes from whoever starts the backend, in the environment variable `FROSTSWEEP_TOKEN`: the desktop shell makes a new one for each start and gives it to its own page, through one call (`getApiInfo`) that answers no other page. The backend takes it out of its environment at once, compares it in constant time, and never writes it to a log, a file, an address or a reply. To call the API from a script, start a backend of your own and choose the secret:
 
 ```bash
 FROSTSWEEP_TOKEN="choose something long" python backend/main.py --port 19600 --config-dir ./my-settings
@@ -445,7 +445,8 @@ python -m pip install -r backend/requirements-build.txt -c backend/constraints.t
 # Build the UI, the desktop shell and the backend, then make the installer
 npm run package
 
-# Check that the packaged app starts, reaches its backend and keeps settings
+# Check that the packaged app starts, reaches its backend, refuses calls without the secret
+# and keeps settings
 npm run smoke
 ```
 

@@ -39,20 +39,25 @@ function noAnswer(error: ApiError): ApiError {
   return error;
 }
 
-// In the desktop app the file service listens on a random port that can change after a restart,
-// so ask for it on each request. In a plain browser there is no bridge and the README port is used.
-async function apiBase(): Promise<string> {
-  if (!window.electronAPI) return 'http://127.0.0.1:19542';
-  const port = await window.electronAPI.getApiPort();
-  if (!port) throw noAnswer(new ApiError(0, 'The desktop app has no port for the file service: it is not running.'));
-  return `http://127.0.0.1:${port}`;
+// In the desktop app the file service listens on a random port and asks for a secret, and both change
+// when it restarts, so ask for them on each request. In a plain browser there is no bridge: the README
+// port is used, where a file service in development mode asks for no secret.
+async function service(): Promise<{ url: string; token: string | null }> {
+  if (!window.electronAPI) return { url: 'http://127.0.0.1:19542', token: null };
+  const info = await window.electronAPI.getApiInfo();
+  if (!info) throw noAnswer(new ApiError(0, 'The desktop app has no address for the file service: it is not running.'));
+  return info;
 }
 
-async function request<T>(path: string, opts?: RequestInit): Promise<T> {
-  const url = `${await apiBase()}${path}`;
+async function request<T>(path: string, opts?: Pick<RequestInit, 'method' | 'body'>): Promise<T> {
+  const { url: base, token } = await service();
+  const url = `${base}${path}`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token !== null) headers['X-FrostSweep-Token'] = token;
   let res: Response;
   try {
-    res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+    // The file service never redirects. Following a redirect would send the secret along.
+    res = await fetch(url, { ...opts, headers, redirect: 'error' });
   } catch (e) {
     throw noAnswer(new ApiError(0, `No answer from ${url}: ${e instanceof Error ? e.message : String(e)}`));
   }
@@ -109,6 +114,33 @@ export async function runPlan(plan_id: string) {
     method: 'POST',
     body: JSON.stringify({ plan_id }),
   });
+}
+
+/**
+ * The job the file service is doing: making a plan (preview), moving files (organize), putting them
+ * back (undo) or looking for copies (duplicates). The counts are true counts of files. When nothing
+ * runs, running and cancelled are false, current is 0 and the others are null.
+ */
+export interface JobStatus {
+  running: boolean;
+  id: string | null;
+  kind: 'preview' | 'organize' | 'undo' | 'duplicates' | null;
+  current: number;       // the file it has come to, counted from 1, so current - 1 are done
+  total: number | null;  // null while it is not known, as when a folder is being looked through
+  file: string | null;   // the full path of that file: for a move or an undo, the one it leaves or goes back to
+  cancelled: boolean;    // told to stop, and not ended yet
+}
+
+export async function getJob() {
+  return request<JobStatus>('/api/job');
+}
+
+/**
+ * Stop the job with this id, from getJob. cancelled is false when that job has ended already, so a
+ * Stop that comes late never stops the next one. A move or an undo ends after the file on its way.
+ */
+export async function cancelJob(id: string) {
+  return request<{ cancelled: boolean }>('/api/job/cancel', { method: 'POST', body: JSON.stringify({ id }) });
 }
 
 export async function getUndoStatus() {
