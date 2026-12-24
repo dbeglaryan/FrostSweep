@@ -3,18 +3,22 @@
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 
+// Like backend/main.py, it takes a port, says which, and answers there.
 const HEALTHY = `
   const arg = (n) => process.argv[process.argv.indexOf(n) + 1];
-  require('http').createServer((q, r) => {
+  const server = require('http').createServer((q, r) => {
     if (q.url === '/crash') { console.error('disk on fire'); process.exit(7); }
     if (q.url === '/away') { r.writeHead(307, { Location: '/api/health' }); r.end(); return; }
     r.end(JSON.stringify({ pid: process.pid, configDir: arg('--config-dir'), argv: process.argv,
       environment: process.env.FROSTSWEEP_TOKEN, header: q.headers['x-frostsweep-token'] }));
-  }).listen(Number(arg('--port')), '127.0.0.1');`;
+  }).listen(Number(arg('--port')), '127.0.0.1', () => {
+    console.log('FrostSweep listens on port ' + server.address().port);
+  });`;
 
 let root, backend, electron;
 
@@ -171,10 +175,54 @@ test('a call from the main process sends the secret and follows no redirect', as
   await assert.rejects(backend.callBackend(api, '/away'));
 });
 
-test('the health check sends the secret too', async () => {
-  // Answers only a call that has it, as an endpoint other than health does
+test('the health check while it starts carries no secret', async () => {
   setup(HEALTHY.replace("if (q.url === '/crash')", `
-    if (q.headers['x-frostsweep-token'] !== process.env.FROSTSWEEP_TOKEN) { r.writeHead(401); r.end(); return; }
+    if (q.headers['x-frostsweep-token']) { console.error('the secret came too soon'); process.exit(9); }
     if (q.url === '/crash')`));
   assert.ok((await backend.startPython(noCrash)).token);
+});
+
+test('a program that listens on a port first is never called and never taken for the backend', async () => {
+  // Another program reads the arguments of the backend and takes the port they name, if they name one.
+  // It says it is healthy, as the backend would.
+  const heard = [];
+  const stranger = http.createServer((q, r) => { heard.push(q.headers); r.end('{"status":"ok"}'); });
+  await new Promise(resolve => stranger.listen(0, '127.0.0.1', resolve));
+  setup(`
+    const arg = process.argv[process.argv.indexOf('--port') + 1];
+    require('fs').writeFileSync(${JSON.stringify(path.join(root, 'port'))}, arg);
+    setInterval(() => {}, 1000);  // the real one never comes up`);
+  const start = backend.startPython(noCrash);
+  let ended = false;
+  start.catch(() => {}).finally(() => { ended = true; });
+  while (!fs.existsSync(path.join(root, 'port')) || !fs.readFileSync(path.join(root, 'port'), 'utf8')) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  const named = Number(fs.readFileSync(path.join(root, 'port'), 'utf8'));
+  if (named) {
+    await new Promise(resolve => stranger.close(resolve));
+    await new Promise(resolve => stranger.listen(named, '127.0.0.1', resolve));
+  }
+  await new Promise(r => setTimeout(r, 1000));
+  try {
+    assert.equal(named, 0, 'the arguments name no port to take');
+    assert.deepEqual(heard, []);
+    assert.equal(ended, false, 'it still waits for the backend itself');
+    assert.equal(backend.getApiInfo(), null);
+  } finally {
+    backend.stopPython();
+    stranger.close();
+    stranger.closeAllConnections();
+  }
+  await assert.rejects(start, /stop/);
+});
+
+test('the port is read only from a whole line, also when it comes in pieces', async () => {
+  setup(HEALTHY.replace("console.log('FrostSweep listens on port ' + server.address().port);", `
+    const line = 'an older line\\nFrostSweep listens on port ' + server.address().port + '\\r\\n';
+    const cut = line.length - 4;  // in the middle of the number
+    process.stdout.write(line.slice(0, 20));
+    setTimeout(() => process.stdout.write(line.slice(20, cut)), 100);
+    setTimeout(() => process.stdout.write(line.slice(cut)), 300);`));
+  assert.ok((await get(await backend.startPython(noCrash))).pid);
 });

@@ -365,7 +365,11 @@ def test_other_websites_cannot_read_the_api(box):
 def test_backend_listens_locally_and_uses_the_given_settings_folder(tmp_path, monkeypatch):
     import uvicorn
     started = {}
-    monkeypatch.setattr(uvicorn, 'run', lambda app, **options: started.update(options))
+
+    def run(server):
+        started.update(host=server.config.host, port=server.config.port)
+        server.started = True
+    monkeypatch.setattr(uvicorn.Server, 'run', run)
     monkeypatch.setattr(sys, 'argv', ['main.py', '--port', '12345', '--config-dir', str(tmp_path)])
     state = runpy.run_path(app_module.__file__, run_name='__main__')
     assert started == {'host': '127.0.0.1', 'port': 12345}

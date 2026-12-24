@@ -160,6 +160,8 @@ Every call except `/api/health` must send the backend's secret in the header `X-
 FROSTSWEEP_TOKEN="choose something long" python backend/main.py --port 19600 --config-dir ./my-settings
 ```
 
+With `--port 0` the backend takes any free port. Once it listens, it prints `FrostSweep listens on port` and the number on a line of its own. The desktop shell starts it that way and calls it only after that line, so it never sends the secret to another program that took a port first.
+
 Two more things are checked first, for `/api/health` too:
 
 - The `Host` header must be `127.0.0.1` or `localhost`, with or without a port, or the call gets 403 `wrong_host`. A web page can point its own name at this computer after it has loaded, and its calls still carry that name.

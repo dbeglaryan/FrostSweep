@@ -212,7 +212,7 @@ def test_only_the_record_of_a_run_is_a_sign_of_use(tmp_path):
 def start(config_dir, monkeypatch):
     """main.py as Electron starts it, up to where it would begin to answer requests."""
     import uvicorn
-    monkeypatch.setattr(uvicorn, 'run', lambda app, **options: None)
+    monkeypatch.setattr(uvicorn.Server, 'run', lambda self: setattr(self, 'started', True))
     monkeypatch.setattr(sys, 'argv', ['main.py', '--port', '12345', '--config-dir', str(config_dir)])
     return runpy.run_path(app_module.__file__, run_name='__main__')
 

@@ -881,8 +881,19 @@ def export_log(req: ExportLogRequest) -> dict[str, str]:
 
 if __name__ == "__main__":
     import uvicorn
+
+    class _Server(uvicorn.Server):
+        """Says which port it has once it has it. The desktop shell starts this on port 0, which
+        is any free one, and reads the line from this process alone. So it never has to guess who
+        listens on a port, and never tells its secret to another program that took it first."""
+
+        async def startup(self, *args: Any, **kwargs: Any) -> None:
+            await super().startup(*args, **kwargs)
+            port = self.servers[0].sockets[0].getsockname()[1]
+            print(f"FrostSweep listens on port {port}", flush=True)
+
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=19542)
+    parser.add_argument("--port", type=int, default=19542, help="0 takes any free one")
     parser.add_argument("--config-dir", type=str, default=None)
     parser.add_argument("--dev", action="store_true",
                         help=f"let any program on this computer call the API when {TOKEN_VARIABLE} "
@@ -905,4 +916,8 @@ if __name__ == "__main__":
         _app_config = cfg.load_config(_config_path, _used_before())
         _recent_folders = cfg.load_recent_folders(_recent_path)
     _save_first_rules()
-    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    server = _Server(uvicorn.Config(app, host="127.0.0.1", port=args.port))
+    with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C, in development
+        server.run()
+    if not server.started:
+        sys.exit(3)  # as uvicorn itself ends then
