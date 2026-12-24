@@ -14,6 +14,7 @@ from typing import Any, Callable, Literal, NamedTuple
 from . import duplicates, families, journal, origin, safety, sniff, syncroots
 from .config import ConfigDict, destination_problems, link_problem
 from .families import CUE, TWINS, Families, family_kind
+from .jobs import UNWATCHED, Stopped, Watch
 from .mover import (
     PART_PREFIX, explain, real_location, refuse_reserved, remove_empty_dirs, safe_move,
 )
@@ -62,6 +63,7 @@ _SAYS = {
     'name_taken': NAME_TAKEN,
     'link_on_the_way': LINK_ON_THE_WAY,
     'folder_replaced': FOLDER_REPLACED,
+    'stopped': "Not moved, because the run was stopped first",
 }
 
 # How each reason of the scan reads in the plan. A folder kept whole is one row.
@@ -232,11 +234,13 @@ class ContentTypes:
     agree about it. A file whose name decides is never opened. folder is the folder being
     sorted and folder_id what it was when the scan listed it: no file is read through a link
     that has taken the place of a folder on its way since then, as no plan looks through one.
+    job can stop the work before each read.
     """
 
     def __init__(self, table: RuleTable, folder: str = "",
-                 folder_id: safety.EntryId | None = None) -> None:
+                 folder_id: safety.EntryId | None = None, job: Watch = UNWATCHED) -> None:
         self.table = table
+        self._job = job
         self._folder, self._folder_id = folder, folder_id
         self._ways: dict[str, str | None] = {}
         self._found: dict[str, str | None] = {}
@@ -246,6 +250,7 @@ class ContentTypes:
         if m.listed:
             return m
         if path not in self._found:
+            self._job.look(path)
             self._found[path] = self._read(path, m.suffix)
         found = self._found[path]
         # The type in the name is kept for the plan's note: download.php is not 'no type'.
@@ -480,6 +485,7 @@ def build_plan(
     content: ContentTypes | None = None,
     families: Families | None = None,
     sync_roots: Iterable[syncroots.SyncRoot] = (),
+    job: Watch = UNWATCHED,
 ) -> Plan:
     """Decide the fate of every file. Moves nothing.
 
@@ -505,6 +511,8 @@ def build_plan(
     sync_roots are the folders a cloud service keeps in sync (syncroots.find_sync_roots). Each
     item whose move takes it out of one names that service in leaves_sync. Without them, no
     item does, and nothing is looked up.
+
+    job hears which file the plan is at, and can stop it, by jobs.Stopped: there is no plan then.
     """
     if folder_id is None and folder:
         folder_id = _entry_id(folder)
@@ -529,7 +537,7 @@ def build_plan(
 
     def digest(path: str) -> str | None:
         if path not in hashes:
-            hashes[path] = duplicates.file_hash(path)
+            hashes[path] = duplicates.file_hash(path, 65536, job.check)
         return hashes[path]
 
     def look(fp: str, source: str) -> os.stat_result | PlanSkip | None:
@@ -663,7 +671,7 @@ def build_plan(
         members = [lead, *followers]
         try:
             rows, made, spot = family_plan(lead, members, kept)
-        except DestinationError:
+        except (DestinationError, Stopped):
             raise  # it stops the whole run, like a bad destination found before the loop
         except Exception as e:  # one odd file must not stop the plan, nor split its family
             logger.error(f"Error planning {lead}: {e}")
@@ -747,6 +755,7 @@ def build_plan(
     for fp in files:
         if fp in carried:
             continue
+        job.look(fp)
         if fp in groups and families is not None:
             plan_family(fp, groups[fp], families)
             continue
@@ -759,7 +768,7 @@ def build_plan(
         source = os.path.abspath(fp)  # the journal needs full paths whatever the working folder is
         try:
             plan_one(fp, source)
-        except DestinationError:
+        except (DestinationError, Stopped):
             raise  # it stops the whole run, like a bad destination found before the loop
         except Exception as e:  # one odd file or setting must not stop the plan
             logger.error(f"Error planning {fp}: {e}")
@@ -829,6 +838,7 @@ def execute_plan(
     progress_callback: ProgressCallback = None,
     journal_dir: str | None = None,
     folder: str = "",
+    job: Watch = UNWATCHED,
 ) -> dict[str, Any]:
     """Carry out a plan exactly. It never picks another name or folder: the user approved these.
 
@@ -840,6 +850,10 @@ def execute_plan(
 
     The files of a family move together or not at all: when one of them no longer fits the
     plan, all of them stay, and when one fails to move, the ones that moved are put back.
+
+    job hears which file is moving, and can stop the run between two files, or two families:
+    the file on its way is finished first, also when it is copied to another drive. What moved
+    stays moved, for Undo to put back, and each file the run did not come to is a row 'stopped'.
     """
     # The plan may have waited on screen while a link was put in place of a folder: of the
     # folder being sorted, of a destination or of a folder a file is in. Every look below such
@@ -860,6 +874,7 @@ def execute_plan(
     # still be carried out now is written down.
     late: list[PlanSkip] = []
     todo: list[PlanItem] = []
+    stopped = False  # true only if it left files behind: a Stop during the last file is too late
     ways: dict[str, str | None] = {}
 
     def not_now(item: PlanItem) -> str | None:
@@ -875,20 +890,31 @@ def execute_plan(
 
     for unit in _units(plan.items):
         members = [plan.items[n] for n in unit]
+        if job.stopping():
+            stopped = True
+            late += [_late_skip(item, 'stopped') for item in members]
+            continue
         whys = [not_now(item) for item in members]
         if any(whys):
             late += _stay_together(members, whys)  # a file on its own says why it stays
         else:
             todo += members
-    entries = [{'src': i.source, 'dst': i.target, 'category': i.category} for i in todo]
+    units = _units(todo)
+    entries: list[dict[str, Any]] = [
+        {'src': i.source, 'dst': i.target, 'category': i.category} for i in todo]
+    for unit in units:
+        if len(unit) > 1:
+            for n in unit:
+                entries[n]['set'] = unit[0]  # so that a stopped Undo does not split it either
     run = journal.Run()
     run.items = {n: {'s': 'plan', **entry} for n, entry in enumerate(entries)}
-    if journal_dir and entries:
+    if journal_dir and entries and not job.stopping():
         run = journal.start(journal_dir, folder, entries)
     moved: list[tuple[PlanItem, str]] = []  # with the time of the move
     errors: list[dict[str, str]] = []
 
     def tick(n: int) -> None:
+        job.at(n + 1, len(todo), todo[n].source)
         if progress_callback:
             progress_callback(n + 1, len(todo), os.path.basename(todo[n].source))
 
@@ -970,7 +996,13 @@ def execute_plan(
                              back if back != item.source else None, code='put_back'))
 
     try:
-        for unit in _units(todo):
+        for at, unit in enumerate(units):
+            if job.stopping():
+                stopped = True
+                rest = [n for later in units[at:] for n in later]
+                run.never_started(rest)
+                late += [_late_skip(todo[n], 'stopped') for n in rest]
+                break
             members = [todo[n] for n in unit]
             if len(unit) > 1:
                 # Checked whole again just before its first file moves: a family whose files
@@ -1017,6 +1049,7 @@ def execute_plan(
         # The plan's own rows first, then the ones found during the run. The UI relies on it.
         'skipped': [asdict(s) for s in [*plan.skipped, *late]],
         'errors': errors,
+        'stopped': stopped,
     }
 
 
@@ -1136,19 +1169,31 @@ def dry_run_result(plan: Plan) -> dict[str, Any]:
         'created_dirs': [],
         'skipped': [asdict(s) for s in plan.skipped],
         'errors': [],
+        'stopped': False,
     }
 
 
-def undo_run(run: journal.Run) -> dict[str, Any]:
-    """Put back everything from this run that is not back yet. Never replaces a file."""
+def undo_run(run: journal.Run, job: Watch = UNWATCHED) -> dict[str, Any]:
+    """Put back everything from this run that is not back yet. Never replaces a file.
+
+    job hears which file goes back, and can stop between two files, but not between two that
+    are kept together. The files not reached stay in the run's record as moved, so the next Undo
+    carries on with them.
+    """
     success = 0
+    stopped = False
     errors: list[str] = []
     conflicts: list[dict[str, str]] = []
     try:
-        for n in sorted(run.items, reverse=True):
+        todo = [n for n in sorted(run.items, reverse=True) if run.items[n]['s'] == 'moved']
+        together: Any = None  # the set of the file before, from the run's record
+        for done, n in enumerate(todo):
             item = run.items[n]
-            if item['s'] != 'moved':
-                continue
+            if job.stopping() and (together is None or item.get('set') != together):
+                stopped = True
+                break
+            together = item.get('set')
+            job.at(done + 1, len(todo), item['src'])
             src, dst = item['src'], item['dst']
             name = os.path.basename(dst)
             if not os.path.lexists(dst):
@@ -1173,7 +1218,7 @@ def undo_run(run: journal.Run) -> dict[str, Any]:
     remove_empty_dirs(run.made_dirs(), run.made_at())
     return {
         'success': success, 'failed': len(errors), 'errors': errors,
-        'conflicts': conflicts, 'remaining': len(run.undoable()),
+        'conflicts': conflicts, 'remaining': len(run.undoable()), 'stopped': stopped,
     }
 
 

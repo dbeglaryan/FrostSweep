@@ -14,9 +14,10 @@ import logging
 import os
 import stat
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
+from .jobs import UNWATCHED, Watch
 from .safety import file_stat, fold
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,10 @@ PART_SIZE = 4 * 1024
 _CHUNK = 256 * 1024
 
 
-def file_hash(filepath: str, block_size: int = 65536) -> str | None:
+def file_hash(filepath: str, block_size: int = 65536,
+              check: Callable[[], None] = lambda: None) -> str | None:
+    """The md5 of a file, or None if it cannot be read. check is called before each block, and may
+    raise to give up, so that Stop need not wait for the end of a large file."""
     try:
         opened = _open(filepath)
         if opened is None:
@@ -47,6 +51,7 @@ def file_hash(filepath: str, block_size: int = 65536) -> str | None:
         h = hashlib.md5()
         with open(opened[0], 'rb') as f:
             while True:
+                check()
                 data = f.read(block_size)
                 if not data:
                     break
@@ -57,7 +62,9 @@ def file_hash(filepath: str, block_size: int = 65536) -> str | None:
         return None
 
 
-def detect_duplicates(files: list[str]) -> dict[str, Any]:
+def detect_duplicates(files: list[str], job: Watch = UNWATCHED) -> dict[str, Any]:
+    """The files that share a name or their content. job hears how many files of those that must
+    be read it has come to, and can stop the search at any point, by jobs.Stopped."""
     # Each file once, as the list of the paths to it in the order given. Its first path is the
     # one compared and listed. Another path to it, such as a hard link, is only counted, since
     # removing it would free nothing. It takes the first one's place only when the paths before
@@ -72,6 +79,7 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
         unreadable.append(path)
 
     for path in files:
+        job.look(path)
         try:
             st = file_stat(path, strict=True)
         except OSError as e:  # gone, or it cannot be looked at: the user is told
@@ -102,12 +110,18 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
     # Empty files are all alike, which tells the user nothing, so they are only counted.
     empty_files = len(by_size.pop(0, []))
 
+    # Only files that share their size are read. Each counts as done once it is known whether it
+    # has a copy: a big file may be read twice, its parts and then all of it, but counts once.
+    to_read = sum(len(same_size) for same_size in by_size.values() if len(same_size) > 1)
+    done = 0
+
     def md5_of(paths: list[str], whole: bool) -> str | None:
         """The md5 of all of a file (whole), or of its parts, read through the first of its
         paths. One that cannot be read is reported and dropped, and the next takes its place."""
         while paths:
+            job.at(done + 1, to_read, paths[0])
             try:
-                return _digest(paths[0], looked[paths[0]], whole)
+                return _digest(paths[0], looked[paths[0]], whole, job)
             except OSError as e:
                 cannot_compare(paths.pop(0), e)
         return None
@@ -115,9 +129,12 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
     def alike(group: list[list[str]], whole: bool) -> list[tuple[str, list[list[str]]]]:
         """The files of group whose content (whole) or parts have one md5, as (md5, files), for
         each md5 that two or more share."""
+        nonlocal done
         by_md5: dict[str, list[list[str]]] = {}
         for paths in group:
             md5 = md5_of(paths, whole)
+            if whole:
+                done += 1
             if md5 is not None:
                 by_md5.setdefault(md5, []).append(paths)
         return [(md5, same) for md5, same in by_md5.items() if len(same) > 1]
@@ -129,7 +146,9 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
         if size <= SMALL_FILE:
             copies += alike(same_size, whole=True)
         else:
-            for _, same_parts in alike(same_size, whole=False):
+            groups = alike(same_size, whole=False)
+            done += len(same_size) - sum(len(same_parts) for _, same_parts in groups)
+            for _, same_parts in groups:
                 copies += alike(same_parts, whole=True)
 
     def wasted(paths: list[str]) -> int:
@@ -199,7 +218,7 @@ def _open(path: str) -> tuple[int, os.stat_result] | None:
     return fd, st
 
 
-def _digest(path: str, then: os.stat_result, whole: bool) -> str:
+def _digest(path: str, then: os.stat_result, whole: bool, job: Watch = UNWATCHED) -> str:
     """The md5 of all of a file (whole), or of its first and its last part.
 
     then is what the one look at the file saw. Raises OSError when the file cannot be read, and
@@ -221,6 +240,7 @@ def _digest(path: str, then: os.stat_result, whole: bool) -> str:
         for start, length in spans:
             os.lseek(fd, start, os.SEEK_SET)
             for piece in _pieces(fd, length, path):
+                job.check()
                 h.update(piece)
         _check_unchanged(os.fstat(fd), then, path)  # an edit saved while it was read
         return h.hexdigest()

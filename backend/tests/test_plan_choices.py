@@ -6,11 +6,11 @@ Everything happens under tmp_path, through FastAPI's TestClient.
 import os
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import sniff
 from core.config import get_default_config
+from tests.client import api_client
 
 PDF = b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj'
 
@@ -29,7 +29,7 @@ def box(tmp_path, monkeypatch):
         monkeypatch.setattr(app_module, name, value)
     src = tmp_path / 'src'
     src.mkdir()
-    return src, out, TestClient(app_module.app)
+    return src, out, api_client()
 
 
 def put(root, files):

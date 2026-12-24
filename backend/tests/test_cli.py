@@ -9,6 +9,8 @@ import time
 import urllib.request
 from contextlib import contextmanager
 
+from tests.client import HEADERS, TOKEN
+
 MAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'main.py')
 
 
@@ -16,7 +18,7 @@ def _call(port, path, body=None):
     request = urllib.request.Request(
         f'http://127.0.0.1:{port}{path}',
         data=None if body is None else json.dumps(body).encode(),
-        headers={'Content-Type': 'application/json'},
+        headers={'Content-Type': 'application/json', **HEADERS},
     )
     with urllib.request.urlopen(request, timeout=5) as response:
         return json.load(response)
@@ -30,6 +32,7 @@ def _backend(config_dir):
     proc = subprocess.Popen(
         [sys.executable, MAIN, '--port', str(port), '--config-dir', str(config_dir)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, 'FROSTSWEEP_TOKEN': TOKEN},
     )
     try:
         for _ in range(100):

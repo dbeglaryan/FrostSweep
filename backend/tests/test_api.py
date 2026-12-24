@@ -4,11 +4,11 @@ import os
 import sys
 
 import pytest
-from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main as app_module
+from tests.client import api_client
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +28,7 @@ def reset_state(tmp_path):
 
 @pytest.fixture()
 def client():
-    return TestClient(app_module.app)
+    return api_client()
 
 
 def test_health(client):

@@ -12,12 +12,12 @@ import sys
 import threading
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import origin, safety, syncroots
 from core.config import get_default_config
 from core.syncroots import SyncRoot, find_sync_roots
+from tests.client import api_client
 
 WINDOWS = os.name == 'nt'
 windows_only = pytest.mark.skipif(sys.platform != 'win32', reason="NTFS alternate data streams")
@@ -52,7 +52,7 @@ def box(tmp_path, monkeypatch):
     cwd = tmp_path / 'cwd'  # anything written beside the working folder stays in tmp_path
     cwd.mkdir()
     monkeypatch.chdir(cwd)
-    return tmp_path, out, TestClient(app_module.app)
+    return tmp_path, out, api_client()
 
 
 @pytest.fixture()
@@ -485,7 +485,7 @@ def test_a_run_moves_every_file_while_origins_still_reads_one(box, monkeypatch):
         return st
     monkeypatch.setattr(os, 'fstat', held_open)
     replies = {}
-    with TestClient(app_module.app) as both:
+    with api_client() as both:
         def ask():
             replies['origins'] = both.post('/api/origins', json={
                 'plan_id': plan['plan_id'], 'sources': asked})

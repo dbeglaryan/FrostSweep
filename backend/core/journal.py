@@ -4,11 +4,12 @@ One JSON-lines file per run. The first line describes the run. Every other line 
 {"n": item number, "s": state, ...}; for each item the last line wins.
 
   plan     about to move src to dst (all plan lines reach the disk before the first move)
+           set=number: files with one number are kept together. Stop never splits them
            copied=true: a complete cross-drive copy exists, src may be deleted
            made=[...]: folders about to be created for this item, outermost first
            real=[...]: where each of them really leads, links resolved
   moved    the file is at dst
-  failed   nothing moved
+  failed   nothing moved, also because the run was stopped before it came to this item
   undoing  about to move dst back to "to"
   undone   the file is back at "to"
   gone     the file was no longer at dst when undo ran
@@ -74,6 +75,16 @@ class Run:
             fields['part'] = part
         try:
             self.mark(n, state, sync, **fields)
+        except OSError as e:
+            logger.error(f"Undo journal write failed: {e}")
+
+    def never_started(self, items: list[int]) -> None:
+        """Record that a stopped run did not come to these items, in one write: there can be
+        thousands. If it fails, recovery finds the files where they were."""
+        for n in items:
+            self.items[n]['s'] = 'failed'
+        try:
+            self._append([{'n': n, 's': 'failed'} for n in items], sync=True)
         except OSError as e:
             logger.error(f"Undo journal write failed: {e}")
 

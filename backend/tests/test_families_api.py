@@ -8,13 +8,13 @@ import os
 import stat
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import families, journal, organizer
 from core.config import get_categories, get_default_config
 from core.organizer import (CUE_NAME_TAKEN, NO_FREE_NAMES, PUT_BACK, TWIN_NAMES, build_plan,
                             organize_files)
+from tests.client import api_client
 
 WINDOWS = os.name == 'nt'
 KEPT = "Kept with a file it belongs with"
@@ -49,7 +49,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.chdir(cwd)
     src = tmp_path / 'src'
     src.mkdir()
-    return src, out, TestClient(app_module.app)
+    return src, out, api_client()
 
 
 def put(root, names, text=None):

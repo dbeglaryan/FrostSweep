@@ -10,11 +10,11 @@ import time
 import urllib.request
 
 import pytest
-from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main as app_module
+from tests.client import HEADERS, TOKEN, api_client
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -46,7 +46,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, '_app_config', _config(tmp_path))
     if hasattr(app_module, '_last_moves'):
         app_module._last_moves, app_module._last_log = [], None
-    return TestClient(app_module.app)
+    return api_client()
 
 
 def _organize(api, folder, **kw):
@@ -147,7 +147,8 @@ class _Server:
             self.port = s.getsockname()[1]
         self.proc = subprocess.Popen(
             [sys.executable, os.path.join(BACKEND, "main.py"), "--port", str(self.port), "--config-dir", str(state)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**os.environ, "FROSTSWEEP_TOKEN": TOKEN})
         for _ in range(600):
             try:
                 self.call("GET", "/api/health")
@@ -160,7 +161,7 @@ class _Server:
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}{path}", method=method,
             data=None if body is None else json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"})
+            headers={"Content-Type": "application/json", **HEADERS})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
 

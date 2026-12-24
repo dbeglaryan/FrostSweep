@@ -8,9 +8,9 @@ import unicodedata
 from collections import Counter
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
+from tests.client import api_client
 
 RULES = {
     'documents': ['.pdf'], 'archives': ['.tar.gz', '.tar', '.zip'], 'logs': ['.log'],
@@ -39,7 +39,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.chdir(cwd)
     src = tmp_path / 'src'
     src.mkdir()
-    return src, out, TestClient(app_module.app)
+    return src, out, api_client()
 
 
 def put(root, names):

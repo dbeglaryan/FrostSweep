@@ -9,11 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import duplicates
 from core.duplicates import file_hash, detect_duplicates
+from tests.client import api_client
 
 PART = duplicates.PART_SIZE
 SMALL = duplicates.SMALL_FILE  # up to this size, a file is read in full at once, without parts
@@ -463,7 +463,7 @@ def test_the_api_gives_sizes_and_what_could_not_be_compared(tmp_path, monkeypatc
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(duplicates.os, 'open', os_open)
-    r = TestClient(app_module.app).post('/api/duplicates', json={'folder': str(src)})
+    r = api_client().post('/api/duplicates', json={'folder': str(src)})
     assert r.status_code == 200, r.text
     body = r.json()
     assert {k: sorted(v) for k, v in body['content_duplicates'].items()} == {_md5(b"same"): [a, b]}
@@ -483,7 +483,7 @@ def test_the_api_lists_the_copies_with_the_most_space_first(tmp_path):
     # number of copies, or as listed by name, the order would be another.
     _write(src, a1=b"q" * 30, a2=b"q" * 30, **{f"b{i}": b"p" * 10 for i in range(5)},
            c1=b"r" * 100, c2=b"r" * 100, c3=b"r" * 100)
-    r = TestClient(app_module.app).post('/api/duplicates', json={'folder': str(src)})
+    r = api_client().post('/api/duplicates', json={'folder': str(src)})
     assert r.status_code == 200, r.text
     assert list(r.json()['content_duplicates']) == [
         _md5(b"r" * 100), _md5(b"p" * 10), _md5(b"q" * 30)]

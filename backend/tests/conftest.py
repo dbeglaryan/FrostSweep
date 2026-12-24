@@ -14,6 +14,11 @@ os.environ['HOME'] = os.environ['USERPROFILE'] = _fake_home.name
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tests.client import TOKEN  # noqa: E402
+
+# main.py takes the secret of its callers from the environment when it is first imported.
+os.environ['FROSTSWEEP_TOKEN'] = TOKEN
+
 
 @pytest.fixture(autouse=True)
 def no_real_sync_roots(monkeypatch):

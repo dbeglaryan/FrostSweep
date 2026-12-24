@@ -10,11 +10,11 @@ import sys
 import threading
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import duplicates, journal, mover, organizer, safety
 from core.config import get_categories, load_config
+from tests.client import api_client
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -37,7 +37,7 @@ def box(tmp_path, monkeypatch):
         monkeypatch.setattr(app_module, name, value)
     src = tmp_path / "src"
     src.mkdir()
-    return src, out, TestClient(app_module.app)
+    return src, out, api_client()
 
 
 def put(root, files):

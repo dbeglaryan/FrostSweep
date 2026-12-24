@@ -10,7 +10,6 @@ import runpy
 import sys
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import journal, safety
@@ -18,6 +17,7 @@ from core.config import (
     clean_extensions, get_categories, get_default_config, load_config, save_config,
 )
 from core.scanner import split_unknown
+from tests.client import api_client
 
 CATCH_ALL = 'other_files'
 NEW_RULES =['images', 'documents', 'installers', 'archives', 'music', 'video', CATCH_ALL]
@@ -130,7 +130,7 @@ def client(tmp_path, monkeypatch):
     cwd = tmp_path / 'cwd'  # anything written beside the working folder stays in tmp_path
     cwd.mkdir()
     monkeypatch.chdir(cwd)
-    return TestClient(app_module.app)
+    return api_client()
 
 
 def test_a_pkg_file_is_an_installer_and_a_pkg_folder_stays_whole(client, tmp_path):

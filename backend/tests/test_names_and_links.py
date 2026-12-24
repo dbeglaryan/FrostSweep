@@ -16,7 +16,6 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import journal, mover, organizer, safety, scanner
@@ -27,6 +26,7 @@ from core.duplicates import detect_duplicates, file_hash
 from core.filters import apply_filters
 from core.organizer import build_preview
 from core.scanner import compute_scan_stats, scan_extensions
+from tests.client import api_client
 
 WINDOWS = os.name == 'nt'
 windows_only = pytest.mark.skipif(not WINDOWS, reason="Win32 name rules")
@@ -73,7 +73,7 @@ def client(tmp_path, out, monkeypatch):
     cwd = tmp_path / 'cwd'
     cwd.mkdir()
     monkeypatch.chdir(cwd)
-    return TestClient(app_module.app)
+    return api_client()
 
 
 def organize(client, folder, **extra):

@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main as app_module
+from tests.client import api_client
 
 def known(tasks):
     return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f'fixed by {tasks}')
@@ -117,7 +118,7 @@ def box(tmp_path, monkeypatch):
         '_app_config': {}, '_recent_folders': [], '_plan': None,
     }.items():
         monkeypatch.setattr(app_module, name, value)
-    box = Box(tmp_path.resolve() / 'files', TestClient(app_module.app))
+    box = Box(tmp_path.resolve() / 'files', api_client())
     box.save_categories(docs=['.pdf', '.txt'], image=['.jpg'])
     return box
 

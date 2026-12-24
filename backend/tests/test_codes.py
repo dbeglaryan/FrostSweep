@@ -16,12 +16,12 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import main as app_module
 from core import journal, organizer, safety, scanner
 from core.config import get_categories
+from tests.client import api_client
 
 WINDOWS = os.name == 'nt'
 windows_only = pytest.mark.skipif(not WINDOWS, reason="Windows file attributes and names")
@@ -34,7 +34,8 @@ ERROR_CODES = {
     'no_folder', 'folder_missing', 'not_a_folder', 'reserved_name', 'protected_folder',
     'bad_destination', 'bad_category_name', 'unknown_category', 'catch_all_category',
     'plan_with_dry_run',
-    'busy', 'plan_out_of_date', 'categories_changed', 'newer_run', 'journal_write_failed',
+    'wrong_host', 'wrong_origin', 'wrong_token', 'busy', 'stopped',
+    'plan_out_of_date', 'categories_changed', 'newer_run', 'journal_write_failed',
     'nothing_to_export', 'export_folder_missing', 'export_file_type', 'export_failed',
     'invalid_request', 'not_found', 'method_not_allowed', 'internal_error', 'http_error',
 }
@@ -62,7 +63,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.chdir(cwd)
     src = tmp_path / 'src'
     src.mkdir()
-    return src, out, TestClient(app_module.app)
+    return src, out, api_client()
 
 
 def put(root, files):
@@ -807,7 +808,7 @@ def test_an_unexpected_error_has_a_code_and_keeps_its_details_out_of_the_reply(a
     def broken(*args, **kwargs):
         raise RuntimeError('a detail only the log should hold')
     monkeypatch.setattr(scanner, 'scan_folder', broken)
-    client = TestClient(app_module.app, raise_server_exceptions=False)
+    client = api_client(raise_server_exceptions=False)
     body = refused(client.post('/api/scan', json={'folder': str(src)}), 500, 'internal_error')
     assert 'a detail only the log should hold' not in body['detail']
 
@@ -881,7 +882,7 @@ def test_the_backend_has_the_version_package_json_names():
 
 def test_health_reports_that_version():
     """A guard: health already answered 2.0.0, from a number main.py held itself."""
-    r = TestClient(app_module.app).get('/api/health')
+    r = api_client().get('/api/health')
     assert r.json() == {'status': 'ok', 'version': package_version()}
     assert app_module.app.openapi()['info']['version'] == package_version()
 

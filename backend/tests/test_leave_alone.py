@@ -10,13 +10,13 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
 import main as app_module
 from core import journal
 from core.config import get_default_config
 from core.organizer import organize_files, undo_moves, undo_run
 from core.scanner import iter_files
+from tests.client import api_client
 
 WINDOWS = os.name == 'nt'
 windows_only = pytest.mark.skipif(not WINDOWS, reason="Windows file attributes and junctions")
@@ -65,7 +65,7 @@ def client(tmp_path, out, monkeypatch):
     cwd = tmp_path / 'cwd'
     cwd.mkdir()
     monkeypatch.chdir(cwd)
-    return TestClient(app_module.app)
+    return api_client()
 
 
 def organize(client, folder, recursive=False, **extra):

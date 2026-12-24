@@ -7,13 +7,14 @@ import contextlib
 import copy
 import csv
 import errno
+import hmac
 import io
 import logging
 import os
 import sys
 import threading
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict
 from typing import Any, Literal
 
@@ -24,12 +25,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from core import config as cfg
 from core import duplicates, families, journal, safety, scanner, syncroots
 from core.config import ConfigDict
 from core.families import Families
 from core.filters import apply_filters
+from core.jobs import JobBusy, JobSlot, Kind, Stopped, Watch
 from core.organizer import (
     ContentTypes, DestinationError, Plan, build_plan, check_destinations, download_origins,
     dry_run_result, execute_plan, folder_replaced, match_details, plan_families, undo_run,
@@ -39,21 +42,104 @@ from version import VERSION
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="FrostSweep API", version=VERSION)
+# No redirects: the address a redirect names comes from the call itself, and a client that
+# follows it sends its headers along. A path with a slash too many is a 404.
+app = FastAPI(title="FrostSweep API", version=VERSION, redirect_slashes=False)
 
-# Restrict CORS to localhost origins only (Electron + Vite dev server)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+
+# --- Who may call ---
+# Every program on this computer can reach this port, and so can any web page that a browser
+# here shows. What they can do is move files, so three things are checked before anything else:
+#
+#   Host    must be this computer. A web page can point its own name at 127.0.0.1 after it has
+#           loaded (DNS rebinding), and then the browser lets it read the replies. Its calls
+#           still carry that name.
+#   Origin  must be the app's own page, when a browser says which page is calling. A browser
+#           sends some POSTs of any page without asking first, and only hides the reply.
+#   secret  the desktop shell makes a new one for each start, and gives it to this process in
+#           its environment and to its own page. Nothing else has it.
+#
+# A backend run from the source without a secret is in development mode: it checks the first two
+# only, so that the page works in a plain browser. The packaged one does not start then.
+TOKEN_HEADER = 'X-FrostSweep-Token'
+TOKEN_VARIABLE = 'FROSTSWEEP_TOKEN'
+# Taken out of the environment at once, so that nothing this process starts inherits it.
+_token: str | None = os.environ.pop(TOKEN_VARIABLE, None) or None
+_development = False  # set only at the end of this file. Without it and a secret, all is refused
+
+_HOSTS = {b'127.0.0.1', b'localhost'}
+PAGE_ORIGINS = ["file://"]  # the packaged app's page
+if not getattr(sys, 'frozen', False):
+    PAGE_ORIGINS += [  # the page server in development, and FastAPI's own /docs page
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:19542",
         "http://127.0.0.1:19542",
-        "file://",
-    ],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    ]
+
+
+def _header(scope: Scope, name: bytes) -> list[bytes]:
+    return [value for key, value in scope['headers'] if key == name]
+
+
+def _host_allowed(scope: Scope) -> bool:
+    hosts = _header(scope, b'host')
+    if len(hosts) != 1:
+        return False
+    name, colon, port = hosts[0].lower().partition(b':')
+    return name in _HOSTS and (port.isdigit() if colon else True)
+
+
+def _page_allowed(scope: Scope) -> bool:
+    allowed = {origin.encode() for origin in PAGE_ORIGINS}
+    return all(origin in allowed for origin in _header(scope, b'origin'))
+
+
+def _secret_given(scope: Scope) -> bool:
+    if _token is None:
+        return _development
+    given = _header(scope, TOKEN_HEADER.lower().encode())
+    # Compared in constant time, so that the time a refusal takes says nothing about the secret.
+    return len(given) == 1 and hmac.compare_digest(given[0], os.fsencode(_token))
+
+
+class _Check:
+    """Refuses a call before any endpoint sees it. refusal gives the reply, or None to let the
+    call through."""
+
+    def __init__(self, app: ASGIApp, refusal: Callable[[Scope], JSONResponse | None]) -> None:
+        self.app = app
+        self.refusal = refusal
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'websocket':
+            await send({'type': 'websocket.close', 'code': 1008})  # there are none here
+            return
+        refused = self.refusal(scope) if scope['type'] == 'http' else None
+        await (refused or self.app)(scope, receive, send)
+
+
+def _refuse_other_places(scope: Scope) -> JSONResponse | None:
+    if not _host_allowed(scope):
+        return _reply(403, 'wrong_host', "FrostSweep answers only calls to this computer.")
+    if not _page_allowed(scope):
+        return _reply(403, 'wrong_origin', "FrostSweep answers only its own page.")
+    return None
+
+
+def _refuse_strangers(scope: Scope) -> JSONResponse | None:
+    # The path as the router reads it. Health says only that the backend runs, and its version.
+    if scope['path'] == '/api/health' or _secret_given(scope):
+        return None
+    return _reply(401, 'wrong_token', "This call is missing the secret of this FrostSweep.")
+
+
+# The last one added is asked first. The secret comes after CORS, which answers the question a
+# browser asks before a call (it carries no secret) and lets the app's page read a refusal.
+app.add_middleware(_Check, refusal=_refuse_strangers)
+app.add_middleware(CORSMiddleware, allow_origins=PAGE_ORIGINS, allow_methods=["*"],
+                   allow_headers=["*"])
+app.add_middleware(_Check, refusal=_refuse_other_places)
 
 # --- App state (guarded by lock) ---
 CONFIG_DIR: str = os.path.dirname(os.path.abspath(__file__))
@@ -78,10 +164,17 @@ _recent_folders: list[str] = cfg.load_recent_folders(_recent_path)
 # The newest plan only: (id, source folder, plan, left-alone summary). It runs once.
 _plan: tuple[str, str, Plan, dict[str, Any]] | None = None
 _categories_version = 0  # goes up whenever the categories change
+# Held only to read or change the settings and the plan kept above, never while files are read
+# or moved, so the settings answer at once while a job runs.
 _state_lock = threading.Lock()
+_jobs = JobSlot()
 
 
+# How long a job waits for the undo record while another FrostSweep, or a look at what Undo would
+# do, has it. A second job in this backend does not wait: _jobs refuses it at once.
 JOB_WAIT_SECONDS = 2.0
+# How long a new plan waits for the older one it replaces to stop, which takes a moment only.
+PLAN_WAIT_SECONDS = 5.0
 STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron's 2 second limit
 # The most files /api/origins reads in one call. Each is read, and the plan shows its rows 200
 # at a time, so the UI asks for the rows on screen.
@@ -100,8 +193,9 @@ def _categories_changed() -> None:
 
 
 def _config_reply() -> dict[str, Any]:
-    """The settings as every settings endpoint returns them. Call with _state_lock held."""
-    return {"config": _app_config, "categories": _categories(),
+    """The settings as every settings endpoint returns them. Call with _state_lock held. A copy,
+    because the reply is written after the lock is free again."""
+    return {"config": copy.deepcopy(_app_config), "categories": _categories(),
             "warnings": cfg.rule_warnings(_app_config)}
 
 
@@ -169,6 +263,26 @@ def _busy(_request: Request, _exc: journal.Busy) -> JSONResponse:
                   "FrostSweep is already moving files. Try again when it has finished.")
 
 
+# What a job that is refused is told about the one that runs.
+_RUNNING: dict[Kind, str] = {
+    'organize': "FrostSweep is already moving files.",
+    'undo': "FrostSweep is putting files back.",
+    'duplicates': "FrostSweep is looking for copies.",
+    'preview': "FrostSweep is looking through a folder.",
+}
+
+
+@app.exception_handler(JobBusy)
+def _job_running(_request: Request, exc: JobBusy) -> JSONResponse:
+    return _reply(409, 'busy', f"{_RUNNING[exc.kind]} Try again when it has finished.")
+
+
+@app.exception_handler(Stopped)
+def _job_stopped(_request: Request, _exc: Stopped) -> JSONResponse:
+    # Only a job that looks ends this way. A stopped run or Undo has a result, which says so.
+    return _reply(409, 'stopped', "Stopped before it had finished. Nothing was moved.")
+
+
 @app.exception_handler(DestinationError)
 def _bad_destination(_request: Request, exc: DestinationError) -> JSONResponse:
     return _reply(400, 'bad_destination', str(exc))
@@ -200,13 +314,14 @@ _NOT_CHECKED = "The undo record could not be opened"
 
 
 @contextlib.contextmanager
-def _job_slot(wait: float, refusal: str) -> Iterator[list[journal.Run]]:
-    """The job slot, with every run of the undo record, settled (journal.load_all).
+def _undo_record(wait: float, refusal: str) -> Iterator[list[journal.Run]]:
+    """The undo record to ourselves, also from another FrostSweep that uses the same settings
+    folder, with every run in it, settled (journal.load_all).
 
-    The slot's lock file lives in the runs folder beside the settings. When FrostSweep may not
+    Its lock file lives in the runs folder beside the settings. When FrostSweep may not
     write there, the folder cannot be made or the lock file opened, and loading the runs
     can fail the same way. That is a 500 journal_write_failed with its cause, beginning with
-    refusal, as a failed save of the record is. Nothing has started then. A busy slot is still
+    refusal, as a failed save of the record is. Nothing has started then. A record in use is still
     journal.Busy, and an error inside the with block is not relabelled.
     """
     with contextlib.ExitStack() as stack:
@@ -282,6 +397,9 @@ class OrganizeRequest(BaseModel):
     move_unknown: bool | None = None  # None: yes for one folder, no for subfolders
     dry_run: bool = False
 
+class CancelRequest(BaseModel):
+    id: str  # the job as /api/job names it
+
 class UndoRequest(BaseModel):
     run_id: str | None = None
 
@@ -321,7 +439,7 @@ class ConfigUpdateRequest(BaseModel):
 # --- Shared by preview and organize ---
 def _collect(
     folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
-    config: ConfigDict, table: RuleTable,
+    config: ConfigDict, table: RuleTable, job: Watch,
 ) -> tuple[list[str], scanner.FolderScan, list[str], ContentTypes | None, Families]:
     """Files a run may move, what it leaves alone and why, the files the filters left out, the
     request's look at file contents for its plan, or None when the plan reads none, and the
@@ -331,7 +449,7 @@ def _collect(
     the request's rule table, the one its plan uses too. The files come in the order the plan
     takes them: each file that leads a family is followed by the files that go with it, which
     may be files the filters or the unknown-type rule left out. The family is judged by the
-    file that leads it.
+    file that leads it. job hears how far this is and can stop it, by jobs.Stopped.
     """
     leave = set(filters.leave_categories or ())
     unknown_names = sorted(leave.difference(cfg.get_categories(config)))
@@ -339,7 +457,7 @@ def _collect(
         # Dropping the name would move files the caller asked to leave.
         named = ', '.join(f"'{name}'" for name in unknown_names)
         raise ApiError(400, 'unknown_category', f"There is no category named {named}.")
-    found = scanner.scan_folder(folder, recursive, keep_listings=True)
+    found = scanner.scan_folder(folder, recursive, keep_listings=True, job=job)
     files = apply_filters(
         found.files,
         min_size_mb=filters.min_size_mb,
@@ -348,6 +466,7 @@ def _collect(
         before_date=filters.before_date,
         ext_whitelist=filters.ext_whitelist,
         ext_blacklist=filters.ext_blacklist,
+        job=job,
     )
     passed = set(files)
     # A shortcut points at something else, so it says nothing about where it belongs. It stays,
@@ -362,7 +481,7 @@ def _collect(
     # often do. They are read in a run on one folder, where such names are downloads, and in a
     # run that moves files no category takes anyway. Never in a subfolder run that leaves
     # them: there such a file usually belongs to something.
-    content = ContentTypes(table, folder, found.folder_id) if (
+    content = ContentTypes(table, folder, found.folder_id, job) if (
         not recursive or moves_unknown) else None
     unknown: list[str] = []
     if not moves_unknown:
@@ -376,7 +495,9 @@ def _collect(
     left_out = [p for p in found.files if p not in chosen
                 and (never is None or never.match(p).category != 'never')]
     # Once per plan, from the scan's own listings: no folder is read again.
+    job.check()
     kept = plan_families(files, left_out, folder, found.folder_id, found.listings)
+    job.check()
     order: list[str] = []
     staying: list[str] = []
     for path in kept.order():
@@ -423,9 +544,23 @@ def _staying_size(found: scanner.FolderScan, plan: Plan, filtered_out: list[str]
 
 
 # --- Endpoints ---
+# These three run on the server's own thread, which no job uses, so they answer at once even when
+# every thread that serves the other endpoints is taken.
 @app.get("/api/health")
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
     return {"status": "ok", "version": VERSION}
+
+
+@app.get("/api/job")
+async def job_status() -> dict[str, Any]:
+    """The job that is running now, and how far it is."""
+    return _jobs.status()
+
+
+@app.post("/api/job/cancel")
+async def cancel_job(req: CancelRequest) -> dict[str, bool]:
+    """Tell this job to stop, if it is still the one running."""
+    return {"cancelled": _jobs.cancel(req.id)}
 
 
 @app.get("/api/config")
@@ -498,23 +633,31 @@ def scan_directory(req: ScanRequest) -> dict[str, Any]:
 @app.post("/api/preview")
 def preview(req: PreviewRequest) -> dict[str, Any]:
     """Make a plan and keep it under a new id. Nothing moves until the plan is approved."""
-    global _plan
     folder = _validate_folder(req.folder)
+    # A newer request takes the place of this one: the window asks again when a choice changes,
+    # and after a reload it does not know of the plan being made.
+    with _jobs.run('preview', PLAN_WAIT_SECONDS) as job:
+        return _make_plan(req, folder, job)
+
+
+def _make_plan(req: PreviewRequest, folder: str, job: Watch) -> dict[str, Any]:
+    global _plan
     with _state_lock:
         config = copy.deepcopy(_app_config)
         version = _categories_version
     # Listing and comparing files takes a while, so it happens outside the lock.
     table = compile_rules(config)  # one per request: the split and the plan agree on every file
     files, found, filtered_out, content, kept = _collect(
-        folder, req.recursive, req.filters, req.move_unknown, config, table)
+        folder, req.recursive, req.filters, req.move_unknown, config, table, job)
     # Found again for each plan, so a service set up while FrostSweep runs counts too: a few
     # registry values and small settings files.
     roots = syncroots.find_sync_roots()
     plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone,
                       folder=folder, folder_id=found.folder_id, table=table, content=content,
-                      families=kept, sync_roots=roots)
+                      families=kept, sync_roots=roots, job=job)
     plan_id = uuid.uuid4().hex
     left_alone = found.summary()
+    job.check()  # a plan that was stopped does not take the place of the one before
     with _state_lock:
         if version != _categories_version:
             why = "The categories changed while the plan was being made. Review a new plan."
@@ -567,19 +710,45 @@ def origins(req: OriginsRequest) -> dict[str, Any]:
 @app.post("/api/organize")
 def organize(req: OrganizeRequest) -> dict[str, Any]:
     """Carry out the plan with this id, or plan a folder and carry it out in one step."""
-    global _plan
     if req.plan_id is not None and req.dry_run:
         # Moving files here would surprise a caller who asked for a dry run.
         raise ApiError(400, 'plan_with_dry_run',
                        "Send plan_id or dry_run, not both. A plan already shows what would move.")
-    if req.plan_id is None:
-        folder = _validate_folder(req.folder)
-        with _state_lock:
-            config = copy.deepcopy(_app_config)
-    # The job slot is taken before the plan is used up, so a busy answer keeps the plan, and
-    # so does an undo record that cannot be opened. Taking it settles an interrupted run
-    # before its files move again.
-    with _job_slot(JOB_WAIT_SECONDS, _NOT_MOVED):
+    if req.plan_id is not None:
+        with _jobs.run('organize') as job:
+            return _carry_out(req, '', job)
+    folder = _validate_folder(req.folder)
+    if req.dry_run:
+        # It only makes a plan, so it needs no undo record.
+        with _jobs.run('preview', PLAN_WAIT_SECONDS) as job:
+            plan, left_alone = _plan_in_one_step(req, folder, job)
+            job.check()
+        return {**dry_run_result(plan), 'left_alone': left_alone}
+    with _jobs.run('organize') as job:
+        return _carry_out(req, folder, job)
+
+
+def _plan_in_one_step(
+    req: OrganizeRequest, folder: str, job: Watch,
+) -> tuple[Plan, dict[str, Any]]:
+    with _state_lock:
+        config = copy.deepcopy(_app_config)
+    table = compile_rules(config)
+    files, found, _, content, kept = _collect(folder, req.recursive, req.filters,
+                                              req.move_unknown, config, table, job)
+    plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy,
+                      found.left_alone, folder=folder, folder_id=found.folder_id,
+                      table=table, content=content, families=kept, job=job)
+    return plan, found.summary()
+
+
+def _carry_out(req: OrganizeRequest, folder: str, job: Watch) -> dict[str, Any]:
+    """Move the files of the plan the request names, or of a plan of folder made now."""
+    global _plan
+    # The undo record is opened before the plan is used up, so a busy answer keeps the plan, and
+    # so does a record that cannot be opened. Opening it settles an interrupted run before its
+    # files move again.
+    with _undo_record(JOB_WAIT_SECONDS, _NOT_MOVED):
         if req.plan_id is not None:
             with _state_lock:
                 if _plan is None or _plan[0] != req.plan_id:
@@ -598,17 +767,9 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
             if not folder_replaced(folder, plan.folder_id):
                 check_destinations(config, folder)
         else:
-            table = compile_rules(config)
-            files, found, _, content, kept = _collect(folder, req.recursive, req.filters,
-                                                      req.move_unknown, config, table)
-            left_alone = found.summary()
-            plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy,
-                              found.left_alone, folder=folder, folder_id=found.folder_id,
-                              table=table, content=content, families=kept)
-            if req.dry_run:
-                return {**dry_run_result(plan), 'left_alone': left_alone}
+            plan, left_alone = _plan_in_one_step(req, folder, job)
         try:
-            result = execute_plan(plan, journal_dir=_runs_dir(), folder=folder)
+            result = execute_plan(plan, journal_dir=_runs_dir(), folder=folder, job=job)
         except OSError as e:
             raise ApiError(500, 'journal_write_failed', f"{_NOT_MOVED}: {e}",
                            cause=_write_cause(e))
@@ -619,8 +780,10 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
 @app.get("/api/undo")
 def undo_status() -> dict[str, Any]:
     """What Undo would do now. The UI asks on load and after every run."""
+    if _jobs.kind() in ('organize', 'undo'):
+        return {"busy": True, "run": None}  # that job has the undo record until it ends
     try:
-        with _job_slot(STATUS_WAIT_SECONDS, _NOT_CHECKED) as runs:
+        with _undo_record(STATUS_WAIT_SECONDS, _NOT_CHECKED) as runs:
             run = journal.newest_undoable(runs)
     except journal.Busy:
         return {"busy": True, "run": None}
@@ -634,21 +797,23 @@ def undo_status() -> dict[str, Any]:
 
 @app.post("/api/undo")
 def undo(req: UndoRequest | None = None) -> dict[str, Any]:
-    with _job_slot(JOB_WAIT_SECONDS, _NOT_PUT_BACK) as runs:
+    with _jobs.run('undo') as job, _undo_record(JOB_WAIT_SECONDS, _NOT_PUT_BACK) as runs:
         run = journal.newest_undoable(runs)
         if run is None:
-            return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [], "remaining": 0}
+            return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [],
+                    "remaining": 0, "stopped": False}
         if req and req.run_id and req.run_id != run.id:
             raise ApiError(409, 'newer_run',
                            "Another run is now the latest one. Check it and press Undo again.")
-        return undo_run(run)
+        return undo_run(run, job)
 
 
 @app.post("/api/duplicates")
 def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
     folder = _validate_folder(req.folder)
-    found = scanner.scan_folder(folder, req.recursive)
-    return {**duplicates.detect_duplicates(found.files), "left_alone": found.summary()}
+    with _jobs.run('duplicates') as job:
+        found = scanner.scan_folder(folder, req.recursive, job=job)
+        return {**duplicates.detect_duplicates(found.files, job), "left_alone": found.summary()}
 
 
 @app.post("/api/categories")
@@ -689,7 +854,10 @@ def delete_category(name: str) -> dict[str, Any]:
 
 @app.post("/api/export-log")
 def export_log(req: ExportLogRequest) -> dict[str, str]:
-    with _job_slot(JOB_WAIT_SECONDS, _NOT_EXPORTED) as runs:
+    running = _jobs.kind()
+    if running in ('organize', 'undo'):
+        raise JobBusy(running)  # that job has the undo record until it ends
+    with _undo_record(JOB_WAIT_SECONDS, _NOT_EXPORTED) as runs:
         log_data = next((rows for rows in map(journal.log_rows, runs) if rows), None)
     if not log_data:
         raise ApiError(400, 'nothing_to_export', "No log data to export")
@@ -716,10 +884,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=19542)
     parser.add_argument("--config-dir", type=str, default=None)
+    parser.add_argument("--dev", action="store_true",
+                        help=f"let any program on this computer call the API when {TOKEN_VARIABLE} "
+                             "is not set. A backend run from the source does so without this")
     args = parser.parse_args()
     if getattr(sys, 'frozen', False) and not args.config_dir:
         # Without it, settings would be written inside the program folder.
         parser.error("--config-dir is required in the packaged backend")
+    if _token is None:
+        if getattr(sys, 'frozen', False) and not args.dev:
+            parser.error(f"{TOKEN_VARIABLE} is required in the packaged backend")
+        _development = True
+        print(f"Development mode: {TOKEN_VARIABLE} is not set, so any program on this computer "
+              "can call the API.", file=sys.stderr, flush=True)
     if args.config_dir:
         CONFIG_DIR = os.path.abspath(args.config_dir)
         os.makedirs(CONFIG_DIR, exist_ok=True)

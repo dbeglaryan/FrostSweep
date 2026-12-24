@@ -76,7 +76,7 @@ Set `FROSTSWEEP_PYTHON` to the full path of an interpreter if `python` (`python3
 
 Port 5173 must be free. If another project uses it, the command stops and says so.
 
-To work in a browser instead, run `npm run dev:backend` and `npm run dev:frontend` in two terminals and open `http://localhost:5173`.
+To work in a browser instead, run `npm run dev:backend` and `npm run dev:frontend` in two terminals and open `http://localhost:5173`. The backend then runs in development mode, because nobody gave it a secret: any program on this computer can call it while it runs (see [Who may call](#who-may-call)). It prints a line that says so.
 
 ### Where settings are stored
 
@@ -129,7 +129,7 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 - **Frontend**: React + TypeScript + Tailwind CSS, built with Vite
 - **Backend**: Python FastAPI serving a local REST API on localhost
 - **Desktop**: Electron wraps the frontend and spawns the Python backend
-- **Communication**: JSON over HTTP between React and Python
+- **Communication**: JSON over HTTP between React and Python, only for a caller that has the secret of this start
 
 ## API Reference
 
@@ -149,6 +149,50 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | DELETE | `/api/categories/{name}` | Remove a category |
 | POST | `/api/export-log` | Export operation log to CSV |
 | GET | `/api/recent-folders` | Get recently used folders |
+| GET | `/api/job` | The job that is running now, and how far it is |
+| POST | `/api/job/cancel` | Stop that job |
+
+### Who may call
+
+Every call except `/api/health` must send the backend's secret in the header `X-FrostSweep-Token`, or it gets 401 `wrong_token`. The secret comes from whoever starts the backend, in the environment variable `FROSTSWEEP_TOKEN`: the desktop shell makes a new one for each start and gives it to its own page. The backend takes it out of its environment at once, compares it in constant time, and never writes it to a log, a file, an address or a reply. To call the API from a script, start a backend of your own and choose the secret:
+
+```bash
+FROSTSWEEP_TOKEN="choose something long" python backend/main.py --port 19600 --config-dir ./my-settings
+```
+
+Two more things are checked first, for `/api/health` too:
+
+- The `Host` header must be `127.0.0.1` or `localhost`, with or without a port, or the call gets 403 `wrong_host`. A web page can point its own name at this computer after it has loaded, and its calls still carry that name.
+- A browser says in `Origin` which page is calling. It must be the app's own page, or the call gets 403 `wrong_origin`. A backend run from the source also takes the page server's address, `http://localhost:5173`.
+
+Without `FROSTSWEEP_TOKEN`, a backend run from the source starts in development mode: it checks `Host` and `Origin` but asks for no secret, so that the page works in a plain browser. The packaged backend does not start without it, unless it is started with `--dev`, which turns the same mode on. A secret that is set is always asked for. The backend never redirects: `/api/config/`, with a slash too many, is a 404.
+
+### Jobs
+
+Making a plan, moving files, putting them back and looking for copies are jobs, and the backend does one at a time. A second one gets 409 `busy` at once, and `detail` says what is running. A plan is not used up by that. Settings, recent folders, `/api/health`, `/api/job` and `GET /api/undo` answer at once while a job runs. `GET /api/undo` then says `"busy": true` while files move or go back, and the export gives 409 `busy`.
+
+One job makes way for another: a new `/api/preview` (or a dry run) stops an older one that is still being made, because only the newest choice matters. The older request gets 409 `stopped`, and so does any other that waited in between. Another FrostSweep that uses the same settings folder still counts too: when it moves files, a run or an Undo here waits up to 2 seconds and then gives 409 `busy`.
+
+`GET /api/job` says how far the job is:
+
+```json
+{"running": true, "id": "5f0c...", "kind": "organize", "current": 312, "total": 2847,
+ "file": "C:\\Users\\me\\Downloads\\report.pdf", "cancelled": false}
+```
+
+- `kind` is `preview` (also for a dry run), `organize`, `undo` or `duplicates`.
+- `current` is the number of the file the job has come to, counted from 1, so `current` - 1 are done with: moved, or left with a reason. `total` is how many there are, or `null` while that is not known. Both are counts of files, never estimates.
+- While a folder is looked through, for a plan, a run in one step or a search for copies, `total` is `null` and `current` is how many files were looked at so far. Files in folders kept whole are not looked at. A plan keeps that count while it works out where the files go. A run in one step then starts to count again, with the files it moves.
+- For `duplicates`, `total` is the number of files that must be read, because another file has the same size. One that is read twice counts once.
+- `file` is the full path of the file the job is at: of a file that moves, the path it moves from, as `source` in the plan, and of one that goes back, the path it goes back to.
+- `cancelled` is `true` once the job was told to stop and has not ended yet.
+- When nothing runs, `running` and `cancelled` are `false`, `current` is 0 and the others are `null`.
+
+`POST /api/job/cancel` with `{"id": "..."}` tells that job to stop, and returns `{"cancelled": true}`. When that job has ended already, it returns `false` and does nothing, so a Stop that comes late never stops the next job.
+
+- **Moving** stops after the file on its way, also when that file is copied to another drive: its original is removed only after the copy is complete and checked. Files kept together are never split: the set is finished, or put back if it cannot be. The reply is that of any run, with `stopped` `true`, and the files the run did not come to are in `skipped` with the code `stopped`. Undo puts back what moved, and the record of the run never says that the others moved. `stopped` is `false` when Stop came too late to leave a file behind.
+- **Putting back** stops the same way. Its reply has `stopped` too, `remaining` is how many files are still to go back, and the next Undo carries on with them.
+- **Making a plan** and **looking for copies** stop at once, in the middle of reading a file too. They have no result then: the request gets 409 `stopped`. The plan made before stays the newest one and can still run. A run in one step that is stopped while it still makes its plan answers the same way, and has moved nothing.
 
 `/api/preview` returns a plan: `plan_id`, `folder`, `total`, `total_size_bytes`, `filtered_out` (files the filters left out, not counting a file that moves with the file it is kept together with), `staying_size`, `leaving_sync`, `sync_warning` and `synced` (see [Synced folders](#synced-folders)), `items` and `skipped`. Each item has `source`, `target`, `category`, `size` and `renamed`, and says how its category was found, for the notes a plan can show: `how`, `suffix`, `subfolder`, `folder_renamed`, `compound`, `detected_type`, `detected_kind` and `name_type` (see [How a file finds its category](#how-a-file-finds-its-category)). Its `cross_drive` names the drive the file goes to when that is another drive than its own, and is `null` otherwise (see [Moves to another drive](#moves-to-another-drive)). Its `unit` names the files it is kept together with, such as a photo and its Live Photo video, and is `null` for a file on its own (see [Files kept together](#files-kept-together)). Its `leaves_sync` names the service, such as `OneDrive`, when the move takes the file out of a folder that service keeps in sync, and is `null` otherwise. Where a file was downloaded from is not in the plan: `/api/origins` gives it for the rows a client asks about (see [Where a download came from](#where-a-download-came-from)). Each skipped row has `source`, `reason`, `match` and `code`: `match` names the identical copy on a row with the code `identical` and is `null` on every other row of the plan, and `code` says why in a word, as listed below. What the scan left alone is in `skipped` too, and a folder kept whole is one row. On Windows, a file or folder whose name Windows reads as another name is a row "Name Windows cannot use" (code `reserved_name`), and `left_alone` counts it as `reserved name`. A file is a row "A folder on its way is now a link" (`link_on_the_way`) when a folder inside the folder being sorted, on the way to the file, was swapped for a link after the scan, and every file is a row "The folder being sorted was replaced" (`folder_replaced`) when that folder itself was. If the categories change while the plan is being made, it gives 409 and no plan is kept. `staying_size` says how big the files are that the plan leaves where they are, in `skipped` or left out by the filters: `bytes`, their size together, `files`, how many files that counts, `folders_not_measured`, the folders that are one row, such as a project kept whole, whose files are not in `bytes`, and `files_not_measured`, files whose size the scan could not read. `total_size_bytes` and `staying_size.bytes` together are the size of the folder's files, apart from those folders and, in a run on one folder, its subfolders. The sizes are the ones the scan saw, so nothing is read for them: a cloud-only file counts with its full size, and a link with its own, not that of what it leads to. Older versions answered with a `preview` list of `current_path`, `destination_path` and `duplicate`, so a script that reads this answer must change.
 
@@ -201,6 +245,7 @@ Every row of `skipped` also has `code`, after `match`: why the file or folder st
 | `changed` | It changed after the plan was made. Only in the result of a run |
 | `gone` | It is no longer there. Only in the result of a run |
 | `name_taken` | Its new name was taken after the plan was made. `match` names the taken path. Only in the result of a run |
+| `stopped` | The run was stopped before it came to this file. Only in the result of a run |
 | `put_back` | It moved, then went back, because a file kept together with it could not move, which `reason` names. `match` names where it went back to when its own name was taken in the meantime, and is `null` otherwise. Only in the result of a run |
 | `left_alone` | Left alone for a reason this version has no code of its own for |
 
@@ -349,7 +394,11 @@ Every error reply has `detail` and `code`. `detail` is the same text as before: 
 | 400 | `unknown_category` | `leave_categories` names a category there is not |
 | 400 | `catch_all_category` | `other_files` cannot be deleted |
 | 400 | `plan_with_dry_run` | `plan_id` and `dry_run` were sent together |
-| 409 | `busy` | A run, an Undo or an export is under way |
+| 401 | `wrong_token` | The call has no secret in `X-FrostSweep-Token`, or not this backend's. See [Who may call](#who-may-call) |
+| 403 | `wrong_host` | The `Host` header is not `127.0.0.1` or `localhost` |
+| 403 | `wrong_origin` | A web page that is not the app's own made the call |
+| 409 | `busy` | Another job is running, and `detail` says which, or another FrostSweep with the same settings folder is moving files. See [Jobs](#jobs) |
+| 409 | `stopped` | A plan, a dry run or a search for copies was stopped, or made way for a newer plan. Nothing was moved |
 | 409 | `plan_out_of_date` | The plan is not the newest, has run already, or the categories changed after it was made |
 | 409 | `categories_changed` | The categories changed while the plan was being made. No plan is kept |
 | 409 | `newer_run` | Undo was asked for a run that is no longer the latest |

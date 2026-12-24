@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import families, safety
 from .config import ConfigDict
+from .jobs import UNWATCHED, Watch
 
 if TYPE_CHECKING:
     # rules imports file_ext from here, so at run time it is imported inside the functions.
@@ -95,7 +96,8 @@ def _reason(e: Exception) -> str:
     return strerror or str(e)
 
 
-def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = False) -> FolderScan:
+def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = False,
+                job: Watch = UNWATCHED) -> FolderScan:
     """List the files FrostSweep may move. The folder name is always taken literally.
 
     Never follows a link. Even looking at a link's target can make Windows contact the computer
@@ -104,7 +106,8 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
     A saved web page and its '<name>_files' folder are left alone together: the page is not
     returned, and the folder is not entered. keep_listings keeps the names of each folder
     listed, for finding the files that belong together (FolderScan.listings), and the sizes of
-    the files in it (FolderScan.sizes).
+    the files in it (FolderScan.sizes). job hears how many files were looked at so far, and can
+    stop the walk between two entries, by jobs.Stopped.
     """
     result = FolderScan()
     # The walk enters no link and checks that no folder on its way was swapped for one (below),
@@ -118,8 +121,10 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
     # folder above it, is swapped for a link after that, its path leads to another folder, and
     # that folder has another identity.
     stack: list[tuple[str, os.stat_result | None]] = [(folder, None)]
+    looked_at = 0  # entries that are no folder
     while stack:
         current, found_as = stack.pop()
+        job.check()
         try:
             before = os.lstat(current)
             if found_as is not None and _swapped(before, found_as):
@@ -148,11 +153,13 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
         subfolders: list[tuple[str, os.stat_result]] = []
         listing: list[tuple[str, bool]] = []
         for entry in entries:
+            job.check()
             try:
                 # On Windows this uses data the listing already returned, which is also
                 # the only place RECALL_ON_OPEN is reported. It describes a link itself.
                 st = entry.stat(follow_symlinks=False)
             except OSError as e:
+                looked_at += 1
                 here.skip(entry.path, 'unreadable', 'file', _reason(e))
                 if keep_listings:
                     listing.append((entry.name, False))
@@ -172,6 +179,9 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
                     here.skip(entry.path, 'link')
                 continue
             is_dir = stat.S_ISDIR(st.st_mode)
+            if not is_dir:
+                looked_at += 1
+                job.at(looked_at, None, entry.path)
             if safety.is_reserved_name(entry.name):
                 if recursive or not is_dir:
                     here.skip(entry.path, 'reserved name', 'folder' if is_dir else 'file')

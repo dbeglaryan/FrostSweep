@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from .jobs import UNWATCHED, Watch
 from .rules import compile_rules
 from .safety import file_stat, reserved_part
 
@@ -16,11 +17,12 @@ def apply_filters(
     before_date: str | None = None,
     ext_whitelist: list[str] | None = None,
     ext_blacklist: list[str] | None = None,
+    job: Watch = UNWATCHED,
 ) -> list[str]:
     """The files that pass every filter given. A file passes a list of types exactly when a
     category with just those types would take it, so the filters agree with the plan: '.log'
     keeps app.log.1, '.tar.gz' keeps backup.tar.gz and '*.pdf' keeps PDFs. A typed type
-    counts as one even if it is only digits, such as '.001'.
+    counts as one even if it is only digits, such as '.001'. job can stop it between two files.
     """
     # None means "no whitelist". An empty list means "nothing is allowed".
     keep = compile_rules({'keep': ext_whitelist}) if ext_whitelist is not None else None
@@ -31,6 +33,7 @@ def apply_filters(
 
     filtered: list[str] = []
     for f in files:
+        job.look(f)
         if keep is not None and keep.match(f).category != 'keep':
             continue
         if drop is not None and drop.match(f).category == 'drop':
