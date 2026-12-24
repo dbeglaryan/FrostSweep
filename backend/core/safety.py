@@ -224,12 +224,18 @@ def entry_id(st: os.stat_result) -> EntryId:
     return st.st_dev, st.st_ino, is_link(st), stat.S_ISDIR(st.st_mode)
 
 
-def file_stat(path: str) -> os.stat_result | None:
+def file_stat(path: str, *, strict: bool = False) -> os.stat_result | None:
     """The file's own metadata if it is still a regular file, else None. Never follows a link,
-    so a link that has taken a scanned file's place since the scan is not looked through."""
+    so a link that has taken a scanned file's place since the scan is not looked through.
+
+    strict=True raises the OSError of a path that cannot be looked at, or is gone, so that the
+    caller can tell the user. A link, or anything else that is not a plain file, is still None.
+    """
     try:
         st = os.lstat(path)
     except OSError:
+        if strict:
+            raise
         return None
     return st if stat.S_ISREG(st.st_mode) and not is_link(st) else None
 

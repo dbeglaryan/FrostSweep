@@ -243,14 +243,18 @@ def test_hidden_and_cloud_only_files_stay_and_are_not_read(client, tmp_path, mon
     set_attributes(put(src / 'desktop.ini'), 0x26)
     set_attributes(put(src / 'cloud.pdf'), 0x1020)
     put(src / 'local.pdf')
+    put(src / 'local2.pdf')  # Duplicates opens only files that share a size with another
     from core import duplicates
     read = []
-    real = duplicates.file_hash
-    monkeypatch.setattr(duplicates, 'file_hash', lambda p, *a: (read.append(p), real(p, *a))[1])
-    client.post('/api/duplicates', json={'folder': str(src)})
-    assert names(read, src) == ['local.pdf']
+    real = duplicates.os.open
+    with monkeypatch.context() as patch:
+        # Every open, so that a file of which only a part is read counts as read too.
+        patch.setattr(duplicates.os, 'open',
+                      lambda p, *a, **k: (read.append(p), real(p, *a, **k))[1])
+        client.post('/api/duplicates', json={'folder': str(src)})
+    assert names(read, src) == ['local.pdf', 'local2.pdf']
     result = organize(client, src)
-    assert names([m[0] for m in result['moves']], src) == ['local.pdf']
+    assert names([m[0] for m in result['moves']], src) == ['local.pdf', 'local2.pdf']
     assert result['left_alone']['counts'] == {'hidden': 1, 'cloud-only': 1}
 
 

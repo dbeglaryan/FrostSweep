@@ -277,7 +277,10 @@ Open **Duplicates** (Ctrl+3) and click **Look for copies** to list exact copies 
 content) and files with the same name. It looks in the folder chosen in Tidy. When none is chosen
 yet, **Choose folder…** in Duplicates chooses one. On Windows and macOS, names that differ only in
 capital letters are the same name, as they are to the system, and on macOS so are the two ways an
-accented letter can be stored. It only reports. It does not delete anything.
+accented letter can be stored. The sets whose extra copies use the most space come first, and
+empty files, or two names of one file such as a hard link, are never listed as copies. Only files
+that have the same size as another file are read, at first only their start and end, so even a
+folder of large videos is checked quickly. It only reports. It does not delete anything.
 
 ## When something goes wrong
 A notice at the top of the page says what happened and what to do, with at most one button, such
