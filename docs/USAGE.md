@@ -189,6 +189,37 @@ too, with a number.
 Files that are already in their folder stay where they are, as "Already in the right folder". This
 happens with **Include subfolders** when a rule's folder is inside the chosen folder.
 
+### Files kept together
+Some files only make sense beside another one, so FrostSweep keeps them together:
+
+- a photo and the short video of its Live Photo, such as `IMG_0001.HEIC` with `IMG_0001.MOV`;
+- a film and its subtitles, such as `movie.mkv` with `movie.srt` and `movie.en.forced.srt`;
+- a photo and its RAW copy, such as `DSC_1.JPG` with `DSC_1.NEF`, or one photo saved as JPG and
+  as HEIC;
+- a photo or video and the file of its edits, such as `IMG_1.AAE` or `P1.CR2.xmp`;
+- a disc image or an album and its cue sheet, such as `game.bin` with `game.cue`.
+
+They must be in one folder and share a name, apart from the type and, for subtitles, a language
+or a mark such as `.en` or `.forced`. Capital letters do not keep them apart, nor does the way an
+accented letter is stored. The first file of each set, such as the photo or the film, finds its
+category as usual, and the others go into the same folder, whatever their own type: a Live
+Photo's `.mov` goes to Images, not Video, and the plan lists it under Images. They keep their
+names, and when one name is taken they all get the same number, so `movie_1.mkv` keeps
+`movie_1.en.srt`. A disc and its cue sheet keep their own names, because the sheet names the disc
+inside it: when one name is taken, both stay.
+
+A set moves whole or not at all. When one of its files stays, for example because it is still
+downloading, all of them stay, and the plan says which file kept them. The filters judge a set by
+its first file: subtitles smaller than the size you set, or of a type you switched off after the
+scan, still go with their film, and when the film is left out, its subtitles stay too. A type you
+list under **Never these extensions** never moves, not even with its set, so then the whole set
+stays. If a file of a set cannot move during the run, the files that already moved go back. One
+that cannot go back stays where it moved, the result says so, and Undo can still bring it back.
+Undo puts every file back under its own name.
+
+A `.mov` beside a photo of the same name is a Live Photo only while it is at most 20 MB and has
+no subtitles. A bigger one is a film, and goes to Video on its own.
+
 ### What FrostSweep leaves alone
 **Look through**, **Review the plan** and **Look for copies** all leave these alone:
 
@@ -214,6 +245,9 @@ happens with **Include subfolders** when a rule's folder is inside the chosen fo
   FrostSweep does not open them.
 - **System, program and app data folders** inside the folder you chose.
 - **Folders that cannot be read.**
+- **Saved web pages.** A page saved with its folder, such as `page.html` beside `page_files`,
+  stays where it is, and so does the folder, whole: the page cannot show without it. If the
+  folder you chose is such a folder, nothing in it moves. A folder inside it is sorted as usual.
 
 A plan also leaves files that fit no rule, unless you chose **Move them to a folder called Other**.
 The summary counts them among the files that stay.

@@ -179,11 +179,16 @@ Every row of `skipped` also has `code`, after `match`: why the file or folder st
 | `no_destination` | Its category has no destination folder |
 | `destination_unusable` | Its destination folder cannot be used |
 | `not_planned` | Something about this file stopped its plan. The other files are planned |
+| `family` | It is kept together with a file that is not moving, which `reason` names. See [Files kept together](#files-kept-together) |
+| `family_no_name` | It and the files kept together with it stay: in their destination folder they cannot all get names with one number, or a cue sheet's own name is taken |
+| `saved_page` | A saved web page, kept beside its folder, which `reason` names |
+| `saved_page_folder` | The folder of a saved web page, kept whole beside the page, which `reason` names. Inside a folder being sorted that is such a folder, each of its files has this code |
 | `link_on_the_way` | A folder on its way is now a link |
 | `folder_replaced` | Something else now stands where the folder being sorted stood |
 | `changed` | It changed after the plan was made. Only in the result of a run |
 | `gone` | It is no longer there. Only in the result of a run |
 | `name_taken` | Its new name was taken after the plan was made. `match` names the taken path. Only in the result of a run |
+| `put_back` | It moved, then went back, because a file kept together with it could not move, which `reason` names. `match` names where it went back to when its own name was taken in the meantime, and is `null` otherwise. Only in the result of a run |
 | `left_alone` | Left alone for a reason this version has no code of its own for |
 
 ### How a file finds its category
@@ -209,6 +214,7 @@ Each item of a plan says which rule found its category:
 | `content` | rule 6: the file's first bytes, which show a type a category lists. `detected_type` names it |
 | `unlisted` | nothing: no category lists its type, so it goes to Other Files |
 | `no_type` | nothing: it has no type, so it goes to Other Files, `UNKNOWN` |
+| `family` | the file it is kept together with: it goes with the file that leads, into that file's category and folder, whatever its own type says. `suffix` is its own type |
 
 `suffix` is the extension that decided, in lower case, with its dot, and `''` for `no_type`. For `content` it is the type the first bytes showed. `subfolder` is, for Other Files, the folder for the file's type inside the Other Files folder, such as `PSD` or `UNKNOWN`, and `''` for every other category. That folder is made safe on every system, and `folder_renamed` is `true` when it needed a safer name than the type: `.aux` files go in `AUX_`, because Windows reads `AUX` as a device, characters Windows refuses or nobody sees become `_`, and a type longer than 32 characters is cut. `compound` is the two-part type read as one, for the note "Recognised as one archive (.tar.gz)": the listed type for `compound`, such as `.tar.gz`, the file's own `.tar` and packer for `tar`, such as `.tar.lz4`, and either of them before a number for `numbered`, such as `.tar.gz` for `backup.tar.gz.001`. It is `null` for every other match, and for `content` too: the first bytes of `backup` show gzip, and nothing reads further to see a tar inside.
 
@@ -226,6 +232,35 @@ A name such as `invoice`, `download.php` or `Invoice No. 45` says nothing about 
 ### Moves to another drive
 
 `cross_drive` is set when a file's destination is on another drive than the file itself. Such a move cannot rename the file: it copies it, checks the copy, then removes the original. It names where the destination's drive starts, for the note "Copied to drive D:, checked, then removed here": `D:` for a whole drive on Windows, `\\server\share` for a network share, or the folder the drive is mounted at, such as `/Volumes/Backup` or `/media/usb`. It is `null` when the destination is on the file's own drive, and when the plan cannot tell: the plan compares the drive of the file with the drive of the nearest folder of the destination that exists, never looks through a link to do so, and makes no claim when that folder is a link. The move itself does not depend on it: it finds out from the system, as before.
+
+### Files kept together
+
+Some files only make sense beside another file, so a plan keeps them together: they go to one folder and move together or not at all. Each item of such a set has `unit`, three fields:
+
+- `family`: the `source` of the file that leads the set. It is the same on every item of the set, and the items of a set come one after the other in `items`, the one that leads first.
+- `role`: `leader` for the file that leads, `follower` for a file that goes with it.
+- `kind`: what the set is, for the note "Live Photo, kept together".
+
+| `kind` | The file that leads, and the files that go with it |
+|--------|----------------------------------------------------|
+| `live_photo` | A photo and the short `.mov` of its Live Photo, with any `.aae` or `.xmp` |
+| `film_with_subtitles` | A video and its subtitles, such as `movie.en.srt` beside `movie.mkv` |
+| `photo_with_raw` | A photo and its RAW copy, such as `DSC_1.JPG` with `DSC_1.NEF` |
+| `photo_in_two_formats` | One photo saved twice, such as `IMG_4.JPG` with `IMG_4.HEIC` |
+| `disc_with_cue_sheet` | A disc image or an album file and its cue sheet, such as `game.bin` with `game.cue` |
+| `subtitle_pair` | The `.idx` and `.sub` of one subtitle, with no video |
+| `photo_with_edits` | A photo and the `.aae` or `.xmp` file of its edits |
+| `video_with_edits` | A video and the `.aae` or `.xmp` file of its edits |
+
+Files belong together when they are in one folder and their names are the same but for the type, and for subtitles a language or a mark such as `.en` or `.forced`. Capital letters and how an accent is stored do not count. A plan finds them from the names the scan listed, opens no file and follows no link. The one other look is an lstat of a `.mov` beside a photo, for its size: a `.mov` of more than 20 MB, or one with subtitles, is a film, not the video of a Live Photo, and is planned on its own.
+
+- **Where they go.** The file that leads finds its category as any file does. The files that go with it go into the same folder (`how` `family`), keep their own names and types, and are given new names together: when one name is taken, all get the same number, so `movie_1.mkv` keeps `movie_1.en.srt`. A set with a cue sheet keeps its names, because the sheet names its disc inside it, so when one of them is taken the set stays, with `family_no_name`.
+- **All or none.** When one file of a set stays, all of them stay. The one that stays says why with its own code, and each of the others has `family`, with the file it is kept with in `reason`. When the file that leads is already in its folder, all of them have `in_place`. With `"Skip duplicates"` only the file that leads is compared: a set whose leader has an identical copy there stays, and one that goes there moves whole, renamed if a name is taken.
+- **Filters.** The filters and the rule for types that are in no category judge a set by the file that leads it. A file they leave out still moves with it, and is not counted in `filtered_out`, but never a type listed in `ext_blacklist`: then the whole set stays. When the file that leads is left out, the others stay.
+- **The run.** Just before a set moves, every file of it is checked again. When one of them cannot move, none moves. When one fails while others have moved, those go back to where they were, each with a `put_back` row, and the files not yet moved have `family`. One that cannot go back stays where it moved: it is counted in `total_moved` and `moves`, `errors` says so, and Undo can still put it back. Undo puts every file back under its own name, also after a set was renamed.
+- **Saved web pages.** A page saved with its folder, such as `page.html` beside `page_files` or `page.files`, stays where it is, with `saved_page`, and its folder stays whole: a run with subfolders lists it as one row with `saved_page_folder` and lists nothing inside it, and a run on one folder lists no folders. When the folder being sorted is itself the folder of a saved page, every file in it stays with `saved_page_folder`, also one of a type no category takes. Only then does a plan list the folder above the one being sorted, to find the page, so a folder inside a page's folder is sorted as any other. Moving a page with its folder needs folder moves in Undo, which this version does not have.
+
+`left_alone` counts these by `reason` as `family`, `saved web page` and `saved web page folder`, with the codes `family`, `saved_page` and `saved_page_folder`. A file that moves with the file it is kept together with is counted with the files that move, and nowhere else.
 
 ### Warnings about the categories
 

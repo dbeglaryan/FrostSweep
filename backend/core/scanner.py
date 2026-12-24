@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import safety
+from . import families, safety
 from .config import ConfigDict
 
 if TYPE_CHECKING:
@@ -21,7 +21,9 @@ MAX_LEFT_ALONE_ITEMS = 200
 
 # Order of the capped list. The walk meets hidden and linked folders first, often dozens of
 # them in a home folder, and they must not push the kept projects off the list.
-_REASON_ORDER = {'project': 0, 'app': 1, 'unreadable': 2, 'system': 3, 'link': 4, 'hidden': 5}
+# A saved web page's folder is kept whole too, as a project is.
+_REASON_ORDER = {'project': 0, 'app': 1, 'saved web page folder': 2, 'unreadable': 3,
+                 'system': 4, 'link': 5, 'hidden': 6}
 
 # The stable code of each reason, which scripts and the UI group by. The reasons stay as they
 # are, because they are the keys of the summary's counts, which scripts already read. 'system'
@@ -31,6 +33,10 @@ REASON_CODES = {
     'hidden': 'hidden', 'unfinished': 'unfinished', 'cloud-only': 'cloud_only',
     'unreadable': 'unreadable', 'special': 'special', 'reserved name': 'reserved_name',
     'unknown type': 'no_rule',
+    # Files that belong together (families): one kept with a file that is not moving, a
+    # saved web page, and the folder of one or a file inside it.
+    'family': 'family', 'saved web page': 'saved_page',
+    'saved web page folder': 'saved_page_folder',
 }
 
 
@@ -48,6 +54,9 @@ class FolderScan:
     # What the chosen folder was when it was listed (safety.entry_id), so that a later step can
     # tell whether something else has taken its place since. None if it was not listed.
     folder_id: safety.EntryId | None = None
+    # With keep_listings: (name, is a folder) of every entry of each folder whose files count,
+    # by families.path_key, so finding families reads no folder a second time.
+    listings: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
 
     def skip(self, path: str, reason: str, kind: str = 'file', detail: str = '',
              code: str = '') -> None:
@@ -72,11 +81,15 @@ def _reason(e: Exception) -> str:
     return strerror or str(e)
 
 
-def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
+def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = False) -> FolderScan:
     """List the files FrostSweep may move. The folder name is always taken literally.
 
     Never follows a link. Even looking at a link's target can make Windows contact the computer
     it names, and send the user's sign-in there, or hang on a dead network mount.
+
+    A saved web page and its '<name>_files' folder are left alone together: the page is not
+    returned, and the folder is not entered. keep_listings keeps the names of each folder
+    listed, for finding the files that belong together (FolderScan.listings).
     """
     result = FolderScan()
     # The walk enters no link and checks that no folder on its way was swapped for one (below),
@@ -114,9 +127,11 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
             continue
 
         siblings = frozenset(n.lower() for n in names)
+        pages, page_folders = _saved_pages(entries)
         # What this listing finds counts only if the folder is still itself after the listing.
         here = FolderScan()
         subfolders: list[tuple[str, os.stat_result]] = []
+        listing: list[tuple[str, bool]] = []
         for entry in entries:
             try:
                 # On Windows this uses data the listing already returned, which is also
@@ -124,7 +139,11 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
                 st = entry.stat(follow_symlinks=False)
             except OSError as e:
                 here.skip(entry.path, 'unreadable', 'file', _reason(e))
+                if keep_listings:
+                    listing.append((entry.name, False))
                 continue
+            if keep_listings:
+                listing.append((entry.name, families.counts_as_folder(st)))
             if safety.is_link(st):
                 # Folder or file is read from the link itself, never from its target.
                 # Folder links count only in a walk of subfolders, like other folders.
@@ -157,6 +176,12 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
                     if protected:
                         here.skip(entry.path, 'system', 'folder')
                         continue
+                    if entry.name in page_folders:
+                        # Kept whole beside its page, which needs it to show. Not entered, so
+                        # nothing inside is listed or counted.
+                        here.skip(entry.path, 'saved web page folder', 'folder',
+                                  page_folders[entry.name])
+                        continue
                     try:
                         # Its identity, for the check before it is listed. A Windows listing
                         # carries no file id.
@@ -174,6 +199,10 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
                     # A system file still counts as hidden, as it always has, with its own code.
                     system = reason == 'hidden' and safety.is_system_file(st)
                     here.skip(entry.path, reason, code='system' if system else '')
+                elif entry.name in pages:
+                    # After the reasons above, so a hidden, unfinished or cloud-only page keeps
+                    # its own. The page stays with its folder, which it needs to show.
+                    here.skip(entry.path, 'saved web page', 'file', pages[entry.name])
                 else:
                     here.files.append(entry.path)
         try:
@@ -190,6 +219,8 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
             result.folder_id = safety.entry_id(before)  # the chosen folder, as it was listed
         result.files += here.files
         result.left_alone += here.left_alone
+        if keep_listings:
+            result.listings[families.path_key(current)] = listing
         stack.extend(reversed(subfolders))
     return result
 
@@ -197,6 +228,32 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
 def _swapped(now: os.stat_result, then: os.stat_result) -> bool:
     """now is another entry than then: another folder, or a link that took its place."""
     return safety.entry_id(now) != safety.entry_id(then)
+
+
+def _saved_pages(entries: list[os.DirEntry[str]]) -> tuple[dict[str, str], dict[str, str]]:
+    """The saved web pages of one listing: {page name: its folder's name} and {folder name:
+    its page's name}. By names, and an lstat of an entry only if it is named like a page's
+    folder ('page_files'), to see that it is a folder: in nearly every folder none is."""
+    named = [e for e in entries if families.named_like_page_folder(e.name)]
+    folders = [e.name for e in named if _is_folder(e)]
+    if not folders:
+        return {}, {}
+    # Only a file can be a page, as the plan's families see it: not a folder named 'x.html'.
+    files = [e.name for e in entries if families.is_web_page(e.name) and not _is_folder(e)]
+    pages: dict[str, str] = {}
+    kept: dict[str, str] = {}
+    for page, folder in families.saved_pages(files, folders):
+        pages.setdefault(page, folder)  # 'page_files' before 'page.files', as they sort
+        kept.setdefault(folder, page)
+    return pages, kept
+
+
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    """By the entry's own lstat, never through a link (families.counts_as_folder)."""
+    try:
+        return families.counts_as_folder(entry.stat(follow_symlinks=False))
+    except OSError:
+        return False
 
 
 def iter_files(folder: str, recursive: bool = False) -> list[str]:

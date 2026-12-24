@@ -6,13 +6,14 @@ import logging
 import os
 import stat
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any, Callable, Literal, NamedTuple
 
-from . import duplicates, journal, safety, sniff
+from . import duplicates, families, journal, safety, sniff
 from .config import ConfigDict, destination_problems, link_problem
+from .families import CUE, TWINS, Families, family_kind
 from .mover import (
     PART_PREFIX, explain, real_location, refuse_reserved, remove_empty_dirs, safe_move,
 )
@@ -39,6 +40,13 @@ NAME_TAKEN = "Its new name was taken after the plan was made"
 # Something was put in place of a folder after the scan or the plan looked at it.
 LINK_ON_THE_WAY = "A folder on its way is now a link"
 FOLDER_REPLACED = "The folder being sorted was replaced"
+# Files kept together (families) share one suffix in a new name, so they still go together
+# after the move. These say why such files stay, all of them, with the code 'family_no_name'.
+NO_FREE_NAMES = "No free name for all the files kept together with it"
+CUE_NAME_TAKEN = "Its name is taken there, and a cue sheet finds its disc only under its own name"
+TWIN_NAMES = "Two of the files kept together with it differ only in capital letters or accents"
+# A file of a family that moved, while another of its files could not, goes back.
+PUT_BACK = "Moved, then put back, because a file kept together with it could not move"
 
 # The sentence of each row that always reads the same, by the row's code. The sentence is for
 # people and may be reworded; scripts and the UI tell rows apart by the code, which stays.
@@ -66,6 +74,9 @@ _LEFT_ALONE = {
     'special': "Special file",
     'reserved name': "Name Windows cannot use",
     'unknown type': "Type in no category",
+    'family': "Kept with a file it belongs with",
+    'saved web page': "Saved web page, kept together with its folder",
+    'saved web page folder': "Part of a saved web page, kept together with it",
 }
 
 
@@ -112,6 +123,15 @@ def _free_path(folder: str, base: str, taken: dict[str, int]) -> str:
 
 
 @dataclass(frozen=True)
+class Unit:
+    """The files of a plan that are kept together, such as a photo and its video: they go to
+    one folder under names with one suffix, and the run moves all of them or none."""
+    family: str  # the source of the file that leads, the same on each item of the family
+    role: Literal['leader', 'follower']  # the file that leads, or one that moves with it
+    kind: str  # what the family is: one of families.KINDS, such as 'live_photo'
+
+
+@dataclass(frozen=True)
 class PlanItem:
     source: str
     target: str
@@ -120,8 +140,9 @@ class PlanItem:
     mtime_ns: int
     renamed: bool  # the file's own name was taken there, so it gets a number
     # How the rule table matched the file (rules.Match), for the notes the plan shows. The
-    # defaults suit a file matched by its plain extension.
-    how: How = 'extension'
+    # defaults suit a file matched by its plain extension. 'family': it goes with the file
+    # that leads its family, in that file's category and folder, whatever its own type says.
+    how: How | Literal['family'] = 'extension'
     suffix: str = ''
     subfolder: str = ''
     folder_renamed: bool = False
@@ -131,6 +152,9 @@ class PlanItem:
     # Where the drive of the target starts, 'D:' or '/Volumes/Backup', when it is another drive
     # than the file's own: the move copies the file, checks the copy, then removes it here.
     cross_drive: str | None = None
+    # The family the file is kept together with, or None for a file on its own. A family's
+    # items come one after the other in a plan, the leader first.
+    unit: Unit | None = None
 
 
 @dataclass(frozen=True)
@@ -371,6 +395,68 @@ def left_alone_rows(entries: Iterable[dict[str, str]]) -> list[PlanSkip]:
     return rows
 
 
+def plan_families(
+    files: list[str],
+    may_follow: Iterable[str] = (),
+    folder: str = "",
+    folder_id: safety.EntryId | None = None,
+    listings: Mapping[str, list[tuple[str, bool]]] | None = None,
+) -> Families:
+    """The files of one plan that are kept together (families.find_families), found once.
+
+    files are the files the plan may move, and may_follow the ones it left out that may still
+    move with the file they belong with. folder is the folder being sorted, and folder_id what
+    it was when the scan listed it. listings are the scan's own (FolderScan.listings): a folder
+    is looked up there and never read again, and one below folder that the scan did not list
+    counts as empty. Then the only folder read is the parent of folder, when folder is named
+    like the folder of a saved web page. Without listings, a folder below folder is read only
+    while the way to it is still as the scan saw it.
+    """
+    top = families.path_key(folder) if folder else None
+    ways: dict[str, str | None] = {}
+
+    def way_changed(path: str) -> bool:
+        if path not in ways:
+            ways[path] = _way_changed(folder, folder_id, path)
+        return ways[path] is not None
+
+    def list_dir(path: str) -> list[tuple[str, bool]]:
+        key = families.path_key(path)
+        if listings is not None and key in listings:
+            return listings[key]
+        if safety.reserved_part(path):
+            return []  # before scandir, which would list the folder Windows reads it as
+        if top is not None and families.within(key, top) and (
+                listings is not None or way_changed(os.path.abspath(path))):
+            return []  # the scan did not list it, or a link has taken a folder's place
+        return families.list_dir(path)
+
+    def size_of(path: str) -> int | None:
+        # Asked only about a .mov beside a still: one lstat, never through a link, and only
+        # while the way to it is as the scan saw it.
+        if safety.reserved_part(path) or way_changed(os.path.dirname(os.path.abspath(path))):
+            return None
+        st = safety.file_stat(path)
+        return None if st is None else st.st_size
+
+    return families.find_families(files, may_follow, root=folder or None, list_dir=list_dir,
+                                  size_of=size_of)
+
+
+def _kept_row(source: str, other: str) -> PlanSkip:
+    """The row of a file that stays because other, a file of its family, is not moving."""
+    return PlanSkip(source, f"{_LEFT_ALONE['family']} ({os.path.basename(other)})",
+                    code='family')
+
+
+class _Spot(NamedTuple):
+    """Where a file goes, before anything is handed out to it."""
+    match: Match
+    destination: str  # full path of the folder
+    dest: _Destination
+    same_size: list[str] | None  # files there of its size, when copies are left behind
+
+
 def build_plan(
     files: list[str],
     config: ConfigDict,
@@ -381,6 +467,7 @@ def build_plan(
     folder_id: safety.EntryId | None = None,
     table: RuleTable | None = None,
     content: ContentTypes | None = None,
+    families: Families | None = None,
 ) -> Plan:
     """Decide the fate of every file. Moves nothing.
 
@@ -397,6 +484,11 @@ def build_plan(
     table keeps the settings' order itself. content is the request's ContentTypes, made with
     table: with it, a file whose name gives no listed type is matched by its first bytes too.
     Without it, only names decide and no file is read.
+
+    families is what plan_families() found for these files. Each leader in files is planned
+    with its followers, which may be files it does not list: all go to the leader's folder,
+    under names with one suffix, or all stay. A follower in files is planned with its leader.
+    Without it, each file is planned on its own.
     """
     if folder_id is None and folder:
         folder_id = _entry_id(folder)
@@ -422,7 +514,9 @@ def build_plan(
             hashes[path] = duplicates.file_hash(path)
         return hashes[path]
 
-    def plan_one(fp: str, source: str) -> None:
+    def look(fp: str, source: str) -> os.stat_result | PlanSkip | None:
+        """The file's own lstat, or the row that keeps it where it is. None if it is gone, or
+        no longer the plain file the scan found."""
         parent = os.path.dirname(source)
         if parent not in ways:
             # Before any look at the file: through a link put in place of a folder the scan
@@ -430,27 +524,26 @@ def build_plan(
             ways[parent] = _way_changed(folder, folder_id, parent)
         way = ways[parent]
         if way:
-            skipped.append(PlanSkip(source, _SAYS[way], code=way))
-            return
+            return PlanSkip(source, _SAYS[way], code=way)
         try:
             st = os.lstat(fp)  # never through a link: one may have taken the file's place
         except FileNotFoundError:
-            return
+            return None
         except OSError as e:
-            why = f"Cannot be read: {e.strerror or e}"
-            skipped.append(PlanSkip(source, why, code='unreadable'))
-            return
+            return PlanSkip(source, f"Cannot be read: {e.strerror or e}", code='unreadable')
         if not stat.S_ISREG(st.st_mode) or safety.is_link(st):
-            return  # no longer the plain file the scan found
+            return None
         if os.path.basename(source).startswith(PART_PREFIX):
-            skipped.append(PlanSkip(source, _SAYS['scratch_copy'], code='scratch_copy'))
-            return
+            return PlanSkip(source, _SAYS['scratch_copy'], code='scratch_copy')
+        return st
+
+    def place(fp: str, source: str, st: os.stat_result) -> _Spot | PlanSkip:
+        """Where the file goes, or the row that keeps it where it is. Hands out nothing."""
         m = match_file(fp)  # reads the first bytes only if the name gives no listed type
         destination, category = m.destination, m.category
         if destination is None:
             why = f"Category '{category}' has no destination folder"
-            skipped.append(PlanSkip(source, why, code='no_destination'))
-            return
+            return PlanSkip(source, why, code='no_destination')
         # The plan shows where a file really goes, so it holds full paths only.
         destination = os.path.abspath(os.path.expanduser(destination))
         if destination not in link_checked:
@@ -467,19 +560,19 @@ def build_plan(
                 destinations[key] = _Destination(destination)
             except OSError as e:
                 why = f"Its destination folder cannot be used: {e.strerror or e}"
-                skipped.append(PlanSkip(source, why, code='destination_unusable'))
-                return
+                return PlanSkip(source, why, code='destination_unusable')
         dest = destinations[key]
 
         # Compared by device and file number, so case and links do not matter.
+        parent = os.path.dirname(source)
         if parent not in source_folders:
             source_folders[parent] = _folder_id(parent)
         if dest.folder_id is not None and dest.folder_id == source_folders[parent]:
-            skipped.append(PlanSkip(source, _SAYS['in_place'], code='in_place'))
-            return
+            return PlanSkip(source, _SAYS['in_place'], code='in_place')
 
         # Empty files are all equal, which says nothing, so they are never treated as copies.
         # A link is never a copy either: it may lead to the only real file.
+        same_size = None
         if dup_strategy == SKIP_IDENTICAL and st.st_size > 0 and not os.path.islink(source):
             same_size = dest.files_of_size(st.st_size)
             own = digest(source) if same_size else None
@@ -487,26 +580,153 @@ def build_plan(
             if match is not None:
                 # A copy this plan moves is named where it will be, which is where to look for it.
                 where = os.path.normpath(promised.get(match, match))
-                skipped.append(PlanSkip(source, _SAYS['identical'], where, code='identical'))
-                return
-            same_size.append(source)
+                return PlanSkip(source, _SAYS['identical'], where, code='identical')
+        return _Spot(m, destination, dest, same_size)
 
-        base = os.path.basename(source)
-        name = dest.reserve(base)
-        target = os.path.join(destination, name)
-        promised[source] = target
-        items.append(PlanItem(
-            source=source, target=target, category=category,
-            size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != base,
+    def item(fp: str, source: str, st: os.stat_result, spot: _Spot, name: str,
+             unit: Unit | None = None) -> PlanItem:
+        m = spot.match
+        return PlanItem(
+            source=source, target=os.path.join(spot.destination, name), category=m.category,
+            size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != os.path.basename(source),
             how=m.how, suffix=m.suffix, subfolder=m.subfolder,
             folder_renamed=m.folder_renamed, compound=two_part_type(fp, m),
             detected_type=m.suffix if m.how == 'content' else None,
             # The file's own lstat against the destination's: by device, which a move can
             # rename within and must copy across.
-            cross_drive=dest.other_drive(st.st_dev),
-        ))
+            cross_drive=spot.dest.other_drive(st.st_dev), unit=unit,
+        )
 
+    def follower(source: str, st: os.stat_result, spot: _Spot, name: str,
+                 unit: Unit) -> PlanItem:
+        """An item that goes with its leader: into its folder, whatever its own type says."""
+        m = spot.match
+        return PlanItem(
+            source=source, target=os.path.join(spot.destination, name), category=m.category,
+            size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != os.path.basename(source),
+            how='family', suffix=os.path.splitext(source)[1].lower(), subfolder=m.subfolder,
+            folder_renamed=m.folder_renamed,
+            cross_drive=spot.dest.other_drive(st.st_dev), unit=unit,
+        )
+
+    def promise(new: PlanItem, spot: _Spot) -> None:
+        if spot.same_size is not None:
+            spot.same_size.append(new.source)  # a copy of a later file may be this one
+        promised[new.source] = new.target
+        items.append(new)
+
+    def plan_one(fp: str, source: str) -> None:
+        st = look(fp, source)
+        if not isinstance(st, os.stat_result):
+            if st is not None:
+                skipped.append(st)
+            return
+        spot = place(fp, source, st)
+        if isinstance(spot, PlanSkip):
+            skipped.append(spot)
+            return
+        promise(item(fp, source, st, spot, spot.dest.reserve(os.path.basename(source))), spot)
+
+    def full(fp: str) -> str:
+        # Before abspath, which would act on the name Windows makes of an odd name: another
+        # file's. normpath keeps the name as it is.
+        if safety.reserved_part(fp):
+            return os.path.normpath(os.path.join(os.getcwd(), fp))
+        return os.path.abspath(fp)
+
+    def plan_family(lead: str, followers: list[str], kept: Families) -> None:
+        """Plan a leader and the files that go with it into its folder, or leave all of them
+        where they are, each with a row. Nothing is handed out until every one has a place."""
+        members = [lead, *followers]
+        try:
+            rows, made, spot = family_plan(lead, members, kept)
+        except DestinationError:
+            raise  # it stops the whole run, like a bad destination found before the loop
+        except Exception as e:  # one odd file must not stop the plan, nor split its family
+            logger.error(f"Error planning {lead}: {e}")
+            why = f"Could not be planned: {explain(e)}"
+            skipped.append(PlanSkip(full(lead), why, code='not_planned'))
+            skipped.extend(_kept_row(full(fp), lead) for fp in followers)
+            return
+        skipped.extend(rows)
+        if spot is not None:
+            for new in made:
+                spot.dest.taken.add(_name_key(os.path.basename(new.target)))
+                if dup_strategy == SKIP_IDENTICAL and new.size > 0:
+                    # Each by its own size: a copy of a later file may be any of them.
+                    spot.dest.files_of_size(new.size).append(new.source)
+                promised[new.source] = new.target
+                items.append(new)
+
+    def family_plan(
+        lead: str, members: list[str], kept: Families,
+    ) -> tuple[list[PlanSkip], list[PlanItem], _Spot | None]:
+        """The rows and items of one family, and where it goes. Changes nothing."""
+        looks: dict[str, os.stat_result | PlanSkip | None] = {}
+        for fp in members:
+            if safety.reserved_part(fp):
+                looks[fp] = PlanSkip(full(fp), _LEFT_ALONE['reserved name'], code='reserved_name')
+            else:
+                looks[fp] = look(fp, full(fp))
+
+        def stay(blocker: str, row: PlanSkip | None = None, same: bool = False) -> list[PlanSkip]:
+            # A member that is gone has no row, as no file that is gone has one.
+            rows: list[PlanSkip] = []
+            for fp in members:
+                found = looks[fp]
+                if isinstance(found, PlanSkip):
+                    rows.append(found)
+                elif found is None:
+                    continue
+                elif fp == blocker and row is not None:
+                    rows.append(row)
+                elif same:  # in its folder already, with the file it goes with
+                    rows.append(PlanSkip(full(fp), _SAYS['in_place'], code='in_place'))
+                else:
+                    rows.append(_kept_row(full(fp), blocker if fp == lead else lead))
+            return rows
+
+        lead_st = looks[lead]
+        if not isinstance(lead_st, os.stat_result):
+            return stay(lead), [], None  # its followers stay with it, also once it is gone
+        stuck = next((fp for fp in members if isinstance(looks[fp], PlanSkip)), None)
+        if stuck is not None:
+            return stay(stuck), [], None
+        source = full(lead)
+        spot = place(lead, source, lead_st)
+        if isinstance(spot, PlanSkip):
+            return stay(lead, spot, same=spot.code == 'in_place'), [], None
+        # A follower that is gone by now no longer holds its family back.
+        moving: list[tuple[str, os.stat_result]] = []
+        for fp in members[1:]:
+            found = looks[fp]
+            if isinstance(found, os.stat_result):
+                moving.append((fp, found))
+        if not moving:
+            return [], [item(lead, source, lead_st, spot, spot.dest.reserve(
+                os.path.basename(source)))], spot
+        group = [lead, *(fp for fp, _ in moving)]
+        taken = spot.dest.taken
+        names = kept.names(group, lambda n: _name_key(n) in taken)
+        if names is None:
+            why = kept.why_unnamed(group)
+            says = {TWINS: TWIN_NAMES, CUE: CUE_NAME_TAKEN}.get(why, NO_FREE_NAMES)
+            return [PlanSkip(full(fp), says, code='family_no_name') for fp in group], [], None
+        kind = family_kind(lead, group[1:])
+        made = [item(lead, source, lead_st, spot, names[lead], Unit(source, 'leader', kind))]
+        made += [follower(full(fp), st, spot, names[fp], Unit(source, 'follower', kind))
+                 for fp, st in moving]
+        return [], made, spot
+
+    # Each leader brings its followers, so a follower is planned with it and not on its own.
+    groups = families.groups() if families is not None else {}
+    carried = {f for followers in groups.values() for f in followers}
     for fp in files:
+        if fp in carried:
+            continue
+        if fp in groups and families is not None:
+            plan_family(fp, groups[fp], families)
+            continue
         if safety.reserved_part(fp):
             # Before abspath, lstat or open, which would each act on the name Windows makes of
             # this one: another file's. normpath keeps the name as it is.
@@ -556,6 +776,31 @@ def _make_folder(run: journal.Run, n: int, folder: str) -> None:
     os.makedirs(folder, exist_ok=True)
 
 
+def _units(items: list[PlanItem]) -> list[list[int]]:
+    """The indexes of items, by what moves together: the items of one family, which a plan
+    puts one after the other, or one item on its own."""
+    units: list[list[int]] = []
+    last: str | None = None
+    for n, item in enumerate(items):
+        family = item.unit.family if item.unit is not None else None
+        if family is not None and family == last:
+            units[-1].append(n)
+        else:
+            units.append([n])
+        last = family
+    return units
+
+
+def _stay_together(members: list[PlanItem], whys: list[str | None]) -> list[PlanSkip]:
+    """Rows for the items of a family that all stay because one or more of them cannot move.
+    whys holds the code of why each cannot, or None for one that could: it stays with them."""
+    blocker = next(item for item, why in zip(members, whys) if why)
+    leader = members[0]
+    return [_late_skip(item, why) if why
+            else _kept_row(item.source, (blocker if item is leader else leader).source)
+            for item, why in zip(members, whys)]
+
+
 def execute_plan(
     plan: Plan,
     progress_callback: ProgressCallback = None,
@@ -569,6 +814,9 @@ def execute_plan(
     itself was replaced. Raises DestinationError before anything moves if a destination now
     goes through such a link. With journal_dir, raises OSError before the first move if the
     undo record cannot be written.
+
+    The files of a family move together or not at all: when one of them no longer fits the
+    plan, all of them stay, and when one fails to move, the ones that moved are put back.
     """
     # The plan may have waited on screen while a link was put in place of a folder: of the
     # folder being sorted, of a destination or of a folder a file is in. Every look below such
@@ -590,74 +838,144 @@ def execute_plan(
     late: list[PlanSkip] = []
     todo: list[PlanItem] = []
     ways: dict[str, str | None] = {}
-    for item in plan.items:
+
+    def not_now(item: PlanItem) -> str | None:
         parent = os.path.dirname(item.source)
         if parent not in ways:
             ways[parent] = _way_changed(folder, plan.folder_id, parent)
-        way = ways[parent]
-        if way:
-            late.append(_late_skip(item, way))
-            continue
+        if ways[parent]:
+            return ways[parent]
         try:
-            why = _why_not_now(item) or ('name_taken' if os.path.lexists(item.target) else None)
+            return _why_not_now(item) or ('name_taken' if os.path.lexists(item.target) else None)
         except (OSError, ValueError):
-            why = None  # the move below tries it and reports why it failed
-        if why is None:
-            todo.append(item)
+            return None  # the move below tries it and reports why it failed
+
+    for unit in _units(plan.items):
+        members = [plan.items[n] for n in unit]
+        whys = [not_now(item) for item in members]
+        if any(whys):
+            late += _stay_together(members, whys)  # a file on its own says why it stays
         else:
-            late.append(_late_skip(item, why))
+            todo += members
     entries = [{'src': i.source, 'dst': i.target, 'category': i.category} for i in todo]
     run = journal.Run()
     run.items = {n: {'s': 'plan', **entry} for n, entry in enumerate(entries)}
     if journal_dir and entries:
         run = journal.start(journal_dir, folder, entries)
-    log_data: list[dict[str, Any]] = []
-    moves: list[tuple[str, str]] = []
+    moved: list[tuple[PlanItem, str]] = []  # with the time of the move
     errors: list[dict[str, str]] = []
-    total_size = 0
-    try:
-        for n, item in enumerate(todo):
-            base = os.path.basename(item.source)
-            if progress_callback:
-                progress_callback(n + 1, len(todo), base)
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            # Again just before this file moves, because a run can take minutes. Between this
-            # check and the move a swap is still possible, but only in that moment.
-            way = _way_changed(folder, plan.folder_id, os.path.dirname(item.source),
-                               os.path.dirname(item.target))
-            if way:
-                late.append(_late_skip(item, way))
-                # Without the target: the look for a scratch copy beside it would go through the
-                # link too. There is none, because this file never started to move.
-                run.finish(n, 'failed', sync=True)
-                continue
+
+    def tick(n: int) -> None:
+        if progress_callback:
+            progress_callback(n + 1, len(todo), os.path.basename(todo[n].source))
+
+    def move(n: int, item: PlanItem, now: str) -> bool:
+        """Move one item as planned. False if it stays, and then its row or error is listed."""
+        # Again just before this file moves, because a run can take minutes. Between this
+        # check and the move a swap is still possible, but only in that moment.
+        way = _way_changed(folder, plan.folder_id, os.path.dirname(item.source),
+                           os.path.dirname(item.target))
+        if way:
+            late.append(_late_skip(item, way))
+            # Without the target: the look for a scratch copy beside it would go through the
+            # link too. There is none, because this file never started to move.
+            run.finish(n, 'failed', sync=True)
+            return False
+        try:
+            why = _why_not_now(item)
+            if why is None:
+                _make_folder(run, n, os.path.dirname(item.target))
+                if os.path.lexists(item.target):
+                    why = 'name_taken'
+                else:
+                    try:
+                        safe_move(item.source, item.target, run.part(n, item.target),
+                                  lambda: run.mark(n, 'plan', sync=True, copied=True))
+                    except FileExistsError:
+                        why = 'name_taken'  # taken between the check and the move
+        except Exception as e:
+            logger.error(f"Error moving {item.source}: {e}")
+            errors.append({'file': os.path.basename(item.source), 'error': explain(e)})
+            run.finish(n, 'failed', item.target)
+            return False
+        if why is not None:
+            late.append(_late_skip(item, why))
+            # On disk at once: lost to a power cut, this line would leave the item planned,
+            # and recovery could take a file at its name for one the run moved.
+            run.finish(n, 'failed', item.target, sync=True)
+            return False
+        run.finish(n, 'moved', time=now)
+        return True
+
+    def check(item: PlanItem) -> str | None:
+        """Why the item cannot move now, as the move itself would find. None if it can."""
+        way = _way_changed(folder, plan.folder_id, os.path.dirname(item.source),
+                           os.path.dirname(item.target))
+        if way:
+            return way
+        try:
+            return _why_not_now(item) or ('name_taken' if os.path.lexists(item.target) else None)
+        except (OSError, ValueError):
+            return None  # the move tries it and reports why it failed
+
+    def put_back(n: int, item: PlanItem, failed: PlanItem, now: str) -> None:
+        """Move an item of a family back where it was, because failed could not move. One
+        that cannot go back stays moved, as Undo would leave it, and is listed in errors."""
+        back: str | None = None
+        why = _way_changed(folder, plan.folder_id, os.path.dirname(item.source),
+                           os.path.dirname(item.target))
+        if why:
+            why = _SAYS[why].lower()
+        else:
             try:
-                why = _why_not_now(item)
-                if why is None:
-                    _make_folder(run, n, os.path.dirname(item.target))
-                    if os.path.lexists(item.target):
-                        why = 'name_taken'
-                    else:
-                        try:
-                            safe_move(item.source, item.target, run.part(n, item.target),
-                                      lambda: run.mark(n, 'plan', sync=True, copied=True))
-                        except FileExistsError:
-                            why = 'name_taken'  # taken between the check and the move
+                back = _undo_item(run, n, item.source, item.target)
             except Exception as e:
-                logger.error(f"Error moving {item.source}: {e}")
-                errors.append({'file': base, 'error': explain(e)})
-                run.finish(n, 'failed', item.target)
-                continue
-            if why is not None:
-                late.append(_late_skip(item, why))
-                # On disk at once: lost to a power cut, this line would leave the item planned,
-                # and recovery could take a file at its name for one the run moved.
-                run.finish(n, 'failed', item.target, sync=True)
-                continue
-            run.finish(n, 'moved', time=now)
-            moves.append((item.source, item.target))
-            log_data.append(_log_entry(item, now, dry_run=False))
-            total_size += item.size
+                logger.error(f"Could not put back {item.target}: {e}")
+                if run.items[n]['s'] == 'undoing':
+                    run.finish(n, 'moved', run.items[n].get('to'))  # as Undo does then
+                why = explain(e)
+        if back is None:
+            errors.append({'file': os.path.basename(item.source), 'error': (
+                f"It moved, but could not be put back with the files kept together with it: "
+                f"{why}")})
+            moved.append((item, now))
+            return
+        # Back at its own name it never moved, as far as the run's record goes. Under another
+        # name, because its own was taken meanwhile, it is where Undo would have put it.
+        run.finish(n, 'failed' if back == item.source else 'undone', back, sync=True)
+        late.append(PlanSkip(item.source, f"{PUT_BACK} ({os.path.basename(failed.source)})",
+                             back if back != item.source else None, code='put_back'))
+
+    try:
+        for unit in _units(todo):
+            members = [todo[n] for n in unit]
+            if len(unit) > 1:
+                # Checked whole again just before its first file moves: a family whose files
+                # cannot all move does not start.
+                whys = [check(item) for item in members]
+                if any(whys):
+                    for n in unit:
+                        tick(n)
+                        run.finish(n, 'failed', sync=True)
+                    late += _stay_together(members, whys)
+                    continue
+            done: list[tuple[int, PlanItem, str]] = []
+            for k, n in enumerate(unit):
+                tick(n)
+                now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                if move(n, todo[n], now):
+                    done.append((n, todo[n], now))
+                    continue
+                # It stays, so the files kept together with it stay too, or go back.
+                for m, item, when in reversed(done):
+                    put_back(m, item, todo[n], when)
+                for m in unit[k + 1:]:
+                    tick(m)
+                    run.finish(m, 'failed', sync=True)
+                    late.append(_kept_row(todo[m].source, members[0].source))
+                break
+            else:
+                moved += [(item, when) for _, item, when in done]
     finally:
         run.close()
 
@@ -668,10 +986,10 @@ def execute_plan(
     return {
         'dry_run': False,
         'total_processed': len(plan.items) + len(plan.skipped),
-        'total_moved': len(moves),
-        'total_size_bytes': total_size,
-        'log_data': log_data,
-        'moves': moves,
+        'total_moved': len(moved),
+        'total_size_bytes': sum(item.size for item, _ in moved),
+        'log_data': [_log_entry(item, when, dry_run=False) for item, when in moved],
+        'moves': [(item.source, item.target) for item, _ in moved],
         'created_dirs': created,
         # The plan's own rows first, then the ones found during the run. The UI relies on it.
         'skipped': [asdict(s) for s in [*plan.skipped, *late]],
@@ -690,13 +1008,15 @@ def _log_entry(item: PlanItem, time: str, dry_run: bool) -> dict[str, Any]:
 
 
 def match_details(item: PlanItem) -> dict[str, Any]:
-    """How the rule table matched the item, and whether its move crosses drives, as the plan
-    sends it for its notes. detected_kind is the plain words for detected_type: 'a PDF'."""
+    """How the rule table matched the item, whether its move crosses drives and the family it
+    is kept together with, as the plan sends them for its notes. detected_kind is the plain
+    words for detected_type: 'a PDF'."""
     kind = sniff.describe(item.detected_type) if item.detected_type else None
     return {'how': item.how, 'suffix': item.suffix, 'subfolder': item.subfolder,
             'folder_renamed': item.folder_renamed, 'compound': item.compound,
             'detected_type': item.detected_type, 'detected_kind': kind,
-            'cross_drive': item.cross_drive}
+            'cross_drive': item.cross_drive,
+            'unit': asdict(item.unit) if item.unit is not None else None}
 
 
 def build_preview(
@@ -707,10 +1027,12 @@ def build_preview(
     folder: str = "",
     table: RuleTable | None = None,
     content: ContentTypes | None = None,
+    families: Families | None = None,
 ) -> list[dict[str, Any]]:
-    """The plan in the shape of the old preview. folder is the folder being sorted."""
+    """The plan in the shape of the old preview. folder is the folder being sorted, and
+    families what plan_families() found for these files, as for build_plan."""
     plan = build_plan(files, config, categories, dup_strategy, folder=folder, table=table,
-                      content=content)
+                      content=content, families=families)
     return [{
         'current_path': item.source,
         'destination_path': item.target,
@@ -732,14 +1054,16 @@ def organize_files(
     left_alone: Iterable[dict[str, str]] = (),
     table: RuleTable | None = None,
     content: ContentTypes | None = None,
+    families: Families | None = None,
 ) -> dict[str, Any]:
     """Plan and, unless dry_run, carry out in one call. The UI does not use this: it approves a plan.
 
     folder is the folder being sorted. With journal_dir, raises OSError before the first move
-    if the journal cannot be written.
+    if the journal cannot be written. families is what plan_families() found for these files:
+    without it, each file is planned on its own.
     """
     plan = build_plan(files, config, categories, dup_strategy, left_alone, folder, table=table,
-                      content=content)
+                      content=content, families=families)
     if dry_run:
         return dry_run_result(plan)
     return execute_plan(plan, progress_callback, journal_dir, folder)

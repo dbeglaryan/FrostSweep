@@ -25,12 +25,13 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core import config as cfg
-from core import duplicates, journal, safety, scanner
+from core import duplicates, families, journal, safety, scanner
 from core.config import ConfigDict
+from core.families import Families
 from core.filters import apply_filters
 from core.organizer import (
     ContentTypes, DestinationError, Plan, build_plan, check_destinations, dry_run_result,
-    execute_plan, folder_replaced, match_details, undo_run,
+    execute_plan, folder_replaced, match_details, plan_families, undo_run,
 )
 from core.rules import RuleTable, compile_rules
 from version import VERSION
@@ -283,14 +284,18 @@ class ConfigUpdateRequest(BaseModel):
 def _collect(
     folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
     config: ConfigDict, table: RuleTable,
-) -> tuple[list[str], scanner.FolderScan, int, ContentTypes | None]:
-    """Files a run may move, what it leaves alone and why, how many the filters left out, and
-    the request's look at file contents for its plan, or None when the plan reads none.
+) -> tuple[list[str], scanner.FolderScan, int, ContentTypes | None, Families]:
+    """Files a run may move, what it leaves alone and why, how many the filters left out, the
+    request's look at file contents for its plan, or None when the plan reads none, and the
+    files of the plan that are kept together.
 
     Preview and organize both use this, so they always start from the same list. table is
-    the request's rule table, the one its plan uses too.
+    the request's rule table, the one its plan uses too. The files come in the order the plan
+    takes them: each file that leads a family is followed by the files that go with it, which
+    may be files the filters or the unknown-type rule left out. The family is judged by the
+    file that leads it.
     """
-    found = scanner.scan_folder(folder, recursive)
+    found = scanner.scan_folder(folder, recursive, keep_listings=True)
     files = apply_filters(
         found.files,
         min_size_mb=filters.min_size_mb,
@@ -300,7 +305,7 @@ def _collect(
         ext_whitelist=filters.ext_whitelist,
         ext_blacklist=filters.ext_blacklist,
     )
-    filtered_out = len(found.files) - len(files)
+    passed = set(files)
     # Unknown types inside subfolders usually belong to something. Leave them by default.
     moves_unknown = move_unknown if move_unknown is not None else not recursive
     # A name such as 'invoice' or 'download.php' says nothing, but the file's first bytes
@@ -309,12 +314,42 @@ def _collect(
     # them: there such a file usually belongs to something.
     content = ContentTypes(table, folder, found.folder_id) if (
         not recursive or moves_unknown) else None
+    unknown: list[str] = []
     if not moves_unknown:
         files, unknown = scanner.split_unknown(files, config, table,
                                                content.match if content else None)
-        for path in unknown:
+    # A file left out may still move with the file it belongs with: subtitles under the size
+    # filter, or the .aae of a photo's edits, which no category takes, go with their film or
+    # photo. Never a type the user listed under "Never these extensions".
+    chosen = set(files)
+    never = compile_rules({'never': filters.ext_blacklist}) if filters.ext_blacklist else None
+    left_out = [p for p in found.files if p not in chosen
+                and (never is None or never.match(p).category != 'never')]
+    # Once per plan, from the scan's own listings: no folder is read again.
+    kept = plan_families(files, left_out, folder, found.folder_id, found.listings)
+    order: list[str] = []
+    staying: list[str] = []
+    for path in kept.order():
+        (staying if kept.member(path).stays else order).append(path)
+    carried = set(order) - chosen
+    for path in unknown:
+        if path in carried:
+            continue
+        if kept.member(path).reason == families.SAVED_PAGE:
+            staying.append(path)  # it stays with the page, as the files of the plan there do
+        else:
             found.skip(path, 'unknown type')
-    return files, found, filtered_out, content
+    for path in staying:
+        member = kept.member(path)
+        if member.reason == families.SAVED_PAGE:
+            # The folder being sorted is the folder of a saved web page, and this file is in
+            # it. A page beside its folder is never planned: the scan left both alone already.
+            found.skip(path, 'saved web page folder', 'file',
+                       os.path.basename(member.leader or ''))
+        else:
+            found.skip(path, 'family', 'file', kept.kept_with(path))
+    filtered_out = sum(1 for p in found.files if p not in passed and p not in carried)
+    return order, found, filtered_out, content, kept
 
 
 # --- Endpoints ---
@@ -397,10 +432,11 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         version = _categories_version
     # Listing and comparing files takes a while, so it happens outside the lock.
     table = compile_rules(config)  # one per request: the split and the plan agree on every file
-    files, found, filtered_out, content = _collect(
+    files, found, filtered_out, content, kept = _collect(
         folder, req.recursive, req.filters, req.move_unknown, config, table)
     plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone,
-                      folder=folder, folder_id=found.folder_id, table=table, content=content)
+                      folder=folder, folder_id=found.folder_id, table=table, content=content,
+                      families=kept)
     plan_id = uuid.uuid4().hex
     left_alone = found.summary()
     with _state_lock:
@@ -458,12 +494,12 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
                 check_destinations(config, folder)
         else:
             table = compile_rules(config)
-            files, found, _, content = _collect(folder, req.recursive, req.filters,
-                                                req.move_unknown, config, table)
+            files, found, _, content, kept = _collect(folder, req.recursive, req.filters,
+                                                      req.move_unknown, config, table)
             left_alone = found.summary()
             plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy,
                               found.left_alone, folder=folder, folder_id=found.folder_id,
-                              table=table, content=content)
+                              table=table, content=content, families=kept)
             if req.dry_run:
                 return {**dry_run_result(plan), 'left_alone': left_alone}
         try:
