@@ -199,6 +199,41 @@ def _xdg_hosts(path: str, getxattr: Callable[..., bytes]) -> list[str]:
 # st is the file's own lstat, taken just before.
 
 if sys.platform == 'win32':
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    _GENERIC_READ = 0x80000000
+    # FILE_SHARE_READ, FILE_SHARE_WRITE and FILE_SHARE_DELETE: while the stream is open, others
+    # may still do anything with the file. Python's own open leaves out the last one, and then
+    # a run that moves or removes the file at that moment fails, "in use by another program".
+    # The plan dialog asks for these records until the user presses Move, so that happens.
+    _SHARE_ALL = 0x7
+    _OPEN_EXISTING = 3
+    _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    _CreateFileW = _kernel32.CreateFileW
+    _CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                             wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    _CreateFileW.restype = wintypes.HANDLE
+    _CloseHandle = _kernel32.CloseHandle
+    _CloseHandle.argtypes = [wintypes.HANDLE]
+    _CloseHandle.restype = wintypes.BOOL
+    _INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+    def _open_shared(name: str, flags: int) -> int:
+        """open()'s opener: name for reading only, shared with others for every use. flags,
+        open()'s own, are not needed: the descriptor is a binary one for reading."""
+        if '\0' in name:
+            raise ValueError('embedded null character')  # C would read only up to it
+        handle = _CreateFileW(name, _GENERIC_READ, _SHARE_ALL, None, _OPEN_EXISTING, 0, None)
+        if handle is None or handle == _INVALID_HANDLE:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+        except BaseException:
+            _CloseHandle(handle)  # the descriptor would have closed it
+            raise
+
     def _recorded_hosts(path: str, st: os.stat_result) -> list[str]:
         return zone_identifier_hosts(_stream_text(_read_zone_identifier(path, st)))
 
@@ -207,7 +242,7 @@ if sys.platform == 'win32':
         # Made absolute first: a one-letter name such as 'c' would otherwise give
         # 'c:Zone.Identifier', a file of that name in drive C's working folder.
         try:
-            with open(os.path.abspath(path) + ZONE_IDENTIFIER, 'rb') as f:
+            with open(os.path.abspath(path) + ZONE_IDENTIFIER, 'rb', opener=_open_shared) as f:
                 # A stream has the number of its file. Another number means that a link took
                 # the file's place since the lstat, and the open followed it to another file.
                 if not os.path.samestat(st, os.fstat(f.fileno())):

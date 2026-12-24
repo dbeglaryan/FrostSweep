@@ -9,6 +9,7 @@ own is in test_syncroots.py and test_origin.py.
 import json
 import os
 import sys
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -453,3 +454,57 @@ def test_no_host_is_kept_anywhere(box):
         assert b'cdn.example.net' not in data and b'example.org' not in data, path
     # The record itself went with the file, as the system keeps it.
     assert read_zone(out / 'documents' / 'report.pdf') == ZONE.encode('ascii')
+
+
+@windows_only
+def test_a_run_moves_every_file_while_origins_still_reads_one(box, monkeypatch):
+    """The plan dialog asks where its rows came from until the user presses Move, so the run
+    can start while a record is still open. The read must not keep the run from moving that
+    file, or from moving a film with its subtitles. Both requests go through one event loop,
+    as under uvicorn."""
+    base, out, client = box
+    src = base / 'Downloads'
+    names = ['movie.mkv', 'movie.en.srt', 'setup.zip', 'report.pdf']
+    put(src, names)
+    for name in names:
+        write_zone(src / name)
+    plan = preview(client, src)
+    assert sorted(by_name(plan['items'])) == sorted(names)
+    # The film first: its record stays open while the run moves it and its subtitles.
+    asked = [str(src / name) for name in names]
+    opened, answered = threading.Event(), threading.Event()
+    real = os.fstat
+
+    def held_open(fd):
+        # The origin read calls this with the stream open. The first one stays open until the
+        # run has answered, or for 10 seconds at most.
+        st = real(fd)
+        if sys._getframe(1).f_code.co_name == '_read_zone_identifier' and not opened.is_set():
+            opened.set()
+            answered.wait(10)
+        return st
+    monkeypatch.setattr(os, 'fstat', held_open)
+    replies = {}
+    with TestClient(app_module.app) as both:
+        def ask():
+            replies['origins'] = both.post('/api/origins', json={
+                'plan_id': plan['plan_id'], 'sources': asked})
+        asking = threading.Thread(target=ask)
+        asking.start()
+        try:
+            assert opened.wait(10), 'the origin read never opened a record'
+            r = both.post('/api/organize', json={'plan_id': plan['plan_id']})
+        finally:
+            answered.set()
+            asking.join(30)
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert (result['total_moved'], result['errors'], result['skipped']) == (4, [], [])
+    assert sorted(os.listdir(out / 'video')) == ['movie.en.srt', 'movie.mkv']
+    assert os.listdir(out / 'archives') == ['setup.zip']
+    assert os.listdir(out / 'documents') == ['report.pdf']
+    assert os.listdir(src) == []
+    got = replies['origins']
+    assert got.status_code == 200, got.text
+    # The open record was read to the end. The others had moved by the time they were asked.
+    assert got.json()['items'][0] == {'source': asked[0], 'origin_domain': 'cdn.example.net'}

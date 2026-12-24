@@ -456,6 +456,38 @@ def test_windows_a_file_swapped_after_the_look_is_not_read(tmp_path, monkeypatch
     assert download_hosts(str(f)) == []
 
 
+@windows_only
+@pytest.mark.parametrize('then', ['moved', 'moved to another drive'])
+def test_windows_an_open_stream_never_keeps_a_run_from_moving_the_file(
+        tmp_path, monkeypatch, then):
+    """The plan dialog asks where its files came from until the user presses Move, so a run
+    may move a file while its record is open. A move within a drive renames the file, and one
+    to another drive copies it and then removes it here. Either must work at that moment, or
+    the run leaves the file where it is, "in use by another program"."""
+    f = tmp_path / 'setup.zip'
+    f.write_bytes(b'PK')
+    write_zone(f, ZONE.encode('ascii'))
+    moved = tmp_path / 'Archives' / 'setup.zip'
+    moved.parent.mkdir()
+    real = os.fstat
+    done = []
+
+    def while_open(fd):
+        # The read calls this with the stream open. The run moves the file now.
+        if sys._getframe(1).f_code.co_name == '_read_zone_identifier':
+            if then == 'moved':
+                os.rename(f, moved)
+            else:
+                moved.write_bytes(f.read_bytes())
+                os.remove(f)
+            done.append(then)
+        return real(fd)
+    monkeypatch.setattr(os, 'fstat', while_open)
+    assert download_hosts(str(f)) == ['cdn.example.net', 'example.org']  # still read
+    assert done == [then]
+    assert not f.exists() and moved.read_bytes() == b'PK'
+
+
 def test_a_file_that_is_a_link_is_never_read_through(tmp_path, monkeypatch):
     real = tmp_path / 'real.pdf'
     real.write_bytes(b'%PDF-1.7')
