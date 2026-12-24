@@ -6,6 +6,9 @@
   "author": "",
   "license": "MIT",
   "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "npm run build:electron && node scripts/dev.mjs",
     "dev:backend": "cd backend && python main.py --port 19542",

@@ -6,28 +6,32 @@ Thank you for your interest in contributing!
 
 1. Fork and clone the repository
 2. Install prerequisites: Python 3.10+, Node.js 22.18+
-3. Follow the [Quick Start](#quick-start) in README.md
+3. Follow the [Quick Start](README.md#quick-start) in README.md. It makes a virtual environment for the backend and installs every package at the version CI tests with
 
 ## Code Style
 
-- **Python**: Follow PEP 8. No type stubs required, but type hints are welcome.
+- **Python**: Follow PEP 8. CI type checks the backend with mypy in strict mode, so every function needs type hints.
 - **TypeScript/React**: Use the existing patterns. Functional components with hooks.
 - **CSS**: Tailwind utility classes. Custom CSS variables for theming in `index.css`.
 
 ## Making Changes
 
+Run each command from the top folder, with the virtual environment turned on.
+
 1. Create a feature branch: `git checkout -b feature/your-feature`
 2. Make your changes
-3. Run the test suite: `cd backend && python -m pytest tests/ -v`
-4. Run the desktop shell tests: `npm run test:electron`
-5. Run the frontend unit tests: `cd frontend && npm test`. Node reads the TypeScript directly, so no test framework is needed
-6. Run the frontend type check and build: `cd frontend && npm run build`
-7. Commit with a clear message describing the change
-8. Open a Pull Request
+3. Run the backend tests: `npm run test:backend`
+4. Run the backend type check: `python -m mypy --config-file backend/pyproject.toml backend/core backend/main.py`
+5. Run the desktop shell tests: `npm run test:electron`
+6. Run the frontend unit tests: `npm test --prefix frontend`. Node reads the TypeScript directly, so no test framework is needed
+7. Run the frontend lint: `npm run lint --prefix frontend`. CI fails on any error it reports
+8. Run the frontend type check and build: `npm run build --prefix frontend`
+9. Commit with a clear message describing the change
+10. Open a Pull Request
 
 ## Adding Features
 
-- **New API endpoint**: Add to `backend/main.py` and the relevant `core/` module. Add tests in `backend/tests/`.
+- **New API endpoint**: Add to `backend/main.py` and the relevant `core/` module. Add tests in `backend/tests/`, and a row to the API table in README.md: `backend/tests/test_docs.py` fails until every endpoint is listed there, and fails for a row that names one the backend does not have.
 - **New UI component**: Create in `frontend/src/components/`. Wire into `App.tsx`.
 - **New file type category**: Update `DEFAULT_CONFIG` in `backend/core/config.py`.
 - **What must not be moved**: The rules live in `backend/core/safety.py`, and `scanner.scan_folder` is the one walk that applies them. Scan, the plan and the duplicate search all use that walk, so change a rule there, never in one endpoint. Every skip gets a reason that the app reports, and every reason a code in `REASON_CODES` in `backend/core/scanner.py` and a sentence in `_LEFT_ALONE` in `backend/core/organizer.py`. Add a test in `backend/tests/test_leave_alone.py`.
@@ -35,6 +39,17 @@ Thank you for your interest in contributing!
 - **Where a file goes**: `organizer.build_plan` decides every move, name and skip, and moves nothing. `execute_plan` carries out a plan exactly and never picks another name or folder, because the user approved that plan. A file that no longer fits it stays where it is and is reported. Add a test in `backend/tests/test_plan.py`.
 - **Codes**: every row of a plan's `skipped` has a `code` (`PlanSkip` will not be made without one), and every error reply too: raise `ApiError(status, code, detail)` in `backend/main.py`, never a bare `HTTPException`. A code never changes once it is out, because scripts and the UI match on it; reword `reason` or `detail` freely instead. A new code goes in the README's lists, and a new error code also in `ERROR_CODES` in `backend/tests/test_codes.py`, with a test of its own. The tests there fail until it is listed.
 - **Version**: `version` in `package.json` and `VERSION` in `backend/version.py` are the same number. Change both; a test checks them.
+- **The oldest Node FrostSweep supports**: `engines` in both package.json files names it. To change it, change it there, in README.md, in this file and in the `node-version` list of the frontend check in `.github/workflows/ci.yml`, all at once. `backend/tests/test_docs.py` checks that they agree.
+
+## Python package versions
+
+CI installs the backend's packages at the exact versions in `backend/constraints.txt`, so a new release of FastAPI, pytest or any other package cannot change a run by itself. Every Monday a separate run tests the newest release of every package instead, without the file. It can also be started by hand from the Actions tab of the repository. When that run fails, or when a newer version is needed, update the file:
+
+1. Make a new virtual environment with Python 3.10, and one with Python 3.14, the newest Python CI tests.
+2. In each, ask pip what it would install today, without the constraints: `python -m pip install --dry-run --ignore-installed --report report.json -r backend/requirements-dev.txt -r backend/requirements-build.txt`. The `install` list in `report.json` names every package and its version.
+3. Write each package and its version in `backend/constraints.txt`, in alphabetical order. Where the two lists differ, keep a line for each, with a marker for the first Python the newer release supports, such as `; python_version >= "3.11"`.
+4. Keep the lines your system leaves out: the file's first lines name the packages that only some systems install. Give each the newest release that supports every Python CI tests.
+5. Run the backend tests and the type check in both environments, after `python -m pip install -r backend/requirements-dev.txt -c backend/constraints.txt`.
 
 ## Tests and your own files
 

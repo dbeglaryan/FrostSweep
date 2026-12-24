@@ -5,21 +5,46 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # On Mondays, and when started by hand, only the backend tests run, with the newest release of
+  # every Python package instead of the pinned ones. A release that breaks FrostSweep then shows
+  # up as one red run here, not in a contributor's pull request.
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+# Nothing here writes to the repository or needs a secret, so a pull request from a fork gets the
+# same run.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run it replaces. Every other run has a group of its own,
+# so a run of main is never cancelled or kept waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend-tests:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ['3.10', '3.11', '3.12']
+        # The oldest Python FrostSweep supports (mypy's python_version), one between, and the
+        # newest it is tested with.
+        python-version: ['3.10', '3.12', '3.14']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install dependencies
-        run: pip install -r backend/requirements.txt httpx pytest mypy
+      - name: Install the pinned packages
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        run: python -m pip install -r backend/requirements-dev.txt -c backend/constraints.txt
+      - name: Install the newest packages
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python -m pip install --upgrade -r backend/requirements-dev.txt
       - name: Type check (mypy strict)
         working-directory: backend
         run: python -m mypy core/ main.py --config-file pyproject.toml
@@ -28,16 +53,29 @@ jobs:
         run: python -m pytest tests/ -v
 
   frontend-check:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum in package.json, which the unit tests need because they import TypeScript
+        # directly, and the newest LTS.
+        node-version: ['22.18.0', '26']
     steps:
-      - uses: actions/checkout@v4
-      # The unit tests import TypeScript directly, which Node does from 22.18 on.
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
+      # --engine-strict stops the install when a locked package refuses this Node version. The
+      # root packages are checked as well, without Electron's download, which this job never runs.
       - name: Install dependencies
+        run: |
+          npm ci --engine-strict --ignore-scripts
+          npm ci --engine-strict --prefix frontend
+      - name: Lint
         working-directory: frontend
-        run: npm ci
+        run: npm run lint
       - name: Unit tests
         working-directory: frontend
         run: npm test
@@ -47,24 +85,32 @@ jobs:
         run: npm run build
 
   desktop:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
+    # PyInstaller, electron-builder and two starts of the packaged app, each allowed three minutes
+    # to quit.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      # The versions the packaged app was built and started with on a developer machine.
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
-      - uses: actions/setup-python@v5
+          node-version: '24'
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.14'
+      # bash stops at the first command that fails. PowerShell, the default on Windows, would go
+      # on and report only the exit code of the last one.
       - name: Install dependencies
+        shell: bash
         run: |
           npm ci
           npm ci --prefix frontend
-          pip install -r backend/requirements-build.txt
+          python -m pip install -r backend/requirements-build.txt -c backend/constraints.txt
       - name: Test the desktop shell
         run: npm run test:electron
       - name: Build the installer
@@ -79,7 +125,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           xvfb-run -a npm run smoke
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: FrostSweep-${{ matrix.os }}
           if-no-files-found: error

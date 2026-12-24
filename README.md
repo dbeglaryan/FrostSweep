@@ -24,28 +24,42 @@ A cross-platform app that tidies a folder: it looks through the folder, shows a 
 ### Prerequisites
 
 - Python 3.10+
-- Node.js 22.18+ (the frontend unit tests read TypeScript directly)
-- npm
+- Node.js 22.18+, which comes with npm. The frontend unit tests read TypeScript directly, which Node does from this version on
 
 ### Development Setup
 
+Get the code:
+
 ```bash
-# Clone the repository
 git clone https://github.com/dbeglaryan/FrostSweep.git
 cd FrostSweep
+```
 
-# Install Python backend dependencies
-cd backend
-pip install -r requirements.txt
-cd ..
+Make a virtual environment for the backend in `.venv` and turn it on. Turn it on again in every new terminal, so that `python` is the one with the backend's packages.
 
-# Install frontend dependencies
-cd frontend
-npm install
-cd ..
+In Windows PowerShell:
 
-# Install root dependencies (Electron)
-npm install
+```powershell
+python -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+.venv\Scripts\Activate.ps1
+```
+
+The second line lets this window run scripts: the one that turns the environment on, and `npm`, which PowerShell also runs as a script. It changes nothing outside this window, so a new window needs the last two lines again.
+
+In a macOS or Linux shell:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Then install the packages, at the versions CI tests with:
+
+```bash
+python -m pip install -r backend/requirements-dev.txt -c backend/constraints.txt
+npm ci
+npm ci --prefix frontend
 ```
 
 ### Running in Development
@@ -78,19 +92,23 @@ The **Appearance** choice is not in them. The page keeps it in its own storage, 
 
 ### Running Tests
 
+Each command works from the top folder, in PowerShell as in a macOS or Linux shell:
+
 ```bash
-# Backend tests
-cd backend && python -m pytest tests/ -v
+# Backend tests, and the type check CI runs
+npm run test:backend
+python -m mypy --config-file backend/pyproject.toml backend/core backend/main.py
 
 # Desktop shell tests
 npm run test:electron
 
 # Frontend unit tests, including the check that the window says "look through" and "rule",
 # never "scan" or "category" (frontend/tests/words.test.mjs lists every word it avoids)
-cd frontend && npm test
+npm test --prefix frontend
 
-# Frontend type check and build
-cd frontend && npm run build
+# Frontend lint, type check and build
+npm run lint --prefix frontend
+npm run build --prefix frontend
 ```
 
 ## Architecture
@@ -222,8 +240,8 @@ frostsweep/
 ## Building for Distribution
 
 ```bash
-# Once: tools for building the backend program
-pip install -r backend/requirements-build.txt
+# Once: tools for building the backend program, at the versions CI builds with
+python -m pip install -r backend/requirements-build.txt -c backend/constraints.txt
 
 # Build the UI, the desktop shell and the backend, then make the installer
 npm run package
