@@ -107,7 +107,8 @@ def test_the_plan_says_what_moves_where_and_how_much(box):
                     "how": "extension", "suffix": ".pdf", "subfolder": "",
                     "folder_renamed": False, "compound": None,
                     # Its name decided, and the folder it goes to is on its own drive.
-                    "detected_type": None, "detected_kind": None, "cross_drive": None,
+                    "detected_type": None, "detected_kind": None, "name_type": None,
+                    "cross_drive": None,
                     # It is kept together with no other file, and no synced folder holds it.
                     "unit": None, "leaves_sync": None}
     assert plan["skipped"] == [] and plan["left_alone"]["counts"] == {}

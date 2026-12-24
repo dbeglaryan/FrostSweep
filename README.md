@@ -212,14 +212,14 @@ Each item of a plan says which rule found its category:
 | `compound` | a two-part extension a category lists, such as `.tar.gz` |
 | `tar` | rule 3: a `.tar` packed with something no category lists |
 | `numbered` | rule 4: the type before a number, for a numbered copy or part |
-| `content` | rule 6: the file's first bytes, which show a type a category lists. `detected_type` names it |
+| `content` | rule 6: the file's first bytes, which show a type a category lists. `detected_type` names it, and `name_type` the type in the file's name, if it has one |
 | `unlisted` | nothing: no category lists its type, so it goes to Other Files |
 | `no_type` | nothing: it has no type, so it goes to Other Files, `UNKNOWN` |
 | `family` | the file it is kept together with: it goes with the file that leads, into that file's category and folder, whatever its own type says. `suffix` is its own type |
 
 `suffix` is the extension that decided, in lower case, with its dot, and `''` for `no_type`. For `content` it is the type the first bytes showed. `subfolder` is, for Other Files, the folder for the file's type inside the Other Files folder, such as `PSD` or `UNKNOWN`, and `''` for every other category. That folder is made safe on every system, and `folder_renamed` is `true` when it needed a safer name than the type: `.aux` files go in `AUX_`, because Windows reads `AUX` as a device, characters Windows refuses or nobody sees become `_`, and a type longer than 32 characters is cut. `compound` is the two-part type read as one, for the note "Recognised as one archive (.tar.gz)": the listed type for `compound`, such as `.tar.gz`, the file's own `.tar` and packer for `tar`, such as `.tar.lz4`, and either of them before a number for `numbered`, such as `.tar.gz` for `backup.tar.gz.001`. It is `null` for every other match, and for `content` too: the first bytes of `backup` show gzip, and nothing reads further to see a tar inside.
 
-`detected_type` is, for `content` only, the type the first bytes showed, as a category lists it: `.pdf`, or `.jpeg` when a category lists `.jpeg` but not `.jpg`. `detected_kind` says that type in plain words with an article, such as `a PDF`, `a Windows program` or `an MP3 audio file`, for the note "No file type in its name. Its content is a PDF." Both are `null` when the name decided.
+`detected_type` is, for `content` only, the type the first bytes showed, as a category lists it: `.pdf`, or `.jpeg` when a category lists `.jpeg` but not `.jpg`. `detected_kind` says that type in plain words with an article, such as `a PDF`, `a Windows program` or `an MP3 audio file`. `name_type` is, for `content` only, the type the file's own name gives, which no category lists, written as `suffix` is: `.php` for `download.php`, `.dat` for `attachment.DAT`, `.bak` for `report.pdf.bak`, and `''` for `invoice` and `Invoice No. 45`, whose names give none. So the note "No file type in its name. Its content is a PDF." fits only where `name_type` is `''`. All three are `null` when the name decided.
 
 ### Reading the first bytes
 

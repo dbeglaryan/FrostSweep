@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Literal
 
@@ -71,6 +71,9 @@ class Match:
     suffix: str  # the extension that decided: lower case, composed (NFC), with its dot; '' if none
     how: How
     subfolder: str = ''  # catch-all only: the folder for this type, safe on every OS
+    # 'content' only: the type the file's own name gives, as suffix is written, such as '.php'
+    # for download.php, or '' when it gives none, as for invoice. None when the name decided.
+    name_type: str | None = None
 
     @property
     def listed(self) -> bool:
@@ -101,6 +104,8 @@ class RuleTable:
     _matches: dict[tuple[str, How], Match] = field(
         default_factory=dict, init=False, repr=False, compare=False)
     _by_last: dict[str, Match] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _by_content: dict[tuple[str, str], Match] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         ends = frozenset('.' + s.rsplit('.', 1)[1] for s in self.rules if s.count('.') > 1)
@@ -123,10 +128,16 @@ class RuleTable:
             return self._to_catch_all(name, last)
         return self._to_rule(found)
 
-    def by_content(self, suffix: str) -> Match:
+    def by_content(self, suffix: str, name_type: str = '') -> Match:
         """The rule for a file whose first bytes show suffix, a type a category lists
-        (sniff.type_by_content gives only such types). Its how is 'content'."""
-        return self._to_rule((suffix, 'content'))
+        (sniff.type_by_content gives only such types). Its how is 'content'. name_type is the
+        type the file's own name gives, the suffix of its match by name: '.php' for
+        download.php, '' for invoice. The plan says both."""
+        match = self._by_content.get((suffix, name_type))
+        if match is None:
+            match = replace(self._to_rule((suffix, 'content')), name_type=name_type)
+            self._by_content[suffix, name_type] = match
+        return match
 
     def _find(self, root: str, last: str) -> tuple[str, How] | None:
         """The listed extension that decides a name split into root and last. Two parts at most."""

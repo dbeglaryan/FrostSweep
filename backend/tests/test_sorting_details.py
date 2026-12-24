@@ -130,6 +130,34 @@ def test_a_file_with_no_type_in_its_name_moves_by_its_first_bytes(box):
     assert {p.name: p.read_bytes() for p in src.iterdir()} == files
 
 
+def test_a_file_sorted_by_its_content_keeps_the_type_its_name_gives(box):
+    """The plan's note "No file type in its name" fits invoice, not download.php: that name
+    has a type, one no category lists. name_type says which, as suffix would have said it."""
+    src, out, client = box
+    files = {'invoice': PDF, 'Invoice No. 45': PDF, 'download.php': PDF, 'attachment.DAT': PDF,
+             'report.pdf.bak': PDF, 'notes': TEXT, 'photo.jpg': PNG, 'report.pdf': TEXT}
+    put(src, files)
+    plan = preview(client, src)
+    got = {n: (i['how'], i['detected_type'], i['name_type'])
+           for n, i in by_name(plan['items']).items()}
+    assert got == {
+        'invoice': ('content', '.pdf', ''),
+        'Invoice No. 45': ('content', '.pdf', ''),  # text after the last dot with a space is no type
+        'download.php': ('content', '.pdf', '.php'),
+        'attachment.DAT': ('content', '.pdf', '.dat'),  # lower case, as suffix is written
+        'report.pdf.bak': ('content', '.pdf', '.bak'),  # only the last part is its type
+        # Its name decided: no category lists its type and its content showed none.
+        'notes': ('no_type', None, None),
+        'photo.jpg': ('extension', None, None),
+        'report.pdf': ('extension', None, None),
+    }
+    # Each moves as planned, under its own name.
+    r = client.post('/api/organize', json={'plan_id': plan['plan_id']})
+    assert r.status_code == 200 and r.json()['total_moved'] == len(files), r.text
+    for item in plan['items']:
+        assert Path(item['target']).read_bytes() == files[os.path.basename(item['source'])]
+
+
 def test_files_that_fit_no_rule_stay_but_one_whose_content_fits_a_rule_moves(box):
     """The app sends move_unknown false. A nameless PDF fits the documents rule by its content,
     so it moves; a file whose content says nothing still fits no rule and stays."""

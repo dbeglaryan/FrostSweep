@@ -149,6 +149,9 @@ class PlanItem:
     compound: str | None = None  # the two-part type read as one, '.tar.gz' or '.tar.lz4'
     # The listed type the file's first bytes showed, when they decided its rule: '.pdf'.
     detected_type: str | None = None
+    # Then also the type the file's own name gives, which no category lists: '.php' for
+    # download.php, '' for invoice. None when the name decided.
+    name_type: str | None = None
     # Where the drive of the target starts, 'D:' or '/Volumes/Backup', when it is another drive
     # than the file's own: the move copies the file, checks the copy, then removes it here.
     cross_drive: str | None = None
@@ -242,7 +245,8 @@ class ContentTypes:
         if path not in self._found:
             self._found[path] = self._read(path, m.suffix)
         found = self._found[path]
-        return m if found is None else self.table.by_content(found)
+        # The type in the name is kept for the plan's note: download.php is not 'no type'.
+        return m if found is None else self.table.by_content(found, m.suffix)
 
     def _read(self, path: str, suffix: str) -> str | None:
         if safety.reserved_part(path):
@@ -603,7 +607,7 @@ def build_plan(
             size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != os.path.basename(source),
             how=m.how, suffix=m.suffix, subfolder=m.subfolder,
             folder_renamed=m.folder_renamed, compound=two_part_type(fp, m),
-            detected_type=m.suffix if m.how == 'content' else None,
+            detected_type=m.suffix if m.how == 'content' else None, name_type=m.name_type,
             # The file's own lstat against the destination's: by device, which a move can
             # rename within and must copy across.
             cross_drive=spot.dest.other_drive(st.st_dev), unit=unit,
@@ -1030,7 +1034,7 @@ def match_details(item: PlanItem) -> dict[str, Any]:
     return {'how': item.how, 'suffix': item.suffix, 'subfolder': item.subfolder,
             'folder_renamed': item.folder_renamed, 'compound': item.compound,
             'detected_type': item.detected_type, 'detected_kind': kind,
-            'cross_drive': item.cross_drive,
+            'name_type': item.name_type, 'cross_drive': item.cross_drive,
             'unit': asdict(item.unit) if item.unit is not None else None,
             'leaves_sync': item.leaves_sync}
 
