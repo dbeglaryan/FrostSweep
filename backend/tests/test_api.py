@@ -18,8 +18,9 @@ def reset_state(tmp_path):
     app_module._recent_path = str(tmp_path / "recent.json")
     from core.config import get_default_config
     app_module._app_config = get_default_config()
-    app_module._last_moves = []
-    app_module._last_log = None
+    # Never let a test move files into the real Downloads folder.
+    for key in [k for k in app_module._app_config if k.endswith('_location')]:
+        app_module._app_config[key] = str(tmp_path / 'sorted' / key)
     app_module._recent_folders = []
     yield
 

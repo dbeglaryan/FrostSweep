@@ -32,7 +32,10 @@ function getPythonPath(): string {
 
 function getBackendArgs(): string[] {
   const args = ['--port', String(apiPort)];
-  if (!app.isPackaged) {
+  if (app.isPackaged) {
+    // Settings and undo journals must outlive PyInstaller's temporary folder.
+    args.push('--config-dir', app.getPath('userData'));
+  } else {
     args.unshift(path.join(__dirname, '..', 'backend', 'main.py'));
   }
   return args;

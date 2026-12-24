@@ -23,6 +23,7 @@ frostsweep.log
 frostsweep_config.json
 *.log
 recent_folders.json
+backend/runs/
 *.csv
 
 # Private developer docs

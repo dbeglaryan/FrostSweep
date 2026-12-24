@@ -32,6 +32,7 @@ export interface OrganizeResult {
   total_processed: number;
   total_moved: number;
   total_size_bytes: number;
+  already_organized: number;
   log_data: LogEntry[];
   moves: [string, string][];
   errors: { file: string; error: string }[];
@@ -49,6 +50,15 @@ export interface UndoResult {
   success: number;
   failed: number;
   errors: string[];
+  conflicts: { original_path: string; restored_as: string }[];
+  remaining: number;
+}
+
+export interface UndoRun {
+  id: string;
+  started: string;
+  folder: string;
+  count: number;
 }
 
 export interface DuplicateReport {

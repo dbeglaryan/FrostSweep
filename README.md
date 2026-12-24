@@ -8,7 +8,7 @@ A cross-platform file organizer that scans, categorizes, and moves files into or
 - **Category System** — Define custom categories with extension rules and destination folders
 - **Preview Mode** — See exactly what will happen before any files move
 - **Dry Run** — Simulate organization without touching files
-- **Undo** — Reverse the last organization with one click
+- **Undo** — Reverse the last organization with one click, also after a restart. Undo never replaces a newer file: it keeps both
 - **Duplicate Detection** — Find files with identical names or content (MD5 hash)
 - **Filters** — Filter by file size, modification date, extension whitelist/blacklist
 - **Statistics** — View file counts, sizes, and category breakdowns after scanning
@@ -95,7 +95,8 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | POST | `/api/scan` | Scan a directory |
 | POST | `/api/preview` | Preview file organization |
 | POST | `/api/organize` | Execute file organization |
-| POST | `/api/undo` | Undo last organization |
+| GET | `/api/undo` | What Undo would restore now |
+| POST | `/api/undo` | Undo the latest run that still has moved files |
 | POST | `/api/duplicates` | Detect duplicate files |
 | POST | `/api/categories` | Add a category |
 | DELETE | `/api/categories/{name}` | Remove a category |

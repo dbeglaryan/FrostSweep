@@ -1,5 +1,5 @@
 import type {
-  ScanResult, PreviewItem, OrganizeResult, UndoResult,
+  ScanResult, PreviewItem, OrganizeResult, UndoResult, UndoRun,
   DuplicateReport, ConfigResponse, FilterParams,
 } from '../types';
 
@@ -62,8 +62,12 @@ export async function organizeFiles(
   });
 }
 
-export async function undoOrganize() {
-  return request<UndoResult>('/api/undo', { method: 'POST' });
+export async function getUndoStatus() {
+  return request<{ busy: boolean; run: UndoRun | null }>('/api/undo');
+}
+
+export async function undoOrganize(run_id: string) {
+  return request<UndoResult>('/api/undo', { method: 'POST', body: JSON.stringify({ run_id }) });
 }
 
 export async function detectDuplicates(folder: string, recursive: boolean) {

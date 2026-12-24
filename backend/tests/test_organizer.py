@@ -121,14 +121,14 @@ def test_organize_creates_dest(tmp_path):
 
 
 def test_organize_error_handling(tmp_path, monkeypatch):
-    import shutil
+    from core import organizer
     src = tmp_path / "src"
     src.mkdir()
     (src / "file.pdf").write_text("data")
     config = {'documents': ['.pdf'], 'documents_location': str(tmp_path / 'dest'), 'other_files': [], 'other_files_location': str(tmp_path / 'other')}
     cats = get_categories(config)
     files = iter_files(str(src))
-    monkeypatch.setattr(shutil, 'move', lambda s, d: (_ for _ in ()).throw(PermissionError("denied")))
+    monkeypatch.setattr(organizer, 'safe_move', lambda *a: (_ for _ in ()).throw(PermissionError("denied")))
     result = organize_files(files, config, cats)
     assert len(result['errors']) > 0
 

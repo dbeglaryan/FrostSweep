@@ -4,6 +4,7 @@ import { startPython, stopPython } from './python';
 
 let mainWindow: BrowserWindow | null = null;
 let apiPort: number | null = null;
+let quitting = false;
 
 // Register IPC handlers once at module level (not per-window)
 ipcMain.handle('dialog:openFolder', async () => {
@@ -74,12 +75,56 @@ async function createWindow() {
     );
   }
 
+  // Files survive a kill in the middle of a run, but the run stops half way, so ask first.
+  let closing = false;
+  mainWindow.on('close', event => {
+    if (closing) return;
+    event.preventDefault();
+    const win = mainWindow;
+    (async () => {
+      let busy = false;
+      try {
+        const res = await fetch(`http://127.0.0.1:${apiPort}/api/undo`, { signal: AbortSignal.timeout(2000) });
+        busy = (await res.json() as { busy: boolean }).busy;
+      } catch {
+        // Backend gone: nothing is running
+      }
+      if (busy && win) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'warning',
+          message: 'FrostSweep is still moving files.',
+          detail: 'If you close now, the rest of the files stay where they are. You can undo the moved ones later.',
+          buttons: ['Keep open', 'Close anyway'],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (response === 0) {
+          quitting = false;
+          return;
+        }
+      }
+      closing = true;
+      // preventDefault above also cancelled a quit (Cmd+Q), so ask for it again.
+      if (quitting) app.quit();
+      else win?.close();
+    })();
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 }
 
-app.whenReady().then(createWindow);
+// One window, one backend. A second start brings the first window forward.
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+  app.whenReady().then(createWindow);
+} else {
+  app.quit();
+}
 
 app.on('window-all-closed', () => {
   stopPython();
@@ -88,7 +133,12 @@ app.on('window-all-closed', () => {
   }
 });
 
+// before-quit comes before the close question, so the backend must still run there.
 app.on('before-quit', () => {
+  quitting = true;
+});
+
+app.on('will-quit', () => {
   stopPython();
 });
 

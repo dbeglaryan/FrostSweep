@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import io
 import logging
@@ -10,15 +11,16 @@ import os
 import threading
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from core import config as cfg
-from core import duplicates, scanner
+from core import duplicates, journal, scanner
 from core.config import ConfigDict
 from core.filters import apply_filters
-from core.organizer import build_preview, organize_files, undo_moves
+from core.organizer import build_preview, organize_files, undo_run
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +45,26 @@ CONFIG_DIR: str = os.path.dirname(os.path.abspath(__file__))
 _config_path: str = os.path.join(CONFIG_DIR, 'frostsweep_config.json')
 _recent_path: str = os.path.join(CONFIG_DIR, 'recent_folders.json')
 _app_config: ConfigDict = cfg.load_config(_config_path)
-_last_moves: list[tuple[str, str]] = []
-_last_log: list[dict[str, Any]] | None = None
 _recent_folders: list[str] = cfg.load_recent_folders(_recent_path)
 _state_lock = threading.Lock()
 
 
+JOB_WAIT_SECONDS = 2.0
+STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron's 2 second limit
+
+
 def _categories() -> list[str]:
     return cfg.get_categories(_app_config)
+
+
+def _runs_dir() -> str:
+    """Undo journals live beside the settings file."""
+    return os.path.join(os.path.dirname(_config_path), 'runs')
+
+
+@app.exception_handler(journal.Busy)
+def _busy(_request: Request, _exc: journal.Busy) -> JSONResponse:
+    return JSONResponse({"detail": "FrostSweep is already moving files. Try again when it has finished."}, 409)
 
 
 # --- Path validation ---
@@ -106,6 +120,9 @@ class OrganizeRequest(BaseModel):
     filters: FilterParams = Field(default_factory=FilterParams)
     dup_strategy: str = "Rename"
     dry_run: bool = False
+
+class UndoRequest(BaseModel):
+    run_id: str | None = None
 
 class PreviewRequest(BaseModel):
     folder: str
@@ -193,40 +210,57 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
 
 @app.post("/api/organize")
 def organize(req: OrganizeRequest) -> dict[str, Any]:
-    global _last_moves, _last_log
     folder = _validate_folder(req.folder)
-    files = scanner.iter_files(folder, req.recursive)
-    files = apply_filters(
-        files,
-        min_size_mb=req.filters.min_size_mb,
-        max_size_mb=req.filters.max_size_mb,
-        after_date=req.filters.after_date,
-        before_date=req.filters.before_date,
-        ext_whitelist=req.filters.ext_whitelist,
-        ext_blacklist=req.filters.ext_blacklist,
-    )
     with _state_lock:
-        result = organize_files(
-            files, _app_config, _categories(),
-            dup_strategy=req.dup_strategy,
-            dry_run=req.dry_run,
+        config = copy.deepcopy(_app_config)
+    with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
+        journal.load_all(_runs_dir())  # settle an interrupted run before its files move again
+        files = apply_filters(
+            scanner.iter_files(folder, req.recursive),
+            min_size_mb=req.filters.min_size_mb,
+            max_size_mb=req.filters.max_size_mb,
+            after_date=req.filters.after_date,
+            before_date=req.filters.before_date,
+            ext_whitelist=req.filters.ext_whitelist,
+            ext_blacklist=req.filters.ext_blacklist,
         )
-        if not req.dry_run:
-            _last_moves = result['moves']
-            _last_log = result['log_data']
-    return result
+        try:
+            return organize_files(
+                files, config, cfg.get_categories(config),
+                dup_strategy=req.dup_strategy,
+                dry_run=req.dry_run,
+                journal_dir=_runs_dir(),
+                folder=folder,
+            )
+        except OSError as e:
+            raise HTTPException(500, f"Nothing was moved, because the undo record could not be saved: {e}")
+
+
+@app.get("/api/undo")
+def undo_status() -> dict[str, Any]:
+    """What Undo would do now. The UI asks on load and after every run."""
+    try:
+        with journal.job_lock(_runs_dir(), STATUS_WAIT_SECONDS):
+            run = journal.newest_undoable(journal.load_all(_runs_dir()))
+    except journal.Busy:
+        return {"busy": True, "run": None}
+    if run is None:
+        return {"busy": False, "run": None}
+    return {"busy": False, "run": {
+        "id": run.id, "started": run.info.get('started', ''),
+        "folder": run.info.get('folder', ''), "count": len(run.undoable()),
+    }}
 
 
 @app.post("/api/undo")
-def undo() -> dict[str, Any]:
-    global _last_moves
-    with _state_lock:
-        if not _last_moves:
-            return {"success": 0, "failed": 0, "errors": ["Nothing to undo"]}
-        moves = list(_last_moves)
-        _last_moves = []
-    result = undo_moves(moves)
-    return result
+def undo(req: UndoRequest | None = None) -> dict[str, Any]:
+    with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
+        run = journal.newest_undoable(journal.load_all(_runs_dir()))
+        if run is None:
+            return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [], "remaining": 0}
+        if req and req.run_id and req.run_id != run.id:
+            raise HTTPException(409, "Another run is now the latest one. Check it and press Undo again.")
+        return undo_run(run)
 
 
 @app.post("/api/duplicates")
@@ -260,10 +294,11 @@ def delete_category(name: str) -> dict[str, Any]:
 
 @app.post("/api/export-log")
 def export_log(req: ExportLogRequest) -> dict[str, str]:
-    with _state_lock:
-        if _last_log is None or len(_last_log) == 0:
-            raise HTTPException(400, "No log data to export")
-        log_data = list(_last_log)
+    with journal.job_lock(_runs_dir(), JOB_WAIT_SECONDS):
+        logs = (journal.log_rows(run) for run in journal.load_all(_runs_dir()))
+        log_data = next((rows for rows in logs if rows), None)
+    if not log_data:
+        raise HTTPException(400, "No log data to export")
 
     save_path = _validate_save_path(req.save_path)
     try:
@@ -288,7 +323,8 @@ if __name__ == "__main__":
     parser.add_argument("--config-dir", type=str, default=None)
     args = parser.parse_args()
     if args.config_dir:
-        CONFIG_DIR = args.config_dir
+        CONFIG_DIR = os.path.abspath(args.config_dir)
+        os.makedirs(CONFIG_DIR, exist_ok=True)
         _config_path = os.path.join(CONFIG_DIR, 'frostsweep_config.json')
         _recent_path = os.path.join(CONFIG_DIR, 'recent_folders.json')
         _app_config = cfg.load_config(_config_path)

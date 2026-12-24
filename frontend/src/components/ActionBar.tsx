@@ -1,4 +1,5 @@
 import { Search, Eye, Play, Undo2, Copy } from 'lucide-react';
+import type { UndoRun } from '../types';
 
 interface Props {
   onScan: () => void;
@@ -6,7 +7,7 @@ interface Props {
   onOrganize: () => void;
   onUndo: () => void;
   onDetectDuplicates: () => void;
-  canUndo: boolean;
+  undoRun: UndoRun | null;
   recursive: boolean;
   onRecursiveChange: (v: boolean) => void;
   dryRun: boolean;
@@ -28,8 +29,9 @@ export default function ActionBar(props: Props) {
       <button onClick={props.onOrganize} disabled={props.loading} className="btn-success flex items-center gap-1.5">
         <Play size={15} /> Organize
       </button>
-      <button onClick={props.onUndo} disabled={!props.canUndo || props.loading} className="btn-warning flex items-center gap-1.5">
-        <Undo2 size={15} /> Undo
+      <button onClick={props.onUndo} disabled={!props.undoRun || props.loading} className="btn-warning flex items-center gap-1.5"
+        title={props.undoRun ? `${props.undoRun.folder}, ${new Date(props.undoRun.started).toLocaleString()}` : undefined}>
+        <Undo2 size={15} /> {props.undoRun ? `Undo ${props.undoRun.count} files` : 'Undo'}
       </button>
       <button onClick={props.onDetectDuplicates} disabled={props.loading} className="btn-danger flex items-center gap-1.5">
         <Copy size={15} /> Duplicates

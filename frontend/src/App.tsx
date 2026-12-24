@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Snowflake, FolderKanban, Copy, Settings } from 'lucide-react';
-import type { ScanStats, FilterParams, ActivityEntry, CategoryData, DuplicateReport as DupReportType } from './types';
+import type { ScanStats, FilterParams, ActivityEntry, CategoryData, DuplicateReport as DupReportType, UndoRun } from './types';
 import * as api from './api/client';
 import ThemeToggle from './components/ThemeToggle';
 import SourcePicker from './components/SourcePicker';
@@ -33,7 +33,7 @@ export default function App() {
   const [dupStrategy, setDupStrategy] = useState('Rename');
   const [progress, setProgress] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [canUndo, setCanUndo] = useState(false);
+  const [undoRun, setUndoRun] = useState<UndoRun | null>(null);
   const [log, setLog] = useState<ActivityEntry[]>([]);
   const [dupReport, setDupReport] = useState<DupReportType | null>(null);
   const [confirmOrganize, setConfirmOrganize] = useState(false);
@@ -51,6 +51,22 @@ export default function App() {
     }
     return f;
   }, [filters, selectedExts, extensions.length]);
+
+  // Ask the backend what Undo would do. It remembers across reloads and restarts.
+  const refreshUndo = useCallback(async () => {
+    try {
+      let status = await api.getUndoStatus();
+      while (status.busy) {  // a run is still going, for example after a page reload
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        status = await api.getUndoStatus();
+      }
+      setUndoRun(status.run);
+    } catch {
+      setUndoRun(null);
+    }
+  }, []);
+
+  useEffect(() => { refreshUndo(); }, [refreshUndo]);
 
   // Load config on mount
   useEffect(() => {
@@ -137,25 +153,31 @@ export default function App() {
         if (result.errors.length > 0) {
           result.errors.forEach(e => addLog(`  Error: ${e.file}: ${e.error}`, 'danger'));
         }
-        setCanUndo(result.total_moved > 0);
+        if (result.already_organized > 0) {
+          addLog(`${result.already_organized} files were already in place`, 'info');
+        }
       }
     } catch (e: any) {
       addLog(e.message, 'danger');
     }
+    await refreshUndo();
     setLoading(false);
   };
 
   const handleUndo = async () => {
+    if (!undoRun) return;
     setLoading(true);
     try {
       addLog('Undoing last organization...', 'info');
-      const result = await api.undoOrganize();
+      const result = await api.undoOrganize(undoRun.id);
       addLog(`Undo: ${result.success} restored, ${result.failed} failed`, result.failed > 0 ? 'warning' : 'success');
       result.errors.forEach(e => addLog(`  ${e}`, 'warning'));
-      setCanUndo(false);
+      result.conflicts.forEach(c =>
+        addLog(`  A newer file is at ${c.original_path}. Kept both. The old one is ${c.restored_as}`, 'warning'));
     } catch (e: any) {
       addLog(e.message, 'danger');
     }
+    await refreshUndo();
     setLoading(false);
   };
 
@@ -266,7 +288,7 @@ export default function App() {
               <ActionBar
                 onScan={handleScan} onPreview={handlePreview} onOrganize={handleOrganize}
                 onUndo={handleUndo} onDetectDuplicates={handleDetectDuplicates}
-                canUndo={canUndo} recursive={recursive} onRecursiveChange={setRecursive}
+                undoRun={undoRun} recursive={recursive} onRecursiveChange={setRecursive}
                 dryRun={dryRun} onDryRunChange={setDryRun}
                 dupStrategy={dupStrategy} onDupStrategyChange={setDupStrategy}
                 loading={loading}
