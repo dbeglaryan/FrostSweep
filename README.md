@@ -77,8 +77,8 @@ cd backend && python -m pytest tests/ -v
 # Desktop shell tests
 npm run test:electron
 
-# Frontend type check
-cd frontend && npx tsc --noEmit
+# Frontend type check and build
+cd frontend && npm run build
 ```
 
 ## Architecture

@@ -3,8 +3,14 @@
 import json
 import os
 import sys
+import tempfile
 
 import pytest
+
+# The default destinations are in ~/Downloads and are worked out when core.config is first
+# imported. Move the home folder before that, so no test can touch the developer's own files.
+_fake_home = tempfile.TemporaryDirectory(prefix='frostsweep-home-')
+os.environ['HOME'] = os.environ['USERPROFILE'] = _fake_home.name
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

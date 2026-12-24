@@ -169,11 +169,11 @@ npm run package
 
 ### Run Tests
 ```bash
-# Backend (62 tests)
+# Backend
 cd backend && python -m pytest tests/ -v
 
-# Frontend type check
-cd frontend && npx tsc --noEmit
+# Frontend type check and build
+cd frontend && npm run build
 ```
 
 ---

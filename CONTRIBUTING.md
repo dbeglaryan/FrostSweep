@@ -20,7 +20,7 @@ Thank you for your interest in contributing!
 2. Make your changes
 3. Run the test suite: `cd backend && python -m pytest tests/ -v`
 4. Run the desktop shell tests: `npm run test:electron`
-5. Run the frontend type check: `cd frontend && npx tsc --noEmit`
+5. Run the frontend type check and build: `cd frontend && npm run build`
 6. Commit with a clear message describing the change
 7. Open a Pull Request
 

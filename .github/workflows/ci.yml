@@ -37,12 +37,10 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
-      - name: Type check
+      # "tsc --noEmit" alone checks no files: the root tsconfig only lists references.
+      - name: Type check and build
         working-directory: frontend
-        run: npx tsc --noEmit
-      - name: Build
-        working-directory: frontend
-        run: npx vite build
+        run: npm run build
 
   desktop:
     runs-on: ${{ matrix.os }}
