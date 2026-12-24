@@ -196,6 +196,15 @@ def log_rows(run: Run) -> list[dict[str, Any]]:
     ]
 
 
+def has_runs(folder: str) -> bool:
+    """True when folder holds the record of a run. Only its names are looked at. The folder
+    alone proves nothing: the app makes it the first time it asks what Undo would do."""
+    try:
+        return bool(_run_files(folder))
+    except OSError:
+        return False
+
+
 def _run_files(folder: str) -> list[str]:
     try:
         return sorted(f for f in os.listdir(folder)

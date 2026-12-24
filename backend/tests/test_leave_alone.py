@@ -428,7 +428,7 @@ def test_protected_folder_is_pruned_from_a_walk(client, program_folder, tmp_path
 def test_protected_destination_is_refused_on_save_and_before_a_run(client, program_folder, tmp_path):
     bad = str(program_folder / 'Sorted')
     assert save_destinations(client, pdf=bad).status_code == 400
-    app_module._app_config['image_location'] = bad
+    app_module._app_config['images_location'] = bad
     pdf = put(tmp_path / 'src' / 'a.pdf')
     r = client.post('/api/organize', json={'folder': str(tmp_path / 'src')})
     assert r.status_code == 400 and pdf.exists()
@@ -554,22 +554,22 @@ def test_dot_in_a_name_is_not_an_extension_and_undo_removes_new_folders(client, 
 
 
 def test_undo_keeps_folders_it_did_not_create_or_that_are_in_use(client, tmp_path, out):
-    (out / 'image').mkdir(parents=True)
+    (out / 'images').mkdir(parents=True)
     put(tmp_path / 'src' / 'a.pdf')
     put(tmp_path / 'src' / 'b.jpg')
     organize(client, tmp_path / 'src')
     put(out / 'documents' / 'mine.txt')
     client.post('/api/undo')
-    assert tree(out) == {'image': None, 'documents': None, 'documents/mine.txt': b'x'}
+    assert tree(out) == {'images': None, 'documents': None, 'documents/mine.txt': b'x'}
 
 
 def test_a_finished_run_keeps_a_folder_the_user_emptied(client, tmp_path, out):
     put(tmp_path / 'src' / 'a.pdf')
     put(tmp_path / 'src' / 'b.jpg')
     organize(client, tmp_path / 'src')
-    (out / 'image' / 'b.jpg').rename(tmp_path / 'b.jpg')
+    (out / 'images' / 'b.jpg').rename(tmp_path / 'b.jpg')
     client.get('/api/undo')  # the app asks this on every start and after every run
-    assert (out / 'image').is_dir()
+    assert (out / 'images').is_dir()
 
 
 @pytest.mark.parametrize('out_existed', [False, True])
@@ -583,16 +583,16 @@ def test_undo_keeps_folders_that_a_new_link_above_them_leads_to(client, tmp_path
     # folders of their own with the same names. One of them is empty.
     other = tmp_path / 'other'
     (other / 'documents').mkdir(parents=True)
-    (other / 'image').mkdir()
+    (other / 'images').mkdir()
     os.rename(out / 'documents' / 'a.pdf', other / 'documents' / 'a.pdf')
-    os.rename(out / 'image' / 'b.jpg', tmp_path / 'b.jpg')
-    for folder in (out / 'documents', out / 'image', out):
+    os.rename(out / 'images' / 'b.jpg', tmp_path / 'b.jpg')
+    for folder in (out / 'documents', out / 'images', out):
         folder.rmdir()
     make_link(out, other)
     r = client.post('/api/undo').json()
     assert (r['success'], r['failed']) == (1, 1)
     assert (tmp_path / 'src' / 'a.pdf').exists()
-    assert (other / 'documents').is_dir() and (other / 'image').is_dir()
+    assert (other / 'documents').is_dir() and (other / 'images').is_dir()
     assert os.path.lexists(out)
 
 

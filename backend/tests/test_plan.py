@@ -102,7 +102,10 @@ def test_the_plan_says_what_moves_where_and_how_much(box):
         str(src), 2, 3, 1)
     [item] = [i for i in plan["items"] if i["source"] == str(src / "a.pdf")]
     assert item == {"source": str(src / "a.pdf"), "target": str(out / "docs" / "a.pdf"),
-                    "category": "documents", "size": 2, "renamed": False}
+                    "category": "documents", "size": 2, "renamed": False,
+                    # How the rule table matched it, for the plan's notes.
+                    "how": "extension", "suffix": ".pdf", "subfolder": "",
+                    "folder_renamed": False, "compound": None}
     assert plan["skipped"] == [] and plan["left_alone"]["counts"] == {}
 
 
@@ -455,13 +458,13 @@ def test_a_file_that_cannot_be_planned_skips_only_itself(box, monkeypatch):
     """One odd file must not fail the whole plan (FS-T1 kept this)."""
     src, out, client = box
     put(src, {"a.pdf": "1", "b.jpg": "2"})
-    real = organizer.file_ext
+    real = organizer.two_part_type  # the planner's own look at how the file matched
 
-    def odd(path, known=()):
+    def odd(path, match):
         if path.endswith("b.jpg"):
             raise TypeError("something odd")
-        return real(path, known)
-    monkeypatch.setattr(organizer, "file_ext", odd)
+        return real(path, match)
+    monkeypatch.setattr(organizer, "two_part_type", odd)
     plan = make_plan(client, src)
     assert [os.path.basename(i["source"]) for i in plan["items"]] == ["a.pdf"]
     assert [(os.path.basename(s["source"]), s["reason"]) for s in plan["skipped"]] == [

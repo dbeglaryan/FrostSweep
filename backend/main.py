@@ -30,8 +30,9 @@ from core.config import ConfigDict
 from core.filters import apply_filters
 from core.organizer import (
     DestinationError, Plan, build_plan, check_destinations, dry_run_result, execute_plan,
-    folder_replaced, undo_run,
+    folder_replaced, match_details, undo_run,
 )
+from core.rules import RuleTable, compile_rules
 from version import VERSION
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,21 @@ app.add_middleware(
 CONFIG_DIR: str = os.path.dirname(os.path.abspath(__file__))
 _config_path: str = os.path.join(CONFIG_DIR, 'frostsweep_config.json')
 _recent_path: str = os.path.join(CONFIG_DIR, 'recent_folders.json')
-_app_config: ConfigDict = cfg.load_config(_config_path)
+
+
+def _runs_dir() -> str:
+    """Undo journals live beside the settings file."""
+    return os.path.join(os.path.dirname(_config_path), 'runs')
+
+
+def _used_before() -> bool:
+    """True when FrostSweep was already used with this settings folder: it keeps the recent
+    folders or the record of a run there, and only using it makes those. Such an install
+    keeps the defaults it sorted with if it never saved rules of its own (load_config)."""
+    return os.path.lexists(_recent_path) or journal.has_runs(_runs_dir())
+
+
+_app_config: ConfigDict = cfg.load_config(_config_path, _used_before())
 _recent_folders: list[str] = cfg.load_recent_folders(_recent_path)
 # The newest plan only: (id, source folder, plan, left-alone summary). It runs once.
 _plan: tuple[str, str, Plan, dict[str, Any]] | None = None
@@ -79,9 +94,22 @@ def _categories_changed() -> None:
     _categories_version += 1
 
 
-def _runs_dir() -> str:
-    """Undo journals live beside the settings file."""
-    return os.path.join(os.path.dirname(_config_path), 'runs')
+def _config_reply() -> dict[str, Any]:
+    """The settings as every settings endpoint returns them. Call with _state_lock held."""
+    return {"config": _app_config, "categories": _categories(),
+            "warnings": cfg.rule_warnings(_app_config)}
+
+
+def _save_first_rules() -> None:
+    """Save the rules of an install that has none saved yet. Called once, at start.
+
+    Which defaults an install starts with depends on whether it was used before
+    (_used_before). Using it leaves recent folders and runs behind, so unless its rules are
+    saved now, a new install would be taken for an older one at its next start and its files
+    would go to other folders.
+    """
+    if not os.path.lexists(_config_path):
+        cfg.save_config(_config_path, _app_config)
 
 
 # --- Error replies ---
@@ -254,11 +282,12 @@ class ConfigUpdateRequest(BaseModel):
 # --- Shared by preview and organize ---
 def _collect(
     folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
-    config: ConfigDict,
+    config: ConfigDict, table: RuleTable,
 ) -> tuple[list[str], scanner.FolderScan, int]:
     """Files a run may move, what it leaves alone and why, and how many the filters left out.
 
-    Preview and organize both use this, so they always start from the same list.
+    Preview and organize both use this, so they always start from the same list. table is
+    the request's rule table, the one its plan uses too.
     """
     found = scanner.scan_folder(folder, recursive)
     files = apply_filters(
@@ -269,12 +298,11 @@ def _collect(
         before_date=filters.before_date,
         ext_whitelist=filters.ext_whitelist,
         ext_blacklist=filters.ext_blacklist,
-        known=scanner.known_extensions(config),
     )
     filtered_out = len(found.files) - len(files)
     # Unknown types inside subfolders usually belong to something. Leave them by default.
     if not (move_unknown if move_unknown is not None else not recursive):
-        files, unknown = scanner.split_unknown(files, config)
+        files, unknown = scanner.split_unknown(files, config, table)
         for path in unknown:
             found.skip(path, 'unknown type')
     return files, found, filtered_out
@@ -289,10 +317,7 @@ def health() -> dict[str, str]:
 @app.get("/api/config")
 def get_config() -> dict[str, Any]:
     with _state_lock:
-        return {
-            "config": _app_config,
-            "categories": _categories(),
-        }
+        return _config_reply()
 
 
 @app.put("/api/config")
@@ -325,7 +350,7 @@ def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
                 raise ApiError(400, 'bad_category_name', str(e))
             _categories_changed()
         cfg.save_config(_config_path, _app_config)
-        return {"config": _app_config, "categories": _categories()}
+        return _config_reply()
 
 
 @app.get("/api/recent-folders")
@@ -342,9 +367,10 @@ def scan_directory(req: ScanRequest) -> dict[str, Any]:
         _recent_folders = cfg.save_recent_folder(_recent_path, folder, _recent_folders)
         config = copy.deepcopy(_app_config)
     # Reading every file takes a while, so it happens outside the lock that guards the settings.
+    table = compile_rules(config)  # one per request, so the counts are by the plan's own rules
     found = scanner.scan_folder(folder, req.recursive)
-    extensions = scanner.scan_extensions(found.files, scanner.known_extensions(config))
-    stats = scanner.compute_scan_stats(found.files, config, cfg.get_categories(config))
+    extensions = scanner.scan_extensions(found.files, table.suffixes)
+    stats = scanner.compute_scan_stats(found.files, config, cfg.get_categories(config), table)
     return {"extensions": extensions, "stats": stats, "left_alone": found.summary()}
 
 
@@ -357,9 +383,11 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         config = copy.deepcopy(_app_config)
         version = _categories_version
     # Listing and comparing files takes a while, so it happens outside the lock.
-    files, found, filtered_out = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
+    table = compile_rules(config)  # one per request: the split and the plan agree on every file
+    files, found, filtered_out = _collect(folder, req.recursive, req.filters, req.move_unknown,
+                                          config, table)
     plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone,
-                      folder=folder, folder_id=found.folder_id)
+                      folder=folder, folder_id=found.folder_id, table=table)
     plan_id = uuid.uuid4().hex
     left_alone = found.summary()
     with _state_lock:
@@ -375,7 +403,7 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         "filtered_out": filtered_out,
         "items": [
             {"source": i.source, "target": i.target, "category": i.category,
-             "size": i.size, "renamed": i.renamed}
+             "size": i.size, "renamed": i.renamed, **match_details(i)}
             for i in plan.items
         ],
         "skipped": [asdict(s) for s in plan.skipped],
@@ -416,10 +444,13 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
             if not folder_replaced(folder, plan.folder_id):
                 check_destinations(config, folder)
         else:
-            files, found, _ = _collect(folder, req.recursive, req.filters, req.move_unknown, config)
+            table = compile_rules(config)
+            files, found, _ = _collect(folder, req.recursive, req.filters, req.move_unknown,
+                                       config, table)
             left_alone = found.summary()
             plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy,
-                              found.left_alone, folder=folder, folder_id=found.folder_id)
+                              found.left_alone, folder=folder, folder_id=found.folder_id,
+                              table=table)
             if req.dry_run:
                 return {**dry_run_result(plan), 'left_alone': left_alone}
         try:
@@ -485,7 +516,7 @@ def add_category(req: AddCategoryRequest) -> dict[str, Any]:
             raise ApiError(400, 'bad_category_name', error)
         _categories_changed()
         cfg.save_config(_config_path, _app_config)
-        return {"config": _app_config, "categories": _categories()}
+        return _config_reply()
 
 
 @app.delete("/api/categories/{name}")
@@ -498,7 +529,7 @@ def delete_category(name: str) -> dict[str, Any]:
             raise ApiError(400, 'catch_all_category', error)
         _categories_changed()
         cfg.save_config(_config_path, _app_config)
-        return {"config": _app_config, "categories": _categories()}
+        return _config_reply()
 
 
 @app.post("/api/export-log")
@@ -540,6 +571,7 @@ if __name__ == "__main__":
         os.makedirs(CONFIG_DIR, exist_ok=True)
         _config_path = os.path.join(CONFIG_DIR, 'frostsweep_config.json')
         _recent_path = os.path.join(CONFIG_DIR, 'recent_folders.json')
-        _app_config = cfg.load_config(_config_path)
+        _app_config = cfg.load_config(_config_path, _used_before())
         _recent_folders = cfg.load_recent_folders(_recent_path)
+    _save_first_rules()
     uvicorn.run(app, host="127.0.0.1", port=args.port)

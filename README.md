@@ -90,6 +90,8 @@ The **Appearance** choice is not in them. The page keeps it in its own storage, 
 
 `frostsweep_config.json` holds the whole list of rules (the file calls them categories), so a rule you delete stays deleted after a restart. A file you write by hand is used as it is: rules it does not list are not added. Without any rules in it, the defaults are used.
 
+A new install starts with the categories Images, Documents, Installers, Archives, Music and Video, each moving files into a folder of the same name in Downloads, and Other Files for the files that fit none of them. Settings saved by an earlier version keep their categories, names and folders exactly. An install that has already been used, which shows in `recent_folders.json` or a run in the `runs` folder, but never saved settings keeps the earlier defaults (documents, image, music, video, setup_files and compressed_files, into `Downloads/PDF`, `Image`, `Music`, `Video`, `EXE` and `ZIP`), because its files are already in those folders. The backend saves the settings when it first starts, so a later start never takes a new install for an older one.
+
 ### Running Tests
 
 Each command works from the top folder, in PowerShell as in a macOS or Linux shell:
@@ -130,7 +132,7 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/health` | Health check, with the backend's version |
-| GET | `/api/config` | Get configuration and categories |
+| GET | `/api/config` | Get configuration, categories and warnings about them |
 | PUT | `/api/config` | Update configuration |
 | POST | `/api/scan` | Scan a directory. The window no longer uses it: choosing a folder makes its plan |
 | POST | `/api/preview` | Make a plan. Nothing moves |
@@ -183,6 +185,39 @@ Every row of `skipped` also has `code`, after `match`: why the file or folder st
 | `gone` | It is no longer there. Only in the result of a run |
 | `name_taken` | Its new name was taken after the plan was made. `match` names the taken path. Only in the result of a run |
 | `left_alone` | Left alone for a reason this version has no code of its own for |
+
+### How a file finds its category
+
+Preview, organize, the scan's counts and the leave-alone split all ask one table, built once per request from the categories, so they agree about every file. Only the name decides; nothing is read from the disk.
+
+1. Of the last two parts of a name, the longest one a category lists wins: `.tar.gz` before `.gz`.
+2. An inner part never overrides the last one: `invoice.pdf.exe` is a program.
+3. A `.tar` packed with something no category lists, such as `site.tar.lz4`, goes with the category that lists `.tar` (or else `.tgz`). Only packers count: `x.tar.scr` is a program.
+4. When the last part is a number, rules 1 to 3 look at the rest of the name once: `app.log.1` goes with `.log` and `movie.7z.001` with `.7z`, if a category lists them.
+5. A type that two categories list goes to the first of them. Other Files always comes last, so a category you made for one of its types wins.
+6. Everything else goes to Other Files, into a folder named after its type, or `UNKNOWN` when it has none. Text after the last dot is a type only if it has no spaces and is not all digits: `Invoice No. 45` has none.
+
+Each item of a plan says which rule found its category:
+
+| `how` | The category was found by |
+|-------|---------------------------|
+| `extension` | the file's extension, such as `.pdf`. No note needed |
+| `compound` | a two-part extension a category lists, such as `.tar.gz` |
+| `tar` | rule 3: a `.tar` packed with something no category lists |
+| `numbered` | rule 4: the type before a number, for a numbered copy or part |
+| `unlisted` | nothing: no category lists its type, so it goes to Other Files |
+| `no_type` | nothing: it has no type, so it goes to Other Files, `UNKNOWN` |
+
+`suffix` is the extension that decided, in lower case, with its dot, and `''` for `no_type`. `subfolder` is, for Other Files, the folder for the file's type inside the Other Files folder, such as `PSD` or `UNKNOWN`, and `''` for every other category. That folder is made safe on every system, and `folder_renamed` is `true` when it needed a safer name than the type: `.aux` files go in `AUX_`, because Windows reads `AUX` as a device, characters Windows refuses or nobody sees become `_`, and a type longer than 32 characters is cut. `compound` is the two-part type read as one: the listed type for `compound`, such as `.tar.gz`, and the file's own `.tar` and packer for `tar`, such as `.tar.lz4`. It is `null` for every other match.
+
+### Warnings about the categories
+
+Each row of `warnings` has `code`, `extension`, `categories` and `detail`, a sentence for people. Saving still works when there are warnings, so a settings file from an earlier version can always be saved.
+
+| `code` | What it points out |
+|--------|--------------------|
+| `overlap` | Two or more categories list `extension`, in `categories`, the one its files go to first. Other Files is always last |
+| `never_matches` | `extension` has more than two parts, such as `.js.map.gz`. Only the last two parts of a name are read, so no file matches it |
 
 ### Error replies
 

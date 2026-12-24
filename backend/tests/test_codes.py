@@ -228,13 +228,13 @@ def test_rows_the_plan_adds_itself_have_codes(app, monkeypatch):
         monkeypatch.setattr(module, 'check_destinations', lambda config, folder='': None)
     put(out, {'image': 'a file where the folder should be'})
     put(src, {'a.pdf': '1', 'b.txt': '2', 'c.pdf': '3', 'd.jpg': '4', 'e.md': '5'})
-    real_ext = organizer.file_ext
+    real_type = organizer.two_part_type  # the planner's own look at how the file matched
 
-    def odd(path, known=()):
+    def odd(path, match):
         if path.endswith('b.txt'):
             raise TypeError('something odd')
-        return real_ext(path, known)
-    monkeypatch.setattr(organizer, 'file_ext', odd)
+        return real_type(path, match)
+    monkeypatch.setattr(organizer, 'two_part_type', odd)
     monkeypatch.setattr(organizer, 'os', _Refuses('lstat', src / 'c.pdf'))
 
     plan = make_plan(client, src)

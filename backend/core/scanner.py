@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import os
 import stat
+import unicodedata
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import safety
 from .config import ConfigDict
+
+if TYPE_CHECKING:
+    # rules imports file_ext from here, so at run time it is imported inside the functions.
+    from .rules import RuleTable
 
 MAX_LEFT_ALONE_ITEMS = 200
 
@@ -199,29 +204,35 @@ def iter_files(folder: str, recursive: bool = False) -> list[str]:
 
 
 def file_ext(path: str, known: Collection[str] = ()) -> str:
-    """Lower-case extension, or '' when the text after the last dot is not one.
+    """Lower-case, composed extension, or '' when the text after the last dot is not one.
 
-    'Invoice No. 45' and 'app.log.1' have no extension unless the user lists it.
+    'Invoice No. 45' and 'app.log.1' have no extension unless the user lists it. Composed
+    (NFC) as the rule table compares types, so known can be its suffixes: macOS may store
+    'é' as 'e' and a separate accent.
     """
     ext = os.path.splitext(path)[1].lower()
+    if not ext.isascii():
+        ext = unicodedata.normalize('NFC', ext)
     if ext in known:
         return ext
     body = ext[1:]
     return '' if not body or body.isdigit() or ' ' in body else ext
 
 
-def known_extensions(config: ConfigDict) -> set[str]:
-    return {e.lower() for v in config.values() if isinstance(v, list)
-            for e in v if isinstance(e, str)}
+def split_unknown(
+    files: list[str], config: ConfigDict, table: RuleTable | None = None,
+) -> tuple[list[str], list[str]]:
+    """Split into files whose type a category lists, and all others. A numbered copy of a
+    listed type (app.log.1) and a packed tar count as listed, as the plan files them so.
 
-
-def split_unknown(files: list[str], config: ConfigDict) -> tuple[list[str], list[str]]:
-    """Split into files whose type is in a category, and all others."""
-    known = known_extensions(config)
+    table is the request's rule table; without it one is built from config.
+    """
+    from .rules import compile_rules  # rules imports this module
+    table = table or compile_rules(config)
     matched: list[str] = []
     unknown: list[str] = []
     for f in files:
-        (matched if file_ext(f, known) in known else unknown).append(f)
+        (matched if table.match(f).listed else unknown).append(f)
     return matched, unknown
 
 
@@ -236,13 +247,18 @@ def scan_extensions(files: list[str], known: Collection[str] = ()) -> list[str]:
 
 
 def compute_scan_stats(
-    files: list[str], config: ConfigDict, categories: list[str],
+    files: list[str], config: ConfigDict, categories: list[str], table: RuleTable | None = None,
 ) -> dict[str, Any]:
-    from .organizer import match_category_and_destination
+    """Counts and sizes, by the category the run would use for each file.
+
+    table is the request's rule table; without it one is built from config. categories is
+    no longer needed, because the table keeps the settings' order itself.
+    """
+    from .rules import compile_rules  # rules imports this module
+    table = table or compile_rules(config)
 
     file_list = [(f, st) for f in files if (st := safety.file_stat(f)) is not None]
     total_count = len(file_list)
-    known = known_extensions(config)
     total_size = 0
     breakdown: dict[str, dict[str, Any]] = {}
     sizes: list[dict[str, Any]] = []
@@ -250,8 +266,7 @@ def compute_scan_stats(
     for f, st in file_list:
         size = st.st_size
         total_size += size
-        ext = file_ext(f, known)
-        _, cat = match_category_and_destination(ext, config, categories)
+        cat = table.match(f).category
         if cat not in breakdown:
             breakdown[cat] = {'count': 0, 'size': 0}
         breakdown[cat]['count'] += 1

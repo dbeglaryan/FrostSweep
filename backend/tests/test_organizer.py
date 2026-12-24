@@ -1,6 +1,7 @@
 """Tests for file organization: matching, preview, organize, undo."""
 import os
-from core.organizer import match_category_and_destination, build_preview, organize_files, undo_moves
+from core.organizer import build_preview, organize_files, undo_moves
+from core.rules import compile_rules
 from core.scanner import iter_files
 from core.config import get_default_config, get_categories
 
@@ -12,32 +13,37 @@ def _cats(config=None):
     return get_categories(config or _cfg())
 
 
+def _match(name):
+    m = compile_rules(_cfg()).match(name)
+    return m.destination, m.category
+
+
 def test_match_pdf():
-    dest, tag = match_category_and_destination('.pdf', _cfg(), _cats())
+    dest, tag = _match('report.pdf')
     assert tag == 'documents'
     assert dest is not None
 
 
 def test_match_jpg():
-    dest, tag = match_category_and_destination('.jpg', _cfg(), _cats())
-    assert tag == 'image'
+    dest, tag = _match('photo.jpg')
+    assert tag == 'images'
 
 
 def test_match_other_files():
-    dest, tag = match_category_and_destination('.psd', _cfg(), _cats())
+    dest, tag = _match('design.psd')
     assert tag == 'other_files'
     assert 'PSD' in dest
 
 
 def test_match_unknown():
-    dest, tag = match_category_and_destination('.xyz999', _cfg(), _cats())
+    dest, tag = _match('data.xyz999')
     assert dest is not None  # catch-all sends unknown exts to other_files
     assert tag == 'other_files'
     assert 'XYZ999' in dest
 
 
 def test_match_empty():
-    dest, tag = match_category_and_destination('', _cfg(), _cats())
+    dest, tag = _match('README')
     assert tag == 'other_files'
     assert dest is not None  # catch-all even for empty extension
 

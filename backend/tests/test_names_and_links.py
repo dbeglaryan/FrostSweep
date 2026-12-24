@@ -335,15 +335,15 @@ def test_a_folder_above_swapped_for_a_link_during_the_walk_is_caught(tmp_path, m
 @pytest.mark.parametrize('endpoint', ['preview', 'organize'])
 def test_no_file_leaves_through_a_link_in_the_sorted_folder(
         client, tmp_path, monkeypatch, endpoint):
-    """An archive can leave a link named like a destination, Downloads/PDF, that points to
-    \\\\host\\share. Following it would contact that computer, and the run would move the
+    """An archive can leave a link named like a destination, Downloads/Documents, that points
+    to \\\\host\\share. Following it would contact that computer, and the run would move the
     user's files there. Review plan and the run refuse it before anything looks through it.
     Saving the settings, adding a category and loading the settings at start do not look
     through it either."""
     downloads, elsewhere = tmp_path / 'Downloads', tmp_path / 'elsewhere'  # elsewhere: the share
     invoice = put(downloads / 'invoice.pdf', 'mine')
     elsewhere.mkdir()
-    link = downloads / 'PDF'
+    link = downloads / 'Documents'
     make_folder_link(link, elsewhere)
     config = app_module._app_config
     for key, value in get_default_config().items():

@@ -1,4 +1,4 @@
-"""File organization: matching, planning, carrying out a plan, undo."""
+"""File organization: planning, carrying out a plan, undo. Matching is the rule table's (rules)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from .config import ConfigDict, destination_problems, link_problem
 from .mover import (
     PART_PREFIX, explain, real_location, refuse_reserved, remove_empty_dirs, safe_move,
 )
-from .scanner import file_ext, known_extensions, reason_code
+from .rules import How, RuleTable, compile_rules, two_part_type
+from .scanner import reason_code
 
 logger = logging.getLogger(__name__)
 
@@ -68,38 +69,6 @@ _LEFT_ALONE = {
 }
 
 
-def match_category_and_destination(
-    file_extension: str, config: ConfigDict, categories: list[str],
-) -> tuple[str | None, str]:
-    destination: str | None = None
-    category_tag = "other_files"
-    matched = False
-    for category in categories:
-        cat_exts = config.get(category, [])
-        if not isinstance(cat_exts, list):
-            continue
-        if file_extension in [e.lower() for e in cat_exts]:
-            category_tag = category
-            matched = True
-            if category == "other_files":
-                subfolder = file_extension.lstrip(".").upper() or "UNKNOWN"
-                destination = os.path.join(
-                    config.get("other_files_location") or os.path.expanduser('~/Downloads/Other'),
-                    subfolder
-                )
-            else:
-                destination = config.get(f"{category}_location")
-            break
-    # True catch-all: unmatched extensions go to other_files
-    if not matched:
-        subfolder = file_extension.lstrip(".").upper() if file_extension else "UNKNOWN"
-        destination = os.path.join(
-            config.get("other_files_location") or os.path.expanduser('~/Downloads/Other'),
-            subfolder
-        )
-    return destination, category_tag
-
-
 def check_destinations(config: ConfigDict, folder: str = "") -> None:
     """Raise DestinationError, naming every category, if a saved destination is not safe to use.
 
@@ -149,7 +118,14 @@ class PlanItem:
     category: str
     size: int
     mtime_ns: int
-    renamed: bool
+    renamed: bool  # the file's own name was taken there, so it gets a number
+    # How the rule table matched the file (rules.Match), for the notes the plan shows. The
+    # defaults suit a file matched by its plain extension.
+    how: How = 'extension'
+    suffix: str = ''
+    subfolder: str = ''
+    folder_renamed: bool = False
+    compound: str | None = None  # the two-part type read as one, '.tar.gz' or '.tar.lz4'
 
 
 @dataclass(frozen=True)
@@ -298,6 +274,7 @@ def build_plan(
     left_alone: Iterable[dict[str, str]] = (),
     folder: str = "",
     folder_id: safety.EntryId | None = None,
+    table: RuleTable | None = None,
 ) -> Plan:
     """Decide the fate of every file. Moves nothing.
 
@@ -308,6 +285,10 @@ def build_plan(
     listed it; without it, the plan takes what folder is now. Raises DestinationError first if
     a saved destination is not safe to use, and as soon as it meets a destination through such
     a link.
+
+    table is the request's rule table, so the plan agrees with the leave-alone split made
+    with it; without it one is built from config. categories is no longer needed, because the
+    table keeps the settings' order itself.
     """
     if folder_id is None and folder:
         folder_id = _entry_id(folder)
@@ -316,7 +297,7 @@ def build_plan(
     # look through that, so then none is made: every file becomes a row of skipped below.
     if not folder_replaced(folder, folder_id):
         check_destinations(config, folder)
-    known = known_extensions(config)
+    rule_table = table or compile_rules(config)  # once per plan: each file is a few lookups
     items: list[PlanItem] = []
     skipped: list[PlanSkip] = []
     destinations: dict[str, _Destination] = {}
@@ -355,9 +336,9 @@ def build_plan(
         if os.path.basename(source).startswith(PART_PREFIX):
             skipped.append(PlanSkip(source, _SAYS['scratch_copy'], code='scratch_copy'))
             return
-        destination, category = match_category_and_destination(
-            file_ext(fp, known), config, categories)
-        if not isinstance(destination, str) or not destination.strip():
+        m = rule_table.match(fp)
+        destination, category = m.destination, m.category
+        if destination is None:
             why = f"Category '{category}' has no destination folder"
             skipped.append(PlanSkip(source, why, code='no_destination'))
             return
@@ -408,6 +389,8 @@ def build_plan(
         items.append(PlanItem(
             source=source, target=target, category=category,
             size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != base,
+            how=m.how, suffix=m.suffix, subfolder=m.subfolder,
+            folder_renamed=m.folder_renamed, compound=two_part_type(fp, m),
         ))
 
     for fp in files:
@@ -593,20 +576,29 @@ def _log_entry(item: PlanItem, time: str, dry_run: bool) -> dict[str, Any]:
     }
 
 
+def match_details(item: PlanItem) -> dict[str, Any]:
+    """How the rule table matched the item, as the plan sends it for its notes."""
+    return {'how': item.how, 'suffix': item.suffix, 'subfolder': item.subfolder,
+            'folder_renamed': item.folder_renamed, 'compound': item.compound}
+
+
 def build_preview(
     files: list[str],
     config: ConfigDict,
     categories: list[str],
     dup_strategy: str = RENAME,
     folder: str = "",
+    table: RuleTable | None = None,
 ) -> list[dict[str, Any]]:
     """The plan in the shape of the old preview. folder is the folder being sorted."""
+    plan = build_plan(files, config, categories, dup_strategy, folder=folder, table=table)
     return [{
         'current_path': item.source,
         'destination_path': item.target,
         'category': item.category,
         'duplicate': item.renamed,
-    } for item in build_plan(files, config, categories, dup_strategy, folder=folder).items]
+        **match_details(item),
+    } for item in plan.items]
 
 
 def organize_files(
@@ -619,13 +611,14 @@ def organize_files(
     journal_dir: str | None = None,
     folder: str = "",
     left_alone: Iterable[dict[str, str]] = (),
+    table: RuleTable | None = None,
 ) -> dict[str, Any]:
     """Plan and, unless dry_run, carry out in one call. The UI does not use this: it approves a plan.
 
     folder is the folder being sorted. With journal_dir, raises OSError before the first move
     if the journal cannot be written.
     """
-    plan = build_plan(files, config, categories, dup_strategy, left_alone, folder)
+    plan = build_plan(files, config, categories, dup_strategy, left_alone, folder, table=table)
     if dry_run:
         return dry_run_result(plan)
     return execute_plan(plan, progress_callback, journal_dir, folder)

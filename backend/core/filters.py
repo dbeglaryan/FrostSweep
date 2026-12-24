@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from datetime import datetime
 
+from .rules import compile_rules
 from .safety import file_stat, reserved_part
-from .scanner import file_ext
 
 
 def apply_filters(
@@ -17,24 +16,24 @@ def apply_filters(
     before_date: str | None = None,
     ext_whitelist: list[str] | None = None,
     ext_blacklist: list[str] | None = None,
-    known: Collection[str] = (),
 ) -> list[str]:
+    """The files that pass every filter given. A file passes a list of types exactly when a
+    category with just those types would take it, so the filters agree with the plan: '.log'
+    keeps app.log.1, '.tar.gz' keeps backup.tar.gz and '*.pdf' keeps PDFs. A typed type
+    counts as one even if it is only digits, such as '.001'.
+    """
     # None means "no whitelist". An empty list means "nothing is allowed".
-    whitelist = _normalize_exts(ext_whitelist) if ext_whitelist is not None else None
-    blacklist = _normalize_exts(ext_blacklist) if ext_blacklist else []
-
-    # An extension the user typed counts as one, even if it is only digits.
-    known = {*known, *(whitelist or ()), *blacklist}
+    keep = compile_rules({'keep': ext_whitelist}) if ext_whitelist is not None else None
+    drop = compile_rules({'drop': ext_blacklist}) if ext_blacklist else None
 
     after_ts = _parse_date(after_date)
     before_ts = _parse_date(before_date)
 
     filtered: list[str] = []
     for f in files:
-        ext = file_ext(f, known)
-        if whitelist is not None and ext not in whitelist:
+        if keep is not None and keep.match(f).category != 'keep':
             continue
-        if blacklist and ext in blacklist:
+        if drop is not None and drop.match(f).category == 'drop':
             continue
         if reserved_part(f):
             # Kept without a look: Windows would show the size and date of the file it reads
@@ -55,15 +54,6 @@ def apply_filters(
             continue
         filtered.append(f)
     return filtered
-
-
-def _normalize_exts(exts: list[str]) -> list[str]:
-    result: list[str] = []
-    for e in exts:
-        e = e.strip().lower()
-        if e:
-            result.append(e if e.startswith('.') else f'.{e}')
-    return result
 
 
 def _parse_date(date_str: str | None) -> float | None:

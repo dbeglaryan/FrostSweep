@@ -26,6 +26,8 @@ BUNDLE_SUFFIXES = (
     # macOS shows these folders as one document or one media library.
     '.photoslibrary', '.imovielibrary', '.fcpbundle', '.logicx', '.band', '.rtfd',
     '.pages', '.numbers', '.key', '.musiclibrary', '.tvlibrary',
+    # Older macOS installer packages are folders too. A .pkg file is sorted as an installer.
+    '.pkg', '.mpkg',
 )
 
 # Unfinished downloads and lock files. '.frostflow.part' is covered by '.part'.
@@ -282,7 +284,7 @@ def reserved_part(path: str) -> str | None:
         return None
     rest = os.path.splitdrive(path)[1]
     last = rest[max(rest.rfind('\\'), rest.rfind('/')) + 1:]
-    if not _MAYBE_REWRITTEN.search(rest) and not _is_device_name(last):
+    if not _MAYBE_REWRITTEN.search(rest) and not is_device_name(last):
         return None  # nearly every path: one search instead of a look at each part
     *folders, name = re.split(r'[\\/]', rest)
     for part in folders:
@@ -298,10 +300,12 @@ def _win32_rewrites(part: str) -> bool:
 
 
 def _win32_reserved(name: str) -> bool:
-    return _win32_rewrites(name) or _is_device_name(name)
+    return _win32_rewrites(name) or is_device_name(name)
 
 
-def _is_device_name(name: str) -> bool:
+def is_device_name(name: str) -> bool:
+    """True when Windows opens a device for name, alone or before an extension: 'AUX', 'com1.txt'.
+    The rule table gives a folder named like this a safer name, on every system."""
     return name.partition('.')[0].rstrip(' ').upper() in _DEVICE_NAMES
 
 

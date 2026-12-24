@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -14,7 +15,33 @@ logger = logging.getLogger(__name__)
 
 ConfigDict = dict[str, Any]
 
+# The rules a new install starts with, each with a folder of its own name. The catch-all,
+# other_files, comes last and lists no type: it is where the files that fit no rule go when
+# the user asks for them to move, each type in a folder of its own (Other/PSD).
 DEFAULT_CONFIG: ConfigDict = {
+    'images': ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.heic', '.svg', '.bmp', '.tiff',
+               '.tif', '.heif', '.avif', '.jfif'],
+    'documents': ['.pdf', '.docx', '.xlsx', '.pptx', '.txt', '.odt', '.rtf', '.doc', '.xls',
+                  '.ppt', '.csv', '.ods', '.odp', '.md', '.epub'],
+    'installers': ['.exe', '.msi', '.msix', '.appx', '.dmg', '.pkg', '.deb', '.rpm', '.appimage',
+                   '.apk', '.iso'],
+    'archives': ['.zip', '.7z', '.rar', '.tar', '.gz', '.tar.gz', '.tgz', '.bz2', '.xz', '.zst'],
+    'music': ['.mp3', '.flac', '.wav', '.m4a', '.ogg', '.aac', '.wma', '.opus', '.aiff', '.aif'],
+    'video': ['.mp4', '.mkv', '.mov', '.avi', '.webm', '.wmv', '.m4v', '.mpg', '.mpeg', '.3gp',
+              '.srt'],
+    'other_files': [],
+    'images_location': os.path.expanduser("~/Downloads/Images"),
+    'documents_location': os.path.expanduser("~/Downloads/Documents"),
+    'installers_location': os.path.expanduser("~/Downloads/Installers"),
+    'archives_location': os.path.expanduser("~/Downloads/Archives"),
+    'music_location': os.path.expanduser("~/Downloads/Music"),
+    'video_location': os.path.expanduser("~/Downloads/Video"),
+    'other_files_location': os.path.expanduser("~/Downloads/Other"),
+}
+
+# The rules every install started with before the ones above. An install that has sorted files
+# with them, and never saved rules of its own, keeps them: its files are already in these folders.
+OLD_DEFAULT_CONFIG: ConfigDict = {
     'documents': ['.pdf', '.docx', '.doc', '.txt', '.xlsx', '.pptx', '.csv'],
     'image': ['.jpeg', '.jpg', '.webp', '.svg', '.png', '.gif', '.bmp', '.tiff'],
     'music': ['.mp3', '.wav', '.flac', '.aac', '.ogg'],
@@ -32,8 +59,10 @@ DEFAULT_CONFIG: ConfigDict = {
 }
 
 
-def get_default_config() -> ConfigDict:
-    return dict(DEFAULT_CONFIG)
+def get_default_config(old: bool = False) -> ConfigDict:
+    """A copy of the rules a new install starts with. With old=True, of the rules every install
+    started with before those. A deep copy, so a change to it never changes the defaults."""
+    return copy.deepcopy(OLD_DEFAULT_CONFIG if old else DEFAULT_CONFIG)
 
 
 def category_key(name: str) -> str:
@@ -42,13 +71,19 @@ def category_key(name: str) -> str:
 
 
 def clean_extensions(extensions: list[str]) -> list[str]:
-    exts = [e.strip() for e in extensions if e.strip()]
-    return [e if e.startswith('.') else f'.{e}' for e in exts]
+    """The types as the rule table reads them, so the settings show what will really match:
+    'PDF' and '*.pdf' are saved as '.pdf', and each type once."""
+    from .rules import clean_extensions as clean  # rules imports this module
+    return clean(extensions)
 
 
 def default_destination(name: str) -> str:
-    """The folder a category gets when the user leaves its destination blank."""
-    built_in = DEFAULT_CONFIG.get(f"{name}_location")
+    """The folder a category gets when the user leaves its destination blank.
+
+    A category of the defaults gets its default folder. One that only the old defaults had,
+    such as 'setup_files', gets the folder it got then (Downloads/EXE).
+    """
+    built_in = DEFAULT_CONFIG.get(f"{name}_location", OLD_DEFAULT_CONFIG.get(f"{name}_location"))
     if not isinstance(built_in, str):
         built_in = os.path.expanduser(f"~/Downloads/{name.replace('_', ' ').title()}")
     return os.path.normpath(built_in)
@@ -174,12 +209,15 @@ def repair_destinations(config: ConfigDict) -> None:
         config[f"{name}_location"] = path
 
 
-def load_config(config_path: str) -> ConfigDict:
+def load_config(config_path: str, used_before: bool = False) -> ConfigDict:
     """The saved settings as they are. The defaults are used only when nothing usable is saved.
 
     Laying the file over the defaults would bring back every default category the user deleted.
+    used_before says FrostSweep has already been used with this settings folder. Without a
+    usable file it then keeps the old default rules, which it sorted with: a switch would send
+    the same kind of file to a second folder. A new install gets the new ones.
     """
-    config = get_default_config()
+    config = get_default_config(old=used_before)
     try:
         if os.path.exists(config_path):
             with open(config_path, 'r') as f:
@@ -210,6 +248,39 @@ def get_categories(config: ConfigDict) -> list[str]:
     if 'other_files' not in categories:
         categories.append('other_files')
     return categories
+
+
+def rule_warnings(config: ConfigDict) -> list[dict[str, Any]]:
+    """What the settings page should point out about the saved rules, as rows with a code.
+
+    'overlap': two or more categories list one type. Until it is in only one, its files go to
+    the first of them (X11-08), and the catch-all always comes last. 'never_matches': a type
+    of three or more parts, such as '.js.map.gz'. Only the last two parts of a name are read,
+    so no file can match it. Saving such settings still works, so an old file can be saved.
+    """
+    from .rules import compile_rules  # rules imports this module
+    table = compile_rules(config)
+    rows: list[dict[str, Any]] = []
+    for extension, owners in table.overlaps.items():
+        both = 'both ' if len(owners) == 2 else ''
+        rows.append({'code': 'overlap', 'extension': extension, 'categories': list(owners),
+                     'detail': f"{extension} is in {both}{_listing(owners)}. Keep it in one. "
+                               f"Files go to '{_label(owners[0])}' for now."})
+    for extension, rule in table.rules.items():
+        if extension.count('.') > 2:
+            owners = table.overlaps.get(extension, (rule.category,))
+            rows.append({'code': 'never_matches', 'extension': extension,
+                         'categories': list(owners),
+                         'detail': f"{extension} in {_listing(owners)} has more than two parts. "
+                                   "Only the last two parts of a name are read, so no file "
+                                   "matches it."})
+    return rows
+
+
+def _listing(names: tuple[str, ...]) -> str:
+    """Category names as a sentence lists them: 'Tax', 'Documents' and 'Letters'."""
+    quoted = [f"'{_label(name)}'" for name in names]
+    return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
 
 
 def add_category(
