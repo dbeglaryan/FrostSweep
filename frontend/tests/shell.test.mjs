@@ -169,6 +169,23 @@ test('the page gives the keys the handlers that make a plan, never the ones that
   ]);
   assert.equal(app.match(/api\.undoOrganize\(/g)?.length, 1);
   assert.match(app, /const undo = async \(run: UndoRun\) => \{[^]*?api\.undoOrganize\(run\.id\)/);
+  // A reload finds a run that is going on, and never starts one. The mark is read before it is removed.
+  const load = app.slice(app.indexOf('const load = async'), app.indexOf('load(true);'));
+  assert.match(load, /api\.getJob\(\)/);
+  assert.match(load, /const came = undoFromRecord\(readUndoMark\(\), latest\);[^]*saveUndoMark\(null\)/);
+  assert.doesNotMatch(load, /runPlan|undoOrganize|handleApprove|undo\(/);
+  // Every Undo all… asks first: Tidy, History, the strip and the receipt only open the question
+  assert.equal(app.match(/onUndo(All)?=\{/g).length, 4);
+  assert.equal(app.match(/onUndo(All)?=\{askUndo\}/g).length, 4);
+  const ask = app.slice(app.indexOf('const askUndo = '), app.indexOf('\n  };', app.indexOf('const askUndo = ')));
+  assert.match(ask, /setUndoing\(undoAsked\(undoRun\)\)/);
+  assert.doesNotMatch(ask, /undo\(|undoOrganize/);
+  // over the page alone: the plan dialog shows for a plan or a run only
+  assert.match(app, /const planOpen = plan !== null \|\| run !== null;/);
+  assert.match(app, /\{planOpen && \(\s*<PlanDialog/);
+  // and only the button of the question, or of what came of it, puts files back
+  assert.deepEqual(app.match(/\bundo\(.*/g), ['undo(next);']);
+  assert.match(app, /onPutBack=\{\(\) => \{[^}]*if \(next && next\.id === undoing\.run\?\.id\) undo\(next\);/);
   // The plan-making handlers themselves never move a file
   const body = name => app.slice(app.indexOf(`const ${name} = async`), app.indexOf('\n  };', app.indexOf(`const ${name} = async`)));
   for (const name of ['handleScan', 'handleReview', 'handleSaveConfig']) {
@@ -201,10 +218,16 @@ test('while FrostSweep works, the title says what it does, in any view', () => {
   const dl = 'C:\\Users\\you\\Downloads';
   assert.equal(windowTitle('tidy', dl, { doing: 'look', folder: dl }), 'Looking through Downloads – FrostSweep');
   assert.equal(windowTitle('rules', dl, { doing: 'plan', folder: dl }), 'Looking through Downloads – FrostSweep');
-  // Until the file service reports progress, the totals only
+  // Before the first file, the totals only
   assert.equal(windowTitle('tidy', dl, { doing: 'move', count: 212 }), 'Moving 212 files – FrostSweep');
   assert.equal(windowTitle('settings', dl, { doing: 'move', count: 1 }), 'Moving 1 file – FrostSweep');
   assert.equal(windowTitle('history', dl, { doing: 'undo', count: 211 }), 'Putting back 211 files – FrostSweep');
+  // Then the file it has come to, and the receipt when it has ended
+  assert.equal(windowTitle('tidy', dl, { doing: 'move', count: 212, file: 121, total: 212 }), 'Moving 121 of 212 – FrostSweep');
+  assert.equal(windowTitle('history', dl, { doing: 'undo', count: 40, file: 12, total: 40 }), 'Putting back 12 of 40 – FrostSweep');
+  assert.equal(windowTitle('tidy', dl, { doing: 'done', count: 211 }), 'Done: 211 moved – FrostSweep');
+  assert.equal(windowTitle('tidy', dl, { doing: 'stopped', count: 121 }), 'Stopped: 121 moved – FrostSweep');
+  assert.equal(windowTitle('tidy', dl, { doing: 'done', count: null }), 'Downloads – FrostSweep');
   // Short jobs keep the title of the view
   assert.equal(windowTitle('duplicates', dl, { doing: 'copies', folder: dl }), 'Duplicates – FrostSweep');
   assert.equal(windowTitle('rules', dl, { doing: 'save-rules' }), 'Rules – FrostSweep');
@@ -219,28 +242,33 @@ test('the strip promises that nothing moves without approval, before and after a
     long: 'Nothing moves until you approve a plan. Every run can be undone, even after a restart.',
     short: 'Nothing moves until you approve. Every run can be undone.',
   };
-  for (const view of VIEWS.map(v => v.id)) assert.deepEqual(stripFor(view, false, null, NOW), promise, view);
+  for (const view of VIEWS.map(v => v.id)) assert.deepEqual(stripFor(view, false, null, null, NOW), promise, view);
   // Tidy and History have their own way to the run, so they do not repeat "Undo all…".
-  assert.deepEqual(stripFor('tidy', false, RUN, NOW), promise);
-  assert.deepEqual(stripFor('history', false, RUN, NOW), promise);
+  assert.deepEqual(stripFor('tidy', false, RUN, RUN.count, NOW), promise);
+  assert.deepEqual(stripFor('history', false, RUN, RUN.count, NOW), promise);
 });
 
 test('in Duplicates, Rules and Settings the strip names the last run and offers Undo all…', () => {
   const when = formatWhen(RUN.started, NOW);
   assert.ok(when.startsWith('today at '), when);
   for (const view of ['duplicates', 'rules', 'settings']) {
-    assert.deepEqual(stripFor(view, false, RUN, NOW), {
+    assert.deepEqual(stripFor(view, false, RUN, RUN.count, NOW), {
       kind: 'last-run', undo: true,
       long: `Last run ${when}: moved 211 files out of Downloads. Every run can be undone.`,
       short: `Last run ${when}: 211 moved.`,
     }, view);
   }
-  assert.match(stripFor('rules', false, { ...RUN, count: 1 }, NOW).long, /: moved 1 file out of Downloads\./);
+  assert.match(stripFor('rules', false, { ...RUN, count: 1 }, 1, NOW).long, /: moved 1 file out of Downloads\./);
+  // Some files can be back already: the strip says how many the run moved, or only what can go back
+  assert.match(stripFor('rules', false, { ...RUN, count: 2 }, 45, NOW).long, /: moved 45 files out of Downloads\./);
+  const unknown = stripFor('rules', false, { ...RUN, count: 2 }, null, NOW);
+  assert.equal(unknown.long, `Last run ${when}: 2 files from Downloads can go back. Every run can be undone.`);
+  assert.equal(unknown.short, `Last run ${when}: 2 can go back.`);
 });
 
 test('when the file service is not running, the strip says so in every view, with nothing to press', () => {
   for (const view of VIEWS.map(v => v.id)) {
-    assert.deepEqual(stripFor(view, true, RUN, NOW), {
+    assert.deepEqual(stripFor(view, true, RUN, RUN.count, NOW), {
       kind: 'service', undo: false,
       long: 'The file service is not running. Nothing can move until it restarts.',
       short: 'The file service is not running.',

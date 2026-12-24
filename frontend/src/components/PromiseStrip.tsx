@@ -5,14 +5,15 @@ const ICONS = { promise: ShieldCheck, 'last-run': HistoryIcon, service: OctagonA
 
 interface Props {
   strip: Strip;
-  onUndo: () => void;  // "Undo all…"
+  locked: boolean;     // a request is running
+  onUndo: () => void;  // "Undo all…", which asks first
 }
 
 /**
  * The bottom strip of section 4.4 of the design, under the page in every view. Both texts are on the
  * page and the width of the window shows one, so a zoomed window gets the short one too.
  */
-export default function PromiseStrip({ strip, onUndo }: Props) {
+export default function PromiseStrip({ strip, locked, onUndo }: Props) {
   const Icon = ICONS[strip.kind];
   return (
     // tabIndex: F6 can move the focus here when the strip has no button
@@ -20,7 +21,7 @@ export default function PromiseStrip({ strip, onUndo }: Props) {
       <Icon size={16} className="strip-icon" />
       <span className="strip-long">{strip.long}</span>
       <span className="strip-short">{strip.short}</span>
-      {strip.undo && <button type="button" onClick={onUndo} className="btn">Undo all…</button>}
+      {strip.undo && <button type="button" disabled={locked} onClick={onUndo} className="btn">Undo all…</button>}
     </footer>
   );
 }

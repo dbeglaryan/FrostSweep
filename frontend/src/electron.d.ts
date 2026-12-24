@@ -15,6 +15,10 @@ interface ElectronAPI {
   getKnownFolders: () => Promise<{ downloads: KnownFolderInfo | null; desktop: KnownFolderInfo | null }>;
   /** Opens the folder of a file with the file selected. The answer says if it could: 'gone' when nothing is there. */
   showInFolder: (path: string) => Promise<'shown' | 'gone' | 'cannot'>;
+  /** Opens a folder the last run moved files into, and never a file. */
+  openPath: (folder: string) => Promise<'opened' | 'gone' | 'cannot'>;
+  /** How far files are, from 0 to 1, on the taskbar button, or null when they are done. */
+  setProgress: (fraction: number | null) => Promise<void>;
   /** The full path of a file or folder dropped on the window, or null. */
   getPathForFile: (file: File) => string | null;
 }

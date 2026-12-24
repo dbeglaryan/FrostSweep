@@ -5,7 +5,7 @@
 ## 1. TOOL IDENTITY
 
 - **Tool name:** FrostSweep
-- **One-line tagline:** Cross-platform app that tidies folders by your rules, with a plan to review and one-click undo
+- **One-line tagline:** Cross-platform app that tidies folders by your rules, with a plan to review and undo
 - **GitHub repo URL:** https://github.com/dbeglaryan/FrostSweep
 - **Author:** Daniel Beglaryan (FrostNode)
 - **License:** MIT
@@ -54,12 +54,12 @@
 | 1 | **Look Through a Folder** | Choose Downloads, Desktop, a recent folder or any other, or drop one on the window. FrostSweep looks through it at once and says how many files can go into how many folders and how many stay where they are. The numbers always add up, and looking through never changes anything. | ScanSearch |
 | 2 | **Your Own Rules** | Create, edit, and delete rules in place: each names file types and the folder they go to. What cannot be saved is said under its field, and a file type in two rules is pointed out. Six built-in rules out of the box (Images, Documents, Installers, Archives, Music and Video), each with a folder of its own name, plus Other Files for everything else. Existing settings keep their own. | Layers |
 | 3 | **Review the Plan** | See exactly where every file will move, and under which name, before anything moves. The plan groups files by the folder they go into, most files first, with their sizes, finds any file as you type (Ctrl+F) and shows big groups 200 files at a time. It points out files that would leave a folder OneDrive, Dropbox or iCloud Drive keeps in sync, files copied to another drive, files kept together, and the site a download came from. It says in one line how many stay where they are and why, and its last group gives each reason in plain words, with a few of the names. | Eye |
-| 4 | **Moves Exactly as Approved** | The run carries out the plan you approved and never picks another name or folder. A file that changed, was removed, or whose new name was taken in the meantime stays where it is, and the log says so. Files that belong together, such as a film and its subtitles, move together or not at all. | FileOutput |
-| 5 | **One-Click Undo** | Put the files of the last run back at once, from Tidy or from History. Files return to where they were, with parent folders recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
+| 4 | **Moves Exactly as Approved** | The run carries out the plan you approved and never picks another name or folder. A file that changed, was removed, or whose new name was taken in the meantime stays where it is, and the receipt says so. Files that belong together, such as a film and its subtitles, move together or not at all. | FileOutput |
+| 5 | **Undo** | Put the files of the last run back, from any view, also after a restart. It asks first, shows its progress and can be stopped and continued. Files return to where they were, with parent folders recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
 | 6 | **Exact Copies** | Find files with the same content, whatever their names, compared with an MD5 checksum. Lists every place a copy is in, the most space first, and says how much the extra copies use. Show in folder opens the folder with the file selected. It only reports: FrostSweep never deletes a copy. | FileSearch |
 | 7 | **Six-Dimension Filtering** | Filter by smallest and largest size, changed after and before dates, only these file types, and never these file types, in the options under the folder's name. All filters combine for precise targeting, the plan updates a moment after the last change, and it names them in one sentence and counts the files they left out. | ScanSearch |
 | 8 | **File Types to Sort** | One box per rule, with the number of files each would move in this folder. Untick a rule and its files stay where they are. Select all, or Select none to pick the few you want. | Layers |
-| 9 | **Real-Time Activity Log** | Colour-coded, timestamped log of every step: looking through, plans, moves, problems. Follows new lines while you are at its end, clearable, and the latest run can be saved as a CSV receipt. | FileText |
+| 9 | **Live Progress, Stop and a Receipt** | While files move, the window counts them ("Moving 128 of 212 files"), names the file on its way and shows how far each folder is, and so does the taskbar button. Stop finishes the current file, so none is left half moved. The receipt then says how many files moved and where to, which could not move and why, opens each folder, and can be saved as a CSV file. | ReceiptText |
 | 10 | **Where Files Will Go** | A row for each folder files go into, most files first, with the number of files, their size and a thin line for its share, and a last row that says why the other files stay where they are. | Database |
 | 11 | **Light & Dark Themes** | In Settings, choose Same as Windows (Same as macOS, or Same as the system on Linux), Light or Dark. The default follows the system. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Cool grey surfaces with one blue accent (deep blue in light, ice blue in dark); text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings. | Eye |
 | 12 | **Native Desktop Dialogs** | OS-native folder picker and file save dialogs via Electron IPC. Falls back to browser prompts when running without Electron. | HardDrive |
@@ -110,11 +110,11 @@ cd backend && python main.py --port 19542
 **Tags:** `migration` `filtering` `selective-move`
 
 ### 4.5 Safe Reorganization with Undo
-**Description:** Tidying a shared folder but not sure if the new structure works for everyone. Review the plan, move the files, and if it doesn't work out — click Undo to put everything back exactly where it was.
+**Description:** Tidying a shared folder but not sure if the new structure works for everyone. Review the plan, move the files, and if it doesn't work out — click Undo all to put the files back where they were.
 **Command:**
 ```bash
-# Review the plan → Move → Read the result in the Activity log
-# Not happy? Click Undo → All files put back
+# Review the plan → Move → Read the receipt
+# Not happy? Click Undo all → Put back 841 files
 ```
 **Tags:** `undo` `safe-operations` `reversible`
 
@@ -189,7 +189,7 @@ cd frontend && npm run build
 **Icon:** HardDrive
 
 ### Phase 2: React Frontend
-**Description:** Vite-built React SPA with 31 components and 5 views (Tidy, History, Duplicates, Rules, Settings) behind one nav pane, which becomes a row of tabs in a narrow window through container queries. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, keyboard shortcuts and activity logging. Wraps everything in an ErrorBoundary.
+**Description:** Vite-built React SPA with 35 components and 5 views (Tidy, History, Duplicates, Rules, Settings) behind one nav pane, which becomes a row of tabs in a narrow window through container queries. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, keyboard shortcuts and the progress of a run. Wraps everything in an ErrorBoundary.
 **Icon:** Layers
 
 ### Phase 3: FastAPI Backend
@@ -213,13 +213,12 @@ cd frontend && npm run build
 | Cross-platform desktop app | Yes | Windows only | Windows only | macOS only |
 | Custom rules | Yes | Yes | Yes | Yes |
 | Plan to review before moving | Yes | No | No | Yes |
-| One-click undo | Yes | No | No | No |
+| Undo | Yes | No | No | No |
 | Exact copies (by content) | Yes | No | No | No |
 | Six-dimension filtering | Yes | Partial | Partial | Partial |
 | Dark/light theme | Yes | No | No | N/A (CLI) |
 | REST API backend | Yes | No | No | No |
 | Open source | Yes | No | Yes | Yes |
-| Real-time activity log | Yes | Yes | No | No |
 | Choose the file types to sort | Yes | No | No | No |
 | Save a receipt as CSV | Yes | No | No | No |
 | Price | Free | $40+ | Free | Free |
@@ -253,18 +252,13 @@ cd frontend && npm run build
   - **Notice (only when something needs the person):** a card with a 3 px bar on its left in the colour of its kind, an icon, one bold sentence and one plain one, for example "FrostSweep is already moving files." / "Try again when it has finished."
   - **Summary card:** "Downloads has 847 items." over "842 files can go into 6 folders. 5 will stay where they are.", then Review the plan (the one main button, filled with the accent blue), a lock and "Nothing moves until you approve the plan.", and "Look through again" on the right.
   - **Where files will go:** with "Edit rules" beside it, one row per folder, for example an image icon, "Images", "to Downloads\Images" and "320 files · 1.1 GB", each with a 2 px accent line under it for its share, and a last row "Stay where they are": "3 unfinished downloads and 2 hidden or system files." Under them a link icon with "Kept together: 12 Live Photos and 1 film with its subtitles." In a synced folder, a notice in the summary card says "Desktop is synced with OneDrive." and which files would leave it, and their row says "Leaves OneDrive" in amber
-  - **Last run card (while a run can be undone):** a green check, "Last run: today at 14:23", "Moved 841 files out of Downloads." and "Undo 841 files".
+  - **Last run card (while a run can be undone):** a green check, "Last run: today at 14:23", "Moved 841 files out of Downloads into 6 folders. 1 file stayed where it was.", "Undo all…" and "See what moved". After a restart, when only the files that can still go back are known: "841 files moved out of Downloads can go back.", "Undo all…" and "Save receipt…". Below the folder card: "Downloads was tidied today at 14:23.", "Look through it again to see if anything new needs sorting." and the main button "Look through again".
+  - **Undo (a small window over the page):** "Put 841 files back?", "They go back to where they were in ~/Downloads. If a newer file now has the same name, FrostSweep keeps both.", with Cancel and "Put back 841 files" (the main button, not red). Then "Putting back 140 of 841 files", "Now putting back invoice-0423.pdf.", one 2 px progress line and Stop. Then a green check with "Put back 841 files", "All 841 files are back where they were in ~/Downloads.", a blue notice "1 newer file was kept. A newer report.pdf was already in Downloads, so the one put back is called report (restored).pdf." with "Show in folder", "Downloads has changed, so FrostSweep looks through it again." and Done.
   - **Rules list (in the Rules view):** 7 rows, each with an icon, the rule name, "Goes to" and its folder, its first seven file types ("and 6 more") and an "Edit" button. The rule being edited has a blue-tinted background with the fields Name, Folder (with "Choose folder…") and File types (one tag per type, each with a remove button), "Close" and a red outlined "Delete rule". While changes are not saved, a bar at the bottom of the page says "You have unsaved changes." with "Discard" and "Save rules". Under the list: "Add a rule", "Files that fit no rule", what happens when a name is taken, and "Always left alone" with seven kinds of files and why
   - **Duplicates (in the Duplicates view):** a card with the folder and its path, the checkbox "Include subfolders" and the main button "Look for copies". Under it "4 files have exact copies. The extra copies use 296 MB.", then one card with a row per file: a copy icon, its name, "3 copies · 2 extra copies use 186 MB" and a line per place, such as "Downloads\old\setup-notes-app-3.2.exe", each with the link "Show in folder". Files that could not be read have an amber notice. The last line reads "Largest first. To remove a copy, use Show in folder and delete it there. Removing every extra copy frees at most 296 MB." When there are none: a green check, "No copies found in Downloads." and "Looked at 265 items, including subfolders."
-  - **Activity log (bottom):** Bordered card in the page's colours, in a monospaced font, with timestamped entries (finished steps in green, warnings in amber, errors in red):
-    ```
-    [14:23:02] Left alone: 3 unfinished downloads and 2 hidden or system files.
-    [14:23:02] Looked through ~/Downloads.
-    [14:23:18] Moving 842 files…
-    [14:23:20]   ~/Downloads/locked_file.docx is open in another program.
-    [14:23:20] Moved 841 files. 5 stayed where they were. 1 could not move.
-    ```
   - **Plan window (over the page):** Title "Move 842 files (2.3 GB) into 6 folders", then "From ~/Downloads, with its subfolders. No filters. If a name is taken, a number is added.", a green shield-check with "**Nothing has moved yet.** Nothing is replaced or deleted, and you can undo the whole run later." and a shield with "5 stay where they are: 3 unfinished downloads and 2 hidden or system files." and the link "See why", and a link icon with "Kept together: 12 Live Photos and 1 film with its subtitles." When files leave a synced folder, an amber notice above them says "9 files would leave OneDrive.", where they go, and "Change where Images go". Under them the field "Find a file in this plan" and "Expand all", which stay at the top while the list scrolls. Then one collapsible group per folder, most files first: a chevron, an icon, "Documents", "to Downloads\Documents" and "120 files · 340 MB", over a table of File, Details and Size, where a taken name shows "Name taken. It will be called report_1.pdf", a photo "Live Photo, kept together" with its video indented under it, a download "from example.com", and long groups end with "Showing 200 of 456 files." and "Show 200 more". The last group, "Stay where they are" ("nothing here moves", "5 items"), has a row per reason with an icon, for example "**3 unfinished downloads.** Still downloading. They can move once they finish." and up to three names under it. The footer reads "842 files will move. 5 stay where they are." with Cancel and Move 842 files (the main button). Below 36rem wide the window fills the screen, the folder goes under the group's name and each file takes two lines.
+  - **While files move (the same window):** Title "Moving 128 of 842 files", "Now moving meeting-notes.docx to Downloads\Documents.", one 2 px progress line, then a row per folder with its own line and "88 of 88 done" (with a green check), "33 of 54 done" or "Waiting". The footer reads "Stop waits for the current file. Moved files can be put back later." with Stop, the only button.
+  - **Receipt (the same window):** a green check with "Moved 841 files", "Today at 14:23, from ~/Downloads. Nothing was replaced or deleted.", an amber notice "1 file stayed where it was. locked_file.docx is open in another program. Close it, then tidy Downloads again." with "Show in folder", then "Where they went": a row per folder with its path, "320 files" and "Open folder". The footer reads "You can undo this run from History, even after a restart." with "Undo all…", "Save receipt…" and Done (the main button).
 
 ---
 
@@ -291,7 +285,7 @@ cd frontend && npm run build
 
 ## 12. PROJECT CARD (for landing page)
 
-- **Short description:** Cross-platform app that tidies folders by your rules, with exact-copy detection, filtering, and one-click undo. Look through any folder, review the plan, then move.
+- **Short description:** Cross-platform app that tidies folders by your rules, with exact-copy detection, filtering, and undo. Look through any folder, review the plan, then move.
 - **Status:** Active
 - **Lucide icon:** FileOutput
 - **Link label:** Explore FrostSweep →

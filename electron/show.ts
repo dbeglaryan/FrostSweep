@@ -34,19 +34,32 @@ export async function showInFolder(
 ): Promise<Shown> {
   const file = localPath(value, platform);
   if (file === null) return 'cannot';
+  const found = await lookAlong(file, platform, st => st.isFile(), look);
+  if (found !== 'found') return found;
+  show(file);
+  return 'shown';
+}
+
+/**
+ * Looks at a path from localPath from the top down, and at nothing past a link. 'found' when no part of
+ * it is a link and `wanted` takes what is at its end.
+ */
+export async function lookAlong<T extends Pick<Stats, 'isSymbolicLink'> = Stats>(
+  end: string, platform: string, wanted: (found: T) => boolean,
+  look: (step: string) => Promise<T> = lstat as unknown as (step: string) => Promise<T>,
+): Promise<'found' | 'gone' | 'cannot'> {
   const p = platform === 'win32' ? path.win32 : path.posix;
-  const steps = [file];
+  const steps = [end];
   while (p.dirname(steps[0]) !== steps[0]) steps.unshift(p.dirname(steps[0]));
   try {
     for (const step of steps) {
       const found = await look(step);
       if (found.isSymbolicLink()) return 'cannot';
-      if (step === file && !found.isFile()) return 'cannot';
+      if (step === end && !wanted(found)) return 'cannot';
     }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     return code === 'ENOENT' || code === 'ENOTDIR' ? 'gone' : 'cannot';
   }
-  show(file);
-  return 'shown';
+  return 'found';
 }

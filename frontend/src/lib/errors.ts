@@ -19,7 +19,7 @@ export type ProblemAction =
   | 'show-in-folder';  // Show in folder: the one file that did not move
 
 export type ProblemKind =
-  | 'service' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'stopped' | 'out-of-date' | 'journal' | 'newer-run'
+  | 'service' | 'refused' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'stopped' | 'out-of-date' | 'journal' | 'newer-run'
   | 'destination' | 'rule-name' | 'receipt' | 'not-moved' | 'not-put-back' | 'version' | 'other';
 
 export interface Problem {
@@ -100,6 +100,12 @@ const DESTINATION = /(?:The|Windows reads the) destination of '(.+?)' (must not 
 export function serviceProblem(detail = ''): Problem {
   return problem('service', 'danger', "FrostSweep's file service is not running.",
     'Your files are safe. Restart the file service to continue.', 'restart-service', detail);
+}
+
+// The file service runs, and does not take this page for its own: the secret or the address is not
+// the one it knows. The page asks for a new secret by itself first, so then only a new start helps.
+function refusedProblem(text: string, detail: string): Problem {
+  return problem('refused', 'danger', 'The file service does not accept this window.', `Your files are safe. ${text}`, null, detail);
 }
 
 function protectedProblem(message: string, ctx: ErrorContext, detail: string): Problem {
@@ -327,7 +333,7 @@ function otherProblem(ctx: ErrorContext, detail: string, status = 0): Problem {
 /** The error codes of the engine (E10 in section 12 of the design). */
 export type ErrorCode =
   | 'no_folder' | 'folder_missing' | 'not_a_folder' | 'reserved_name' | 'bad_destination' | 'bad_category_name'
-  | 'catch_all_category' | 'plan_with_dry_run' | 'nothing_to_export' | 'export_folder_missing' | 'export_file_type'
+  | 'unknown_category' | 'wrong_token' | 'wrong_host' | 'wrong_origin' | 'catch_all_category' | 'plan_with_dry_run' | 'nothing_to_export' | 'export_folder_missing' | 'export_file_type'
   | 'protected_folder' | 'busy' | 'stopped' | 'plan_out_of_date' | 'categories_changed' | 'newer_run' | 'journal_write_failed'
   | 'export_failed' | 'invalid_request' | 'not_found' | 'method_not_allowed' | 'internal_error' | 'http_error';
 
@@ -348,6 +354,12 @@ const BY_CODE: Record<ErrorCode, Handler> = {
       `${ctx.doing === 'move' ? 'Nothing has moved. ' : ''}Choose another folder for it in Rules, then try again.`, null, detail),
   bad_category_name: (err, _ctx, detail) => ruleNameProblem(err.message, detail)
     ?? problem('rule-name', 'warn', 'A rule name cannot be used.', 'Rename the rule, then save again.', null, detail),
+  // Another window deleted a rule that this one still leaves out.
+  unknown_category: (_err, _ctx, detail) => problem('other', 'warn', 'A rule that is not ticked no longer exists.',
+    'Choose Reset options under the folder, then look through it again.', null, detail),
+  wrong_token: (_err, _ctx, detail) => refusedProblem('Close FrostSweep and open it again.', detail),
+  wrong_host: (_err, _ctx, detail) => refusedProblem('Open FrostSweep in its own window.', detail),
+  wrong_origin: (_err, _ctx, detail) => refusedProblem('Open FrostSweep in its own window.', detail),
   catch_all_category: (_err, _ctx, detail) => problem('rule-name', 'warn',
     `The ${categoryLabel('other_files')} rule cannot be deleted.`, 'FrostSweep keeps it for files that fit no other rule.', null, detail),
   plan_with_dry_run: unexplained,
@@ -366,8 +378,8 @@ const BY_CODE: Record<ErrorCode, Handler> = {
   not_found: unexplained,
   method_not_allowed: unexplained,
   internal_error: unexplained,
-  // Any other status. A 403 comes from the check of the connection itself (FS-T5).
-  http_error: (err, ctx, detail) => (err.status === 403 ? serviceProblem(detail) : otherProblem(ctx, detail, err.status)),
+  // Any other status. A 401 or 403 comes from the check of the connection itself.
+  http_error: (err, ctx, detail) => (err.status === 401 || err.status === 403 ? serviceProblem(detail) : otherProblem(ctx, detail, err.status)),
 };
 
 function isErrorCode(code: string | null): code is ErrorCode {
@@ -437,14 +449,15 @@ export function describeError(err: unknown, ctx: ErrorContext): Problem {
     return otherProblem(ctx, detail);
   }
   const detail = `${err.status || 'No answer'}: ${err.message}`;
-  // No answer at all, or a connection the file service did not accept, whatever the reply says.
-  if (err.status === 0 || err.status === 401) return serviceProblem(detail);
+  if (err.status === 0) return serviceProblem(detail);
   if (isErrorCode(err.code)) return BY_CODE[err.code](err, ctx, detail);
+  // A connection the file service did not accept, whatever the reply says
+  if (err.status === 401) return serviceProblem(detail);
   return byMessage(err, ctx, detail);
 }
 
 /** Why one file did not move or go back (section 6.2). */
-export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken' | 'together' | 'other';
+export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken' | 'together' | 'way' | 'other';
 
 /**
  * The cause in a message from a move or a put back, such as "in use by another program". The code
@@ -453,6 +466,9 @@ export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken
  */
 export function causeOf(message: string, code?: string): Cause {
   if (code === 'family' || code === 'put_back' || /^(Kept with a file it belongs with|Moved, then put back)/.test(message)) return 'together';
+  if (code === 'link_on_the_way' || code === 'folder_replaced') return 'way';
+  if (code === 'changed' || code === 'gone') return code;
+  if (code === 'name_taken') return 'taken';
   if (/in use by another program|being used by another process|winerror 3[23]\b/i.test(message)) return 'open';
   if (NO_SPACE.test(message)) return 'full';
   if (/^No longer there|no longer exists|no such file|cannot find the file/i.test(message)) return 'gone';
@@ -470,20 +486,35 @@ export interface NotDone {
   detail: string;        // the engine's own words, for the console
 }
 
-/** The files a run did not move: those the plan no longer fit, then those whose move failed. */
+// A file that did move, but could not go back after one kept together with it had failed.
+const APART = /^It moved, but could not be put back/;
+
+/** The names of the files that moved, though the files they are kept together with did not. */
+export function movedApart(result: Pick<OrganizeResult, 'errors'>): string[] {
+  return result.errors.filter(e => APART.test(e.error)).map(e => e.file);
+}
+
+/**
+ * The files a run did not move: those the plan no longer fit, then those whose move failed. The ones
+ * it did not come to, because it was stopped, have no problem, so they are not here.
+ */
 export function notMoved(
-  result: Pick<OrganizeResult, 'skipped' | 'errors'>, plan: Pick<Plan, 'items' | 'skipped'>,
+  result: Pick<OrganizeResult, 'skipped' | 'errors'> & Partial<Pick<OrganizeResult, 'moves'>>, plan: Pick<Plan, 'items' | 'skipped'>,
 ): NotDone[] {
   // The plan's own rows come first in the result. The rest were found during the run.
-  const late = result.skipped.slice(plan.skipped.length).map(s => ({
+  const added = result.skipped.slice(plan.skipped.length);
+  const late = added.filter(s => s.code !== 'stopped').map(s => ({
     name: baseName(s.source),
     // One that went back under another name, because its own was taken meanwhile, is there now.
     path: s.code === 'put_back' && s.match ? s.match : s.source,
     cause: causeOf(s.reason, s.code), drive: null, detail: s.reason,
   }));
-  // A failed move names only the file, so its plan row gives the path and where it was going.
-  const failed = result.errors.map(e => {
-    const item = plan.items.find(i => baseName(i.source) === e.file);
+  // A failed move names only the file, so its plan row gives the path and where it was going. Two
+  // folders can hold a file of that name: only the one nothing else is known about can be it.
+  const known = new Set([...(result.moves ?? []).map(([source]) => source), ...added.map(s => s.source)]);
+  const failed = result.errors.filter(e => !APART.test(e.error)).map(e => {
+    const named = plan.items.filter(i => baseName(i.source) === e.file && !known.has(i.source));
+    const item = named.length === 1 ? named[0] : undefined;
     return {
       name: e.file, path: item?.source ?? e.file, cause: causeOf(e.error),
       drive: driveOf(item?.target ?? ''), detail: e.error,
@@ -503,7 +534,7 @@ export function undoNotDone(errors: string[]): NotDone[] {
   });
 }
 
-/** One line of the log for a file that did not move, or with `undo`, did not go back. */
+/** One line for a file that did not move, or with `undo`, did not go back. */
 export function describeNotDone(d: NotDone, undo = false): string {
   switch (d.cause) {
     case 'open': return `${d.path} is open in another program.`;
@@ -513,6 +544,7 @@ export function describeNotDone(d: NotDone, undo = false): string {
     case 'full': return `${d.path} did not fit on ${d.drive ?? 'its drive'}.`;
     case 'taken': return `Another file took the new name of ${d.path} after the plan was made.`;
     case 'together': return `${d.path} stayed, because a file kept together with it could not move.`;
+    case 'way': return `${d.path} stayed, because a folder on its way was replaced or is now a link.`;
     default: return undo ? `${d.path} could not be put back.` : `${d.path} could not move.`;
   }
 }
@@ -526,6 +558,7 @@ const ONE_FILE: Record<Cause, (name: string, folder: string, drive: string) => s
   full: (n, f, d) => `${n} did not fit on ${d}. Free some space, then tidy ${f} again.`,
   taken: (n, f) => `Another file took the new name of ${n} after the plan was made. Tidy ${f} again to move it.`,
   together: (n, f) => `${n} stayed, because a file kept together with it could not move. Tidy ${f} again to try once more.`,
+  way: (n, f) => `${n} stayed, because a folder on its way was replaced or is now a link. Tidy ${f} again to try once more.`,
   other: (n, f) => `${n} could not move. Tidy ${f} again to try once more.`,
 };
 
@@ -538,9 +571,10 @@ const MANY_FILES: Record<Cause, [string, string]> = {
   full: ['did not fit on {drive}', 'did not fit on {drive}'],
   taken: ['had its new name taken after the plan was made', 'had their new names taken after the plan was made'],
   together: ['stayed with a file it is kept together with', 'stayed with files they are kept together with'],
+  way: ['had a folder on its way replaced', 'had a folder on their way replaced'],
   other: ['ran into another problem', 'ran into other problems'],
 };
-const CAUSE_ORDER: Cause[] = ['open', 'permission', 'changed', 'gone', 'full', 'taken', 'together', 'other'];
+const CAUSE_ORDER: Cause[] = ['open', 'permission', 'changed', 'gone', 'full', 'taken', 'together', 'way', 'other'];
 
 function driveWords(list: NotDone[]): string {
   const drives = [...new Set(list.map(d => d.drive))];
@@ -566,11 +600,13 @@ export function notMovedProblem(list: NotDone[], folder: string, locale?: string
   if (list.length === 0) return null;
   if (list.length === 1) {
     const [one] = list;
-    return problem('not-moved', 'warn', '1 file stayed where it was.',
+    return problem('not-moved', 'warn', one.cause === 'gone' ? '1 file could not move.' : '1 file stayed where it was.',
       ONE_FILE[one.cause](one.name, baseName(folder), one.drive ?? 'its drive'), 'show-in-folder');
   }
+  const gone = list.filter(d => d.cause === 'gone').length;
+  const still = gone === 0 ? ' They are still where they were.' : gone < list.length ? ' The others are still where they were.' : '';
   return problem('not-moved', 'warn', `${countFiles(list.length, locale)} could not move.`,
-    `${causesSentence(list, locale)}. They are still where they were.`, 'show-which');
+    `${causesSentence(list, locale)}.${still}`, 'show-which');
 }
 
 /**
@@ -578,8 +614,7 @@ export function notMovedProblem(list: NotDone[], folder: string, locale?: string
  * `remaining` is how many files of the run can still go back, as the file service counts them.
  * A file that is no longer where FrostSweep moved it cannot go back, so for it the notice offers
  * nothing to try again. The engine does not say where the others are, so without a folder the
- * sentence says where FrostSweep moved them. `button` names the button that puts files back:
- * "Put back" in the design, "Undo" until the receipt and History have it.
+ * sentence says where FrostSweep moved them. `button` names the button that puts files back.
  */
 export function notPutBackProblem(
   list: NotDone[],

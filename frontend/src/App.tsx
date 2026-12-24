@@ -1,20 +1,18 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Trash2 } from 'lucide-react';
-import type {
-  ActivityEntry, CategoryData, ConfigResponse, Plan, RuleWarning, UndoRun, LeftAlone,
-} from './types';
+import type { CategoryData, ConfigResponse, Plan, RuleWarning, UndoRun, LeftAlone } from './types';
 import * as api from './api/client';
 import { describeFilters, leftOutLine, OTHER_RULE, type TidyOptions } from './lib/filters';
 import { notShown, reportWords } from './lib/copies';
-import { countFiles, formatCount, formatWhen, receiptName } from './lib/format';
-import { categoryLabel, leftAloneCounts, planCounts, reasonsLine } from './lib/plan';
+import { formatWhen, receiptName } from './lib/format';
+import { categoryLabel, planCounts } from './lib/plan';
 import {
   addRecent, firstChoice, readRecent, recentChoices, saveRecent, welcomeChoices, type KnownFolders,
 } from './lib/folders';
 import type { Choice } from './lib/planQueue';
 import {
-  describeError, describeNotDone, notMoved, notMovedProblem, notPutBackProblem, ruleFieldProblems, serviceProblem, undoNotDone,
+  baseName, describeError, planStopped, ruleFieldProblems, serviceProblem,
   type Doing, type ErrorContext, type Problem,
 } from './lib/errors';
 import {
@@ -23,15 +21,22 @@ import {
   type RuleProblems,
 } from './lib/rules';
 import {
-  shortcutActions, statusFor, stripFor, thisComputer, windowTitle, type Busy, type LogLine, type View,
+  changedFolder, doneShare, lookedLine, readRunMark, readUndoMark, receiptFromRecord, receiptOf, saveRunMark, saveUndoMark,
+  stopJob, undoAsked, undoEnded, undoFromRecord, undoIdOf, undoRefused, undoReport, undoStarted,
+  type LastRun, type Phase, type Receipt, type UndoReport, type UndoState,
+} from './lib/run';
+import {
+  shortcutActions, statusFor, stripFor, thisComputer, windowTitle, type Busy, type Said, type View,
 } from './lib/shell';
 import { lookingThrough } from './lib/summary';
 import { currentPlatform } from './lib/theme';
+import { useJob } from './hooks/useJob';
 import { usePlan } from './hooks/usePlan';
 import { focusNextRegion, useShortcuts } from './hooks/useShortcuts';
 import AppNav from './components/AppNav';
 import PromiseStrip from './components/PromiseStrip';
-import PlanDialog from './components/PlanDialog';
+import PlanDialog, { type Saved } from './components/PlanDialog';
+import UndoDialog from './components/UndoDialog';
 import Notice from './components/Notice';
 import ErrorBoundary from './components/ErrorBoundary';
 import ConfirmDialog from './components/ConfirmDialog';
@@ -43,13 +48,13 @@ import DuplicatesView from './views/DuplicatesView';
 import RulesView from './views/RulesView';
 import SettingsView from './views/SettingsView';
 
-const LOG_LIMIT = 500;
-const DETAIL_LIMIT = 100;
 const RETRY_MS = 2000;
 const SERVICE_PROBLEM = serviceProblem();
 const NO_RULES: CategoryData[] = [];
 
-let logId = 0;
+let sayId = 0;
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /** The problem on screen and what was being done when it happened. */
 interface ShownProblem {
@@ -58,8 +63,23 @@ interface ShownProblem {
   // The view it shows in, which is where it happened, so its button does what that view does.
   // null shows it in every view, as for rules that could not load.
   view: View | null;
-  // For a problem with Undo: the run it is about. Try again only ever puts back that run's files.
-  runId?: string;
+}
+
+/** Something that worked, for a notice in the view it was asked in. */
+interface Outcome {
+  view: View;
+  tone: 'ok' | 'info';
+  title: string;
+  text: string;
+}
+
+/** The plan dialog once Move was pressed. Before that, there is only its plan. */
+interface RunState {
+  phase: Phase;
+  files: number | null;     // how many files are to move
+  problem: Problem | null;  // why Move did not start
+  receipt: Receipt | null;
+  undoId: string | null;    // the run that puts back what this one moved
 }
 
 function toCategories(cfg: ConfigResponse): CategoryData[] {
@@ -109,18 +129,37 @@ export default function App() {
   const loading = busy !== null;
   const [undoRun, setUndoRun] = useState<UndoRun | null>(null);
   const [undoKnown, setUndoKnown] = useState(false);  // the file service has said what Undo would do
-  const [log, setLog] = useState<LogLine[]>([]);
+  // What the page last said, for the status region.
+  const [said, setSaid] = useState<Said>();
   // The report of copies, with the folder it is about.
   const [copies, setCopies] = useState<CopiesFound | null>(null);
   // The plan dialog's plan, and the choice it was made for.
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planChoice, setPlanChoice] = useState<Choice | null>(null);
+  const [run, setRun] = useState<RunState | null>(null);
+  // The receipt of the latest run of this window, for See what moved. And of a run, how many files it
+  // moved, when the page knows, and how many of them Undo put back.
+  const [lastReceipt, setLastReceipt] = useState<{ id: string; receipt: Receipt } | null>(null);
+  const [putBack, setPutBack] = useState<{ id: string; moved: number | null; back: number } | null>(null);
+  const [undoing, setUndoing] = useState<UndoState | null>(null);
+  const puttingBack = useRef(false);  // files go back for this page
+  const planOpen = plan !== null || run !== null;
+  const dialogOpen = planOpen || undoing !== null;
+  // What the page knows of the run that can be undone, for the last-run card, History and the strip.
+  const itsReceipt = undoRun && lastReceipt?.id === undoRun.id ? lastReceipt.receipt : null;
+  const itsPutBack = undoRun && putBack?.id === undoRun.id ? putBack : null;
+  const lastRun: LastRun | null = undoRun && {
+    receipt: itsReceipt, moved: itsReceipt?.moved ?? itsPutBack?.moved ?? null, back: itsPutBack?.back ?? 0,
+  };
+  const running = useRef(false);    // files move for this page, so nothing else may start
+  const stopAsked = useRef(false);  // Stop was pressed for this run
   const [shown, setShown] = useState<ShownProblem | null>(null);
+  const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   // Whether the latest request found the file service not running. Every view says so until a
   // request gets an answer again (section 5.17).
   const [serviceDown, setServiceDown] = useState(false);
-  // The log line with the words of the latest notice. The status line leaves it out even after the
-  // notice is gone: the problem was said once, when it happened.
+  // Which of the things said has the words of the latest notice. The status line leaves it out even
+  // after the notice is gone: the problem was said once, when it happened.
   const [noticeLine, setNoticeLine] = useState<{ id: number; danger: boolean } | null>(null);
   // The words of the latest error, for the alert region. A request clears them when it starts, so
   // the same error is said again when it happens again.
@@ -138,7 +177,7 @@ export default function App() {
   // gone then, so the focus goes to what is on screen again.
   const focusLook = useRef<'start' | 'stop' | null>(null);
   // Where the focus was when the page locked, which drops it. See the same effect.
-  const lockedFrom = useRef<{ view: View; el: HTMLElement | null; back: boolean } | null>(null);
+  const lockedFrom = useRef<{ view: View; el: HTMLElement | null } | null>(null);
   // Set when the person chooses a view, so its heading takes the focus. A view that opens for any
   // other reason leaves the focus where it is.
   const focusHeading = useRef(false);
@@ -147,48 +186,38 @@ export default function App() {
   const focusRules = useRef<string | null>(null);
 
   // quiet: another region reads these words, so the status region leaves them out (see statusFor).
-  const addLogs = useCallback((messages: string[], level: ActivityEntry['level'], where: View | null, quiet = false) => {
-    if (messages.length === 0) return;
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-    const entries = messages.map(message => ({ id: ++logId, time, message, level, view: where, quiet }));
-    setLog(prev => [...prev, ...entries].slice(-LOG_LIMIT));
+  const say = useCallback((message: string, where: View | null, quiet = false) => {
+    setSaid({ id: ++sayId, message, view: where, quiet });
   }, []);
-  const addLog = useCallback((message: string, level: ActivityEntry['level'], where: View | null, quiet = false) => {
-    addLogs([message], level, where, quiet);
-  }, [addLogs]);
 
   // Every request tells whether the file service answered it.
   useEffect(() => api.onAnswer(answered => setServiceDown(!answered)), []);
 
-  // A problem shows as a notice at the top of the view where it happened, and its words go to the
-  // log. An error is also read out once, by the alert. The technical text goes to the console only
-  // (section 6.1 of the design). A folder that cannot be looked through says so in the summary's
+  // A problem shows as a notice at the top of the view where it happened, and its words are
+  // read out once: those of an error by the alert. The technical text goes to the console only. A folder that cannot be looked through says so in the summary's
   // place instead (inPlace), from the plan's own record of it.
   const report = useCallback((
-    err: unknown, ctx: ErrorContext, where: View | null, { runId, inPlace = false }: { runId?: string; inPlace?: boolean } = {},
+    err: unknown, ctx: ErrorContext, where: View | null, { inPlace = false }: { inPlace?: boolean } = {},
   ) => {
     const problem = describeError(err, ctx);
     const danger = problem.tone === 'danger';
     console.warn(`FrostSweep: ${problem.title}`, problem.detail);
-    addLog(`${problem.title} ${problem.text}`, danger ? 'danger' : 'warning', where);
-    setNoticeLine({ id: logId, danger });
+    say(`${problem.title} ${problem.text}`, where);
+    setNoticeLine({ id: sayId, danger });
     if (danger) setAlertWords(`${problem.title} ${problem.text}`);
     if (problem.kind === 'service') {
       // Without the file service no view works, so its notice shows in every view until it answers.
       setServiceDown(true);
       setShown(null);
     } else if (!inPlace) {
-      setShown({ problem, doing: ctx.doing, view: where, runId });
+      setShown({ problem, doing: ctx.doing, view: where });
     }
-  }, [addLog]);
-
-  const showProblem = (problem: Problem | null, doing: Doing, where: View, runId?: string) => {
-    setShown(problem ? { problem, doing, view: where, runId } : null);
-  };
+  }, [say]);
 
   // A request starts: the notice of the last one goes.
   const clearProblem = () => {
     setShown(null);
+    setOutcomes([]);
     setAlertWords('');
   };
 
@@ -199,26 +228,15 @@ export default function App() {
     lockedFrom.current = {
       view,
       el: el instanceof HTMLElement && el !== document.body ? el : null,
-      // A button that moved or put back files gets no focus back: it may now be for another run.
-      back: next.doing !== 'move' && next.doing !== 'undo',
     };
     setBusy(next);
   };
 
-  // One summary line, then up to 20 projects and apps kept whole, and folders that could not be
-  // read. Hidden, linked and system folders are only counted: a home folder has dozens of them.
-  const logLeftAlone = useCallback((left: LeftAlone, where: View, service?: string) => {
-    if (left.total === 0) return;
-    addLog(`Left alone: ${reasonsLine(leftAloneCounts(left), undefined, service)}.`, 'info', where);
-    const folders = left.items.filter(i => i.kind === 'folder');
-    addLogs(folders.filter(i => i.reason === 'project' || i.reason === 'app').slice(0, 20)
-      .map(i => (i.reason === 'project' && i.detail
-        ? `  Kept whole: ${i.path}. It holds ${i.detail}.`
-        : `  Kept whole: ${i.path}${i.detail ? ` (${i.detail})` : ''}.`)), 'info', where);
-    const unreadable = folders.filter(i => i.reason === 'unreadable').slice(0, 20);
-    unreadable.forEach(i => console.warn(`FrostSweep could not read ${i.path}:`, i.detail));
-    addLogs(unreadable.map(i => `  Could not read ${i.path}.`), 'warning', where);
-  }, [addLog, addLogs]);
+  // The plan and the report of copies name the folders that could not be read. Why goes to the console.
+  const noteUnreadable = (left: LeftAlone) => {
+    left.items.filter(i => i.reason === 'unreadable')
+      .forEach(i => console.warn(`FrostSweep could not read ${i.path}:`, i.detail));
+  };
 
   const configReady = savedCategories !== null;
   const changedRules = changedDrafts(drafts, savedCategories ?? NO_RULES);
@@ -242,13 +260,13 @@ export default function App() {
     setPlan(next);
   };
 
-  // The plan for the folder on screen came. Only a look is written to the log, as the options can
-  // make a new plan with every change. On Tidy the summary reads the result out, so the status
-  // region does not say it again (section 8.2: the summary is read once).
+  // The plan for the folder on screen came. Only the end of a look is said, as the options can make
+  // a new plan with every change. On Tidy the summary reads the result out, so the status
+  // region does not say it again.
   const planCame = (next: Plan, choice: Choice, mode: 'look' | 'update') => {
     if (mode === 'look') {
-      logLeftAlone(next.left_alone, 'tidy', next.synced?.service);
-      addLog(`Looked through ${choice.folder}.`, 'success', 'tidy', view === 'tidy');
+      noteUnreadable(next.left_alone);
+      say(`Looked through ${choice.folder}.`, 'tidy', view === 'tidy');
       remember(choice.folder);
       // When looking through finishes, the focus goes to Review the plan (section 8.2)
       refocusReview.current = true;
@@ -270,7 +288,7 @@ export default function App() {
   // else, and never while the plan dialog is open: the plan there must stay the newest.
   const planner = usePlan({
     rules: savedCategories,
-    paused: loading || view !== 'tidy' || serviceDown || plan !== null,
+    paused: loading || view !== 'tidy' || serviceDown || dialogOpen,
     events: { onPlan: planCame, onProblem: lookFailed },
   });
   const folder = planner.folder;
@@ -285,12 +303,19 @@ export default function App() {
   const { startTidied } = planner;
   const lookingNow = view === 'tidy' && lookingThrough({ serviceDown, waiting: planner.waiting });
 
-  // Ask the file service what Undo would do. It remembers across reloads and restarts.
-  const refreshUndo = useCallback(async (): Promise<UndoRun | null> => {
+  // How far the file service is with what the page waits for.
+  const job = useJob(busy?.doing === 'move' ? 'organize' : busy?.doing === 'undo' ? 'undo'
+    : busy?.doing === 'copies' ? 'duplicates' : lookingNow && planner.busy ? 'preview' : null);
+  const jobNow = useRef(job);
+  useEffect(() => { jobNow.current = job; });
+
+  // Ask the file service what Undo would do. It remembers across reloads and restarts. undefined
+  // means that it could not say.
+  const refreshUndo = useCallback(async (): Promise<UndoRun | null | undefined> => {
     try {
       let status = await api.getUndoStatus();
       while (status.busy) {  // a run is still going, for example after a page reload
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await wait(500);
         status = await api.getUndoStatus();
       }
       setUndoRun(status.run);
@@ -305,15 +330,26 @@ export default function App() {
         report(e, { doing: 'check-undo' }, null, { inPlace: true });
         setShown(prev => prev ?? { problem: describeError(e, { doing: 'check-undo' }), doing: 'check-undo', view: null });
       }
-      return null;
+      return undefined;
     }
   }, [report]);
 
-  // The title says where the person is and what FrostSweep is doing (section 4.5 of the design).
-  // The desktop app shows it on the window and its taskbar button.
+  // The title says where the person is and what FrostSweep is doing. The desktop app shows it on the
+  // window and its taskbar button.
+  const title = windowTitle(view, folder,
+    run?.receipt ? { doing: run.receipt.stopped ? 'stopped' : 'done', count: run.receipt.moved }
+      : busy?.doing === 'move' || busy?.doing === 'undo' ? { ...busy, file: job?.current, total: job?.total ?? undefined }
+        : busy ?? (lookingNow && folder ? { doing: 'look', folder } : null));
+  useEffect(() => { document.title = title; }, [title]);
+
+  // While files move or go back, the taskbar button shows how far they are.
+  const share = busy?.doing === 'move' || busy?.doing === 'undo' ? doneShare(job) : null;
+  const barShown = useRef(false);
   useEffect(() => {
-    document.title = windowTitle(view, folder, busy ?? (lookingNow && folder ? { doing: 'look', folder } : null));
-  }, [view, folder, busy, lookingNow]);
+    if (share === null && !barShown.current) return;
+    barShown.current = share !== null;
+    window.electronAPI?.setProgress?.(share)?.catch(() => {});
+  }, [share]);
 
   // The next render shows what the focus goes to.
   const focusInRules = (id: string) => {
@@ -403,7 +439,7 @@ export default function App() {
         setDrafts(draftsOf(cats));
         setRuleWarnings(cfg.warnings ?? []);
         if (!firstTry) {
-          addLog('Connected to the file service.', 'success', null);
+          say('Connected to the file service.', null);
           setShown(prev => (prev?.doing === 'connect' ? null : prev));
         }
       } catch (e) {
@@ -416,12 +452,52 @@ export default function App() {
       // The list of this computer starts from the file service's, which older versions kept.
       // Separate from the settings: if this failed, a retry would load them over the user's edits.
       api.getRecentFolders().then(r => { if (!stopped) setRecent(prev => prev ?? r.folders); }).catch(() => {});
-      // If the latest run can be undone, Tidy opens on it, with its folder tidied (section 4.6).
-      refreshUndo().then(run => { if (!stopped && run) startTidied(run.folder, formatWhen(run.started)); });
+      // Files can be on their way already, when the page was loaded again meanwhile.
+      const found = await api.getJob().catch(() => null);
+      if (stopped) return;
+      const moving = found?.kind === 'organize';
+      if (moving) {
+        running.current = true;
+        setRun({ phase: 'moving', files: found.total, problem: null, receipt: null, undoId: null });
+        setBusy({ doing: 'move', count: found.total });
+      } else if (found?.kind === 'undo') {
+        const mark = readUndoMark();
+        puttingBack.current = true;
+        setUndoing({ phase: 'back', run: mark && { ...mark, started: '', count: found.total ?? 0 }, files: found.total, problem: null, report: null, changed: false });
+        setBusy({ doing: 'undo', count: found.total });
+      } else {
+        // A run can have ended while no page was there to take its bar off the taskbar button
+        window.electronAPI?.setProgress?.(null)?.catch(() => {});
+        // Nobody waits for a report of copies any more, and it would keep the next job waiting
+        if (found?.kind === 'duplicates' && found.id) api.cancelJob(found.id).catch(() => {});
+      }
+      // This waits until the files have moved or gone back.
+      const latest = await refreshUndo();
+      if (stopped) return;
+      // If the latest run can be undone, Tidy opens on it, with its folder tidied.
+      if (latest) startTidied(latest.folder, formatWhen(latest.started));
+      if (moving) {
+        const mark = readRunMark();
+        const receipt = latest === undefined ? null
+          : receiptFromRecord(latest, mark, found.total, stopAsked.current || jobNow.current?.cancelled === true);
+        const undoId = receipt && undoIdOf(receipt, mark, latest);
+        saveRunMark(null);
+        if (undoId && receipt) setPutBack({ id: undoId, moved: receipt.moved, back: 0 });
+        running.current = false;
+        setRun(receipt && { phase: receipt.stopped ? 'stopped' : 'done', files: null, problem: null, receipt, undoId });
+        setBusy(null);
+      } else if (found?.kind === 'undo') {
+        // Read now: React works the change out later, when the mark is gone
+        const came = undoFromRecord(readUndoMark(), latest);
+        setUndoing(prev => prev && undoEnded(prev, came));
+        saveUndoMark(null);
+        puttingBack.current = false;
+        setBusy(null);
+      }
     };
     load(true);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [addLog, refreshUndo, report, startTidied]);
+  }, [say, refreshUndo, report, startTidied]);
 
   // While the file service does not answer, ask it now and then. Its answer brings every view back.
   useEffect(() => {
@@ -449,7 +525,7 @@ export default function App() {
   const onDropFolder = useRef<(path: string) => void>(() => {});
   useEffect(() => {
     onDropFolder.current = (path: string) => {
-      if (loading || plan !== null || serviceDown) return;
+      if (loading || dialogOpen || serviceDown) return;
       lookAt(path);
       if (view !== 'tidy') chooseView('tidy');
     };
@@ -486,7 +562,7 @@ export default function App() {
   // else back where it was. Only if the page dropped it, though: a person who went on to another
   // control or view keeps their place.
   useEffect(() => {
-    if (plan || loading) return;
+    if (dialogOpen || loading) return;
     const review = refocusReview.current;
     const run = focusRun.current;
     const from = lockedFrom.current;
@@ -504,7 +580,7 @@ export default function App() {
       run ? byId('last-run') : null,
       review ? byId('review-plan') : null,
       look === 'start' ? byId('stop-look') : null,
-      from?.back ? from.el : null,
+      from?.el,
       // The control is gone, such as the notice's button, or it moved or put back files.
       view === 'tidy' ? byId('review-plan') : null,
       view === 'tidy' ? byId('look-problem') : null,
@@ -515,11 +591,11 @@ export default function App() {
       view === 'duplicates' ? byId('look-for-copies') : null,
     ].find(usable);
     if (target) target.focus(); else focusPageHeading();
-  }, [plan, loading, view, focusTick]);
+  }, [dialogOpen, loading, view, focusTick]);
 
   // Look through the folder on screen again (F5). It reads only.
   const handleScan = async () => {
-    if (!folder) { addLog('Choose a folder first.', 'warning', 'tidy'); return; }
+    if (!folder) return;
     clearProblem();
     planner.lookAgain();
     focusLook.current = 'start';
@@ -557,157 +633,312 @@ export default function App() {
     }
   };
 
+  // The receipt of the last run once more, from its card.
+  const seeMoved = () => {
+    if (!undoRun || !itsReceipt) return;
+    clearProblem();
+    setRun({ phase: itsReceipt.stopped ? 'stopped' : 'done', files: null, problem: null, receipt: itsReceipt, undoId: undoRun.id });
+  };
+
+  // The plan of a folder where nothing moves names every item that stays.
+  const seeWhy = () => {
+    if (planner.plan && planner.shown) openPlan(planner.plan, planner.shown.choice);
+  };
+
+  // Closes the plan, or the receipt. After files moved, the focus goes to the last-run heading.
   const closePlan = () => {
-    refocusReview.current = true;
+    // The plan of a folder where nothing moves was opened by See why, so the focus goes back there
+    if (!run && plan && planCounts(plan).move === 0) lockedFrom.current = { view, el: document.getElementById('see-why') };
+    if (run?.receipt && run.receipt.moved !== 0) focusRun.current = true; else refocusReview.current = true;
     setPlan(null);
     setPlanChoice(null);
+    setRun(null);
+  };
+  // The plan on screen cannot run any more. A new one is made as the dialog closes, and opens then.
+  const reviewAgain = () => {
+    closePlan();
+    reviewNext.current = true;
   };
 
-  // Carry out the plan on screen, by its id. Only the plan dialog's Move calls this.
+  // Carry out the plan on screen, by its id. Only the plan dialog's Move calls this. The dialog stays
+  // open: it shows how far the run is, then its receipt, or why it did not start.
   const handleApprove = async (approved: Plan) => {
-    const counts = planCounts(approved);
+    if (running.current) return;
+    running.current = true;
+    stopAsked.current = false;
+    const files = planCounts(approved).move;
     const choice = planChoice;
-    setPlan(null);
-    refocusReview.current = true;
+    const mark = { before: undoRun?.id ?? null, folder: approved.folder };
     clearProblem();
-    lock({ doing: 'move', count: counts.move });
-    let moved = 0;
+    saveRunMark(mark);
+    setRun({ phase: 'moving', files, problem: null, receipt: null, undoId: null });
+    setBusy({ doing: 'move', count: files });
+    let receipt: Receipt | null = null;
+    let failed: unknown = null;
+    let latest: UndoRun | null | undefined;
     try {
-      addLog(`Moving ${countFiles(counts.move)}…`, 'info', 'tidy');
       const result = await api.runPlan(approved.plan_id);
-      moved = result.total_moved;
-      const missed = notMoved(result, approved);
-      missed.forEach(d => { if (d.cause === 'other') console.warn(`FrostSweep could not move ${d.path}:`, d.detail); });
-      const details = missed.map(d => `  ${describeNotDone(d)}`);
-      addLogs(details.slice(0, DETAIL_LIMIT), 'danger', 'tidy');
-      if (details.length > DETAIL_LIMIT) addLog(`  … and ${formatCount(details.length - DETAIL_LIMIT)} more`, 'danger', 'tidy');
-      const stayed = counts.stay === 0 ? ''
-        : counts.stay === 1 ? ' 1 stayed where it was.' : ` ${formatCount(counts.stay)} stayed where they were.`;
-      const failed = missed.length > 0 ? ` ${formatCount(missed.length)} could not move.` : '';
-      addLog(`Moved ${countFiles(result.total_moved)}.${stayed}${failed}`, missed.length > 0 ? 'warning' : 'success', 'tidy');
-      showProblem(notMovedProblem(missed, approved.folder), 'move', 'tidy');
-      if (moved > 0) setCopies(null);
+      latest = await refreshUndo();
+      receipt = receiptOf(approved, result, latest && latest.id !== mark.before ? latest.started : new Date());
+      receipt.missed.forEach(d => { if (d.cause === 'other') console.warn(`FrostSweep could not move ${d.path}:`, d.detail); });
     } catch (e) {
-      report(e, { doing: 'move', folder: approved.folder }, 'tidy');
+      failed = e;
+      // The answer can get lost while the files move on. Then the record says what the run did.
+      latest = await refreshUndo();
+      if (e instanceof api.ApiError && e.status === 0 && latest && latest.id !== mark.before) {
+        receipt = receiptFromRecord(latest, mark, files, stopAsked.current);
+      }
     }
-    const run = await refreshUndo();
+    const moved = receipt?.moved ?? 0;
+    if (moved > 0) setCopies(null);
     // The file service holds no plan now. A folder whose files moved shows as tidied, with the
-    // last-run card over it; otherwise its plan is made again.
-    if (moved > 0 && choice) {
-      planner.markTidied(choice, formatWhen(run?.started ?? new Date()));
-      focusRun.current = true;
+    // last-run card over it; otherwise its plan is made again once the dialog closes.
+    if (moved > 0 && choice) planner.markTidied(choice, formatWhen(latest?.started ?? new Date()));
+    if (receipt) {
+      const undoId = undoIdOf(receipt, mark, latest);
+      // Without the reply of the run there is no list of files to show again, only how many moved
+      if (undoId && receipt.groups) setLastReceipt({ id: undoId, receipt });
+      else if (undoId) setPutBack({ id: undoId, moved, back: 0 });
+      if (moved === 0) planner.planUsed();
+      setRun({ phase: receipt.stopped ? 'stopped' : 'done', files, problem: null, receipt, undoId });
     } else {
-      planner.planUsed();
+      const ctx: ErrorContext = { doing: 'move', folder: approved.folder };
+      const problem = describeError(failed, ctx);
+      // A busy file service keeps the plan, so Move can be pressed again. Anything else uses it up.
+      if (problem.kind !== 'busy') planner.planUsed();
+      if (problem.kind === 'service' || problem.kind === 'refused') {
+        closePlan();
+        report(failed, ctx, 'tidy');
+      } else {
+        console.warn(`FrostSweep: ${problem.title}`, problem.detail);
+        setRun({ phase: problem.kind === 'busy' ? 'review' : 'out-of-date', files, problem, receipt: null, undoId: null });
+      }
     }
+    saveRunMark(null);
+    running.current = false;
     setBusy(null);
   };
 
-  // Put back the files of this run, from Tidy, from History or from the notice of an earlier try.
-  // What goes wrong shows in the view it was pressed in. The file service refuses, and moves
-  // nothing, if the run is no longer the latest one that can be undone.
-  const undo = async (run: UndoRun) => {
-    const where = view;
-    clearProblem();
-    lock({ doing: 'undo', count: run.count });
-    let back = 0;
+  // Stop ends the run after the file on its way, by the id of the job. The reply of the run then
+  // brings the receipt. If Stop itself does not get through, it can be pressed again.
+  const stopRun = async () => {
+    stopAsked.current = true;
+    setRun(prev => prev && { ...prev, phase: 'stopping' });
     try {
-      addLog(`Putting back ${countFiles(run.count)}…`, 'info', where);
-      const result = await api.undoOrganize(run.id);
-      back = result.success;
-      if (result.success === 0 && result.failed === 0) {
-        addLog('There is nothing to put back.', 'info', where);
-      } else {
-        const notBack = undoNotDone(result.errors);
-        notBack.forEach(d => { if (d.cause === 'other') console.warn('FrostSweep could not put a file back:', d.detail); });
-        const details = [
-          ...notBack.map(d => `  ${describeNotDone(d, true)}`),
-          ...result.conflicts.map(c => `  A newer file was already at ${c.original_path}, so the one put back is ${c.restored_as}.`),
-        ];
-        addLogs(details.slice(0, DETAIL_LIMIT), 'warning', where);
-        if (details.length > DETAIL_LIMIT) addLog(`  … and ${formatCount(details.length - DETAIL_LIMIT)} more`, 'warning', where);
-        const failed = result.failed > 0 ? ` ${formatCount(result.failed)} could not be put back.` : '';
-        addLog(`Put back ${countFiles(result.success)}.${failed}`, result.failed > 0 ? 'warning' : 'success', where);
-        // The button that puts files back is called Undo on Tidy and in History.
-        showProblem(notPutBackProblem(notBack, { remaining: result.remaining, button: 'Undo' }), 'undo', where, run.id);
-      }
-      if (result.success > 0) setCopies(null);
+      await stopJob(api, 'organize', () => running.current, wait);
     } catch (e) {
-      report(e, { doing: 'undo', folder: run.folder }, where, { runId: run.id });
+      console.warn('FrostSweep could not stop:', e);
+      setRun(prev => (prev?.phase === 'stopping' ? { ...prev, phase: 'moving' } : prev));
     }
-    await refreshUndo();
-    // The folder changed, so Tidy looks through it again (section 4.6). Old numbers never show.
-    if (back > 0) planner.look(run.folder);
+  };
+
+  // Undo all…, from Tidy, History, the strip or the receipt, asks first. Nothing else opens meanwhile.
+  const askUndo = () => {
+    if (!undoRun || loading || serviceDown) return;
+    clearProblem();
+    reviewNext.current = false;
+    setUndoing(undoAsked(undoRun));
+  };
+
+  // The dialog gives the focus back to what opened it. If that is gone, the page finds another place.
+  const closeUndo = () => {
+    lockedFrom.current = { view, el: null };
+    setUndoing(null);
+  };
+
+  // Files went back, so what the page knew of the folder is no longer true.
+  const lookAfterUndo = (path: string) => {
+    planner.look(path);
+    focusLook.current = 'start';
+    setFocusTick(t => t + 1);
+  };
+
+  // Put back the files of this run. Only the Undo dialog's button calls this, and the dialog stays
+  // open: it shows how far the files are, then what came of it, or why none went back. The file
+  // service refuses, and moves nothing, if the run is no longer the latest one that can be undone.
+  const undo = async (run: UndoRun) => {
+    if (puttingBack.current) return;
+    puttingBack.current = true;
+    clearProblem();
+    closePlan();  // the receipt it was asked from
+    focusRun.current = false;
+    refocusReview.current = false;
+    saveUndoMark({ id: run.id, folder: run.folder });
+    // An earlier press in this dialog can have put files back
+    let state = undoStarted(undoing, run);
+    setUndoing(state);
+    setBusy({ doing: 'undo', count: run.count });
+    let came: UndoReport | null = null;
+    let failed: unknown = null;
+    try {
+      const result = await api.undoOrganize(run.id);
+      came = undoReport(result, run.folder);
+      came.notBack.forEach(d => { if (d.cause === 'other') console.warn('FrostSweep could not put a file back:', d.detail); });
+      setPutBack(prev => {
+        const before = prev?.id === run.id ? prev : { id: run.id, moved: lastRun?.moved ?? null, back: 0 };
+        return { ...before, back: before.back + result.success };
+      });
+      await refreshUndo();
+    } catch (e) {
+      failed = e;
+      // The answer can get lost while the files go back. Then the record says what is left.
+      const latest = await refreshUndo();
+      const went = latest !== undefined && (latest?.id !== run.id || latest.count !== run.count);
+      if (e instanceof api.ApiError && e.status === 0 && went) came = undoFromRecord(run, latest);
+    }
+    if (came?.changed) setCopies(null);
+    if (came) {
+      state = undoEnded(state, came);
+      setUndoing(state);
+    } else {
+      const ctx: ErrorContext = { doing: 'undo', folder: run.folder };
+      const problem = describeError(failed, ctx);
+      if (problem.kind === 'service' || problem.kind === 'refused') {
+        // The dialog can do nothing about these, and the notice on the page can
+        closeUndo();
+        // This waits until the file service answers. The view stays, as it shows the notice.
+        const changed = changedFolder(state);
+        if (changed) lookAfterUndo(changed);
+        report(failed, ctx, view);
+      } else {
+        console.warn(`FrostSweep: ${problem.title}`, problem.detail);
+        setUndoing(undoRefused(state, problem));
+      }
+    }
+    saveUndoMark(null);
+    puttingBack.current = false;
     setBusy(null);
   };
-  // The Undo buttons of Tidy and History: the latest run that can be undone.
-  const handleUndo = () => { if (undoRun) undo(undoRun); };
+
+  // Stop ends the Undo after the file on its way, as it does for a run. The files that are not back
+  // yet stay in the record, so they can go back later.
+  const stopUndo = async () => {
+    setUndoing(prev => prev && { ...prev, phase: 'stopping' });
+    try {
+      await stopJob(api, 'undo', () => puttingBack.current, wait);
+    } catch (e) {
+      console.warn('FrostSweep could not stop:', e);
+      setUndoing(prev => (prev?.phase === 'stopping' ? { ...prev, phase: 'back' } : prev));
+    }
+  };
+
+  // Done, Cancel and Escape: if files went back with any press, the folder changed, so Tidy looks
+  // through it again. Old numbers never show. Changes on Rules that are not saved keep that view
+  // open, and Tidy looks when it is opened.
+  const endUndo = () => {
+    const changed = changedFolder(undoing);
+    closeUndo();
+    if (!changed) return;
+    lookAfterUndo(changed);
+    if (view !== 'tidy' && !(view === 'rules' && dirty)) goTo('tidy');
+  };
 
   // The view on screen now, for an answer that comes after the person went on to another view.
   const viewNow = useRef(view);
   useEffect(() => { viewNow.current = view; });
 
+  // Stop ends the look for copies. It has no report then, and nothing went wrong.
+  const copiesStopped = useRef(false);
+  const stopCopies = () => {
+    copiesStopped.current = true;
+    stopJob(api, 'duplicates', () => copiesStopped.current, wait).catch(e => console.warn('FrostSweep could not stop:', e));
+  };
+  // The button that started it is locked, so the focus goes to Stop, and back when it has ended.
+  const lookingForCopies = busy?.doing === 'copies';
+  useEffect(() => {
+    const active = document.activeElement;
+    if (lookingForCopies && (!usable(active) || active === document.body)) document.getElementById('stop-copies')?.focus();
+  }, [lookingForCopies]);
+
   const handleDetectDuplicates = async () => {
-    if (!folder) { addLog('Choose a folder first.', 'warning', 'duplicates'); return; }
+    if (!folder) return;
     clearProblem();
     setCopies(null);
     lock({ doing: 'copies', folder });
+    copiesStopped.current = false;
     // The page reads out its own words, so the status region says them only in another view.
     const quiet = () => viewNow.current === 'duplicates';
     try {
-      addLog(`Looking for copies in ${folder}…`, 'info', 'duplicates', quiet());
+      say(`Looking for copies in ${folder}…`, 'duplicates', quiet());
       const result = await api.detectDuplicates(folder, copiesRecursive);
       setCopies({ report: result, folder, recursive: copiesRecursive });
-      logLeftAlone(result.left_alone, 'duplicates');
-      addLog(reportWords(result, folder), 'success', 'duplicates', quiet());
+      noteUnreadable(result.left_alone);
+      say(reportWords(result, folder), 'duplicates', quiet());
     } catch (e) {
-      report(e, { doing: 'copies', folder }, 'duplicates');
+      if (copiesStopped.current && planStopped(e)) say('Stopped looking for copies.', 'duplicates');
+      else report(e, { doing: 'copies', folder }, 'duplicates');
     }
+    copiesStopped.current = false;
     setBusy(null);
   };
 
-  // Shows a file of the report in its folder. What went wrong is said beside the file.
-  const showFile = async (path: string): Promise<string | null> => {
-    let answer: 'shown' | 'gone' | 'cannot' = 'cannot';
+  // Shows a file in its folder. What went wrong is said beside the file.
+  const showPath = async (path: string): Promise<'shown' | 'gone' | 'cannot'> => {
     try {
-      answer = await window.electronAPI!.showInFolder(path);
+      return await window.electronAPI!.showInFolder(path);
     } catch (e) {
       console.warn('FrostSweep could not show a file in its folder:', e);
+      return 'cannot';
     }
+  };
+  const showFile = async (path: string): Promise<string | null> => {
+    const answer = await showPath(path);
     if (answer === 'shown') return null;
     const words = notShown(answer, path);
-    addLog(words, 'warning', 'duplicates');
+    say(words, 'duplicates');
     return words;
+  };
+  // The same for a file that stayed, in the receipt, and for a folder that files went to.
+  const showStayed = async (path: string): Promise<string | null> => {
+    const answer = await showPath(path);
+    return answer === 'shown' ? null : answer === 'gone' ? `${baseName(path)} is no longer there.` : notShown(answer, path);
+  };
+  const openFolder = async (path: string): Promise<string | null> => {
+    let answer: 'opened' | 'gone' | 'cannot' = 'cannot';
+    try {
+      answer = await window.electronAPI!.openPath(path);
+    } catch (e) {
+      console.warn('FrostSweep could not open a folder:', e);
+    }
+    return answer === 'opened' ? null : answer === 'gone' ? `${baseName(path)} is no longer there.`
+      : `FrostSweep cannot open this folder. Open it yourself: ${path}`;
   };
   const copyPath = async (path: string): Promise<string> => {
     let words = 'The path is copied.';
     try {
       await navigator.clipboard.writeText(path);
-      addLog(words, 'info', 'duplicates');
+      say(words, 'duplicates');
     } catch {
       words = `The path could not be copied. It is ${path}`;
-      addLog(words, 'warning', 'duplicates');
+      say(words, 'duplicates');
     }
     return words;
   };
 
-  // Saves the moves of the latest run, as a CSV file.
-  const handleExportLog = async () => {
-    let savePath: string | null = null;
-    if (window.electronAPI?.openSaveDialog) {
-      savePath = await window.electronAPI.openSaveDialog(receiptName(new Date()), [
-        { name: 'CSV', extensions: ['csv'] },
-      ]);
-    } else {
-      savePath = prompt('Type the full path to save the receipt to:', receiptName(new Date()));
-    }
-    if (!savePath) return;
-    clearProblem();
+  // Saves the moves of the latest run, as a CSV file. null when no place was chosen.
+  const saveReceipt = async (): Promise<Saved | null> => {
+    const name = receiptName(new Date());
+    const savePath = window.electronAPI?.openSaveDialog
+      ? await window.electronAPI.openSaveDialog(name, [{ name: 'CSV', extensions: ['csv'] }])
+      : prompt('Type the full path to save the receipt to:', name);
+    if (!savePath) return null;
     try {
       const result = await api.exportLog(savePath);
-      addLog(`Saved the receipt to ${result.saved}.`, 'success', 'tidy');
+      return { words: `Saved the receipt to ${result.saved}.`, problem: null };
     } catch (e) {
-      report(e, { doing: 'receipt' }, 'tidy');
+      const problem = describeError(e, { doing: 'receipt' });
+      console.warn(`FrostSweep: ${problem.title}`, problem.detail);
+      return { words: `${problem.title} ${problem.text}`, problem };
     }
+  };
+  // From the last-run card, where what came of it is a notice.
+  const handleExportLog = async () => {
+    clearProblem();
+    const saved = await saveReceipt();
+    if (!saved) return;
+    say(saved.words, 'tidy');
+    if (saved.problem) setShown({ problem: saved.problem, doing: 'receipt', view: 'tidy' });
+    else setOutcomes([{ view: 'tidy', tone: 'ok', title: 'The receipt is saved.', text: saved.words }]);
   };
 
   // Shows the messages at their fields: the first rule with one opens, with the focus in that field.
@@ -740,7 +971,7 @@ export default function App() {
       setRuleProblems(new Map());
       const leftOut = renamedLeftOut(planner.options.leftOut, ready.drafts);
       if (leftOut.join() !== planner.options.leftOut.join()) planner.setOptions({ ...planner.options, leftOut });
-      addLog('Rules saved.', 'success', 'rules');
+      say('Rules saved.', 'rules');
       focusInRules(at < 0 ? '' : ruleEditId(ready.rules[at].name));
     } catch (e) {
       // The file service names the rules it would not save, by their names on the page.
@@ -836,7 +1067,7 @@ export default function App() {
       setDrafts(prev => prev.filter(d => d.id !== rule.id));
       setEditing(null);
       setRuleProblems(prev => new Map(prev).set(rule.id, {}));
-      addLog(`Deleted the ${categoryLabel(rule.saved)} rule.`, 'success', 'rules');
+      say(`Deleted the ${categoryLabel(rule.saved)} rule.`, 'rules');
       focusInRules('');
     } catch (e) {
       report(e, { doing: 'delete-rule' }, 'rules');
@@ -897,20 +1128,13 @@ export default function App() {
     },
   ), mac);
 
-  // The notice's button, for the actions this page can do yet. Restart file service and Show which
-  // come with the steps that add them; until then the notice has no button. The focus then goes
+  // The notice's button, for the actions this page can do yet. For the others the notice has no button. The focus then goes
   // where the request that the button starts puts it.
   const actionFor = (s: ShownProblem): (() => void) | null => {
     const id = s.problem.action?.id;
     if (id === 'choose-folder') return chooseFolderHere;
     if (id === 'review-again') return handleReview;
-    if (id === 'open-history') return () => chooseView('history');
     if (id === 'try-again') {
-      if (s.doing === 'undo') {
-        // Only the run the notice is about, and only while it is still the latest one that can be
-        // undone. Any other run needs its own Undo.
-        return undoRun && undoRun.id === s.runId ? () => undo(undoRun) : null;
-      }
       if (s.doing === 'check-undo') {
         return () => {
           clearProblem();
@@ -932,20 +1156,30 @@ export default function App() {
   const here = !serviceDown && shown !== null && (shown.view === null || shown.view === view) ? shown : null;
   const shownProblem = serviceDown ? SERVICE_PROBLEM : here?.problem ?? null;
   const noticeAction = here ? actionFor(here) : null;
-  const notice = shownProblem && (
-    <Notice tone={shownProblem.tone} title={shownProblem.title} text={shownProblem.text}>
-      {noticeAction && shownProblem.action && (
-        <button onClick={noticeAction} disabled={loading} className="btn">{shownProblem.action.label}</button>
+  const notice = (
+    <>
+      {!serviceDown && outcomes.filter(o => o.view === view).map(o => (
+        <Notice key={o.title} tone={o.tone} title={o.title} text={o.text} />
+      ))}
+      {shownProblem && (
+        <Notice tone={shownProblem.tone} title={shownProblem.title} text={shownProblem.text}>
+          {noticeAction && shownProblem.action && (
+            <button onClick={noticeAction} disabled={loading} className="btn">{shownProblem.action.label}</button>
+          )}
+        </Notice>
       )}
-    </Notice>
+    </>
   );
   const status = statusFor({
-    view, last: log.at(-1), noticeLine,
+    view, last: said, noticeLine,
     // Until the rules load, the line says the page is waiting, unless a notice already says why.
     connecting: !configReady && !serviceDown && shown?.doing !== 'connect',
   });
-  // The words on screen, as plain text: the region below reads them out.
-  const statusLine = status.visible ? <p className="text-xs wrap-anywhere text-text-2">{status.visible}</p> : null;
+  // The words on screen, as plain text: the region below reads them out. On Rules they are the only
+  // sign that the rules were saved. Every other view shows its results itself, so there the line
+  // only says that the page waits.
+  const statusLine = status.visible && (view === 'rules' || !configReady)
+    ? <p className="text-xs wrap-anywhere text-text-2">{status.visible}</p> : null;
 
   const rules = savedCategories ?? NO_RULES;
   const choices = welcomeChoices(known, recentList);
@@ -953,16 +1187,16 @@ export default function App() {
   if (view === 'history') {
     page = (
       <HistoryView
-        notice={notice} status={statusLine} computer={thisComputer(platform)} known={undoKnown} run={undoRun}
-        locked={loading} onUndo={handleUndo}
+        notice={notice} status={statusLine} computer={thisComputer(platform)} known={undoKnown} run={undoRun} last={lastRun}
+        locked={loading || serviceDown} onUndo={askUndo}
         onChooseFolder={() => { chooseView('tidy'); chooseFolder(); }}
       />
     );
   } else if (view === 'duplicates') {
     page = (
       <DuplicatesView
-        // The page has words of its own for what it finds, so the line shows only while it connects.
-        notice={notice} status={configReady ? null : statusLine} locked={loading} looking={busy?.doing === 'copies'}
+        notice={notice} status={statusLine} locked={loading} looking={lookingForCopies}
+        count={lookingForCopies ? lookedLine(job) : null} onStop={stopCopies}
         folder={folder} recursive={copiesRecursive} onRecursiveChange={v => { setCopiesRecursive(v); setCopies(null); }}
         onChooseFolder={chooseFolderHere} onFind={handleDetectDuplicates}
         found={copies?.folder === folder ? copies : null}
@@ -991,10 +1225,10 @@ export default function App() {
         planner={planner} rules={rules}
         choices={choices} initial={firstChoice(choices, recentList)} recent={recentChoices(recentList, known)}
         canDrop={canDrop} computer={thisComputer(platform)} mac={mac}
-        undoRun={undoRun} onUndo={handleUndo}
+        undoRun={undoRun} lastRun={lastRun} onUndo={askUndo} onSeeMoved={seeMoved}
         onLook={lookAt} onChooseAnother={chooseFolderHere} onClearRecent={clearRecent}
-        onLookAgain={handleScan} onStop={stopLook} onReview={handleReview} onOptions={setOptions} onEditRule={editRule}
-        log={log} onClearLog={() => setLog([])} onSaveReceipt={handleExportLog}
+        onLookAgain={handleScan} onStop={stopLook} onReview={handleReview} onSeeWhy={seeWhy} onOptions={setOptions} onEditRule={editRule}
+        looked={lookingNow ? lookedLine(job) : null} onSaveReceipt={handleExportLog}
       />
     );
   }
@@ -1014,25 +1248,56 @@ export default function App() {
             <main id="app-page" tabIndex={-1} className="scroll">
               <div className="page">{page}</div>
             </main>
-            <PromiseStrip strip={stripFor(view, serviceDown, undoRun)} onUndo={() => chooseView('history')} />
+            <PromiseStrip strip={stripFor(view, serviceDown, undoRun, lastRun?.moved ?? null)} locked={loading} onUndo={askUndo} />
           </div>
         </div>
         {/* The one status region of section 9, and the alert of an error notice. They stay on the
             page whatever the view, and only their words change, so a new view does not read them
-            out again. An error that is gone takes its words with it. The key is the log line's, so
-            a new line with the words of the last one, such as "Rules saved.", is read out too. */}
-        <p role="status" className="sr-only"><span key={log.at(-1)?.id ?? 0}>{status.spoken}</span></p>
+            out again. An error that is gone takes its words with it. The key is new each
+            time, so the same words twice in a row, such as "Rules saved.", are read out twice. */}
+        <p role="status" className="sr-only"><span key={said?.id ?? 0}>{status.spoken}</span></p>
         <p role="alert" className="sr-only">{serviceDown || shown !== null || planner.failure !== null ? alertWords : ''}</p>
         {/* A modal dialog covers the whole window, and everything behind it is inert */}
-        {plan && (
+        {planOpen && (
           <PlanDialog
-            key={plan.plan_id}
+            key={plan?.plan_id ?? 'found'}
             plan={plan} recursive={planChoice?.recursive ?? planner.options.recursive} filterText={planFilters}
-            computer={thisComputer(platform)} mac={mac}
-            onApprove={() => handleApprove(plan)} onCancel={closePlan}
+            // The desktop app stops the run too, when its window is closed
+            phase={run?.phase === 'moving' && job?.cancelled ? 'stopping' : run?.phase}
+            files={run?.files} problem={run?.problem} job={job} receipt={run?.receipt}
+            canUndo={undoRun !== null && undoRun.id === run?.undoId} putBack={undoRun?.id === run?.undoId ? lastRun?.back : 0}
+            computer={thisComputer(platform)} mac={mac} platform={platform}
+            onApprove={() => plan && handleApprove(plan)} onCancel={closePlan}
+            onReviewAgain={reviewAgain}
             // Rules is behind the dialog, so the plan closes first. Rules then takes the focus.
             onEditRule={rule => { closePlan(); editRule(rule); }}
             onAddRule={() => { closePlan(); chooseView('rules'); addRule(); }}
+            onStop={stopRun} onUndoAll={askUndo} onSaveReceipt={saveReceipt}
+            onShow={window.electronAPI?.showInFolder ? showStayed : null}
+            onOpenFolder={window.electronAPI?.openPath ? openFolder : null} onCopyPath={copyPath}
+          />
+        )}
+        {/* After the plan dialog, so it covers the receipt it was asked from */}
+        {undoing && (
+          <UndoDialog
+            // The desktop app stops the Undo too, when its window is closed
+            phase={undoing.phase === 'back' && job?.cancelled ? 'stopping' : undoing.phase}
+            run={undoing.run} files={undoing.files} job={job} problem={undoing.problem} report={undoing.report} changed={changedFolder(undoing) !== null}
+            more={undoing.report && undoRun && undoRun.id === undoing.run?.id ? undoRun.count : 0} platform={platform}
+            onPutBack={() => {
+              // Only ever the run the dialog is about. Any other run needs its own Undo.
+              const next = undoing.phase === 'ask' ? undoing.run : undoRun;
+              if (next && next.id === undoing.run?.id) undo(next);
+            }}
+            onCancel={endUndo} onStop={stopUndo} onDone={endUndo}
+            onOpenHistory={() => {
+              const changed = changedFolder(undoing);
+              closeUndo();
+              closePlan();
+              if (changed) lookAfterUndo(changed);
+              chooseView('history');
+            }}
+            onShow={window.electronAPI?.showInFolder ? showStayed : null} onCopyPath={copyPath}
           />
         )}
         {toDelete && (

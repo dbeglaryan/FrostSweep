@@ -114,7 +114,7 @@ async function checkUi(evaluate) {
   // The rules come only from the UI's own request to the backend, and the Rules view lists them.
   await until('the UI to show its rules', async () => {
     const body = await evaluate('document.body.innerText');
-    // A failed first try stays in the log after a retry gets through, so success is checked first.
+    // The notice of a failed first try can still be there when a retry gets through, so success is checked first.
     if (/\bInstallers\b/.test(body)) return true;  // a rule of a new install
     await evaluate(OPEN_RULES);
     // The notice the page shows when its first request to the file service gets no answer.

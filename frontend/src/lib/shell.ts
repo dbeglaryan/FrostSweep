@@ -1,7 +1,7 @@
 // The shell of the window: the views, the bottom strip, the window title and the keys that work in
 // every view (sections 4.2 to 4.5 and 8.1 of the design). It has no React and no DOM, and its
 // runtime imports name the .ts file, so the unit tests can load it in Node.
-import type { ActivityEntry, UndoRun } from '../types';
+import type { UndoRun } from '../types';
 import { baseName } from './errors.ts';
 import { countFiles, formatCount, formatWhen } from './format.ts';
 
@@ -40,7 +40,9 @@ export function keyLabel(key: string, mac: boolean): string {
 /** What the file service is doing for the page. Only some of it shows in the window title. */
 export type Busy =
   | { doing: 'look' | 'plan' | 'copies'; folder: string }
-  | { doing: 'move' | 'undo'; count: number }
+  // file: the one it has come to, once the file service has said so. total can be fewer than count.
+  | { doing: 'move' | 'undo'; count: number | null; file?: number; total?: number }
+  | { doing: 'done' | 'stopped'; count: number | null }  // the receipt is open
   | { doing: 'save-rules' };
 
 /**
@@ -52,9 +54,15 @@ export function windowTitle(view: View, folder: string, busy: Busy | null): stri
   const titled = (words: string) => `${words} – FrostSweep`;
   // Making a plan reads the folder again, so it looks the same as looking through.
   if (busy?.doing === 'look' || busy?.doing === 'plan') return titled(`Looking through ${baseName(busy.folder)}`);
-  // Until the file service reports progress (FS-T5), the title has the total only.
-  if (busy?.doing === 'move') return titled(`Moving ${countFiles(busy.count)}`);
-  if (busy?.doing === 'undo') return titled(`Putting back ${countFiles(busy.count)}`);
+  if (busy?.doing === 'move' || busy?.doing === 'undo') {
+    const doing = busy.doing === 'move' ? 'Moving' : 'Putting back';
+    // Before the first file, the title has the total only.
+    if (busy.file && busy.total) return titled(`${doing} ${formatCount(busy.file)} of ${formatCount(busy.total)}`);
+    return titled(`${doing} ${busy.count === null ? 'files' : countFiles(busy.count)}`);
+  }
+  if ((busy?.doing === 'done' || busy?.doing === 'stopped') && busy.count !== null) {
+    return titled(`${busy.doing === 'done' ? 'Done' : 'Stopped'}: ${formatCount(busy.count)} moved`);
+  }
   if (view !== 'tidy') return titled(viewLabel(view));
   const chosen = folder.trim();
   return chosen ? titled(baseName(chosen)) : 'FrostSweep';
@@ -69,9 +77,12 @@ export interface Strip {
 
 /**
  * The bottom strip of section 4.4. Tidy and History show the promise even after a run, because
- * Tidy has its own way to undo and History lists the run, so neither repeats "Undo all…".
+ * Tidy has its own way to undo and History lists the run, so neither repeats "Undo all…". `moved` is
+ * how many files the run moved, or null when only the files that can still go back are known.
  */
-export function stripFor(view: View, serviceDown: boolean, lastRun: UndoRun | null, now: Date = new Date()): Strip {
+export function stripFor(
+  view: View, serviceDown: boolean, lastRun: UndoRun | null, moved: number | null, now: Date = new Date(),
+): Strip {
   if (serviceDown) {
     return {
       kind: 'service', undo: false,
@@ -83,8 +94,9 @@ export function stripFor(view: View, serviceDown: boolean, lastRun: UndoRun | nu
     const when = formatWhen(lastRun.started, now);
     return {
       kind: 'last-run', undo: true,
-      long: `Last run ${when}: moved ${countFiles(lastRun.count)} out of ${baseName(lastRun.folder)}. Every run can be undone.`,
-      short: `Last run ${when}: ${formatCount(lastRun.count)} moved.`,
+      long: `Last run ${when}: ${moved === null ? `${countFiles(lastRun.count)} from ${baseName(lastRun.folder)} can go back`
+        : `moved ${countFiles(moved)} out of ${baseName(lastRun.folder)}`}. Every run can be undone.`,
+      short: `Last run ${when}: ${moved === null ? `${formatCount(lastRun.count)} can go back` : `${formatCount(moved)} moved`}.`,
     };
   }
   return {
@@ -95,15 +107,20 @@ export function stripFor(view: View, serviceDown: boolean, lastRun: UndoRun | nu
 }
 
 /**
- * A line of the log, with the view whose action wrote it, or null when no view did. quiet: another
- * region on screen reads the same result, as the Tidy summary does at the end of a look.
+ * What the page last said, with the view whose action it is about, or null when no view's is. quiet:
+ * another region on screen reads the same result, as the Tidy summary does at the end of a look.
  */
-export type LogLine = ActivityEntry & { view: View | null; quiet?: boolean };
+export interface Said {
+  id: number;
+  message: string;
+  view: View | null;
+  quiet?: boolean;
+}
 
 export interface StatusState {
   view: View;
-  last: LogLine | undefined;                            // the latest line of the log
-  noticeLine: { id: number; danger: boolean } | null;  // the line with the words of the latest notice
+  last: Said | undefined;                              // the latest thing said
+  noticeLine: { id: number; danger: boolean } | null;  // the one with the words of the latest notice
   connecting: boolean;                                  // the rules have not loaded, and no notice says why
 }
 

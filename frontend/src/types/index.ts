@@ -56,6 +56,8 @@ export interface Plan {
   total: number;
   total_size_bytes: number;
   filtered_out: number;
+  // How big the files are that the plan leaves, without the folders kept whole and files with no size.
+  staying_size?: { bytes: number; files: number; folders_not_measured: number; files_not_measured: number };
   items: PlanItem[];
   skipped: PlanSkip[];
   left_alone: LeftAlone;
@@ -83,6 +85,7 @@ export interface OrganizeResult {
   created_dirs: string[];
   skipped: PlanSkip[];  // the plan's own rows first, then those found during the run
   errors: { file: string; error: string }[];
+  stopped?: boolean;    // Stop left files behind: they are rows of skipped with the code 'stopped'
 }
 
 export interface LogEntry {
@@ -99,6 +102,7 @@ export interface UndoResult {
   errors: string[];
   conflicts: { original_path: string; restored_as: string }[];
   remaining: number;
+  stopped?: boolean;  // it was stopped, and remaining files are still to go back
 }
 
 export interface UndoRun {
@@ -144,13 +148,4 @@ export interface CategoryData {
   name: string;
   extensions: string[];
   destination: string;
-}
-
-export type LogLevel = 'info' | 'success' | 'warning' | 'danger';
-
-export interface ActivityEntry {
-  id: number;
-  time: string;
-  message: string;
-  level: LogLevel;
 }

@@ -2,7 +2,8 @@ import { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell, type IpcMainIn
 import * as path from 'path';
 import { knownFolders } from './folders';
 import { DEV_URL, UI_URL, isAppPage } from './page';
-import { callBackend, getApiInfo, startPython, stopPython } from './python';
+import { callBackend, getApiInfo, startPython, stopPython, type ApiInfo } from './python';
+import { openFolder } from './open';
 import { showInFolder } from './show';
 import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
 
@@ -85,6 +86,47 @@ ipcMain.handle('shell:showInFolder', (event, file: unknown) => {
   return showInFolder(file, process.platform, found => shell.showItemInFolder(found));
 });
 
+// The folders that the rules send files to, as the backend has them, while there is a run it can undo.
+async function ruleFolders(): Promise<unknown[]> {
+  const api = getApiInfo();
+  if (api === null) return [];
+  const read = async <T>(route: string) => (await callBackend(api, route)).json() as Promise<T>;
+  const { run } = await read<{ run?: unknown }>('/api/undo');
+  if (!run) return [];
+  const { config, categories } = await read<{ config: Record<string, unknown>; categories: string[] }>('/api/config');
+  return categories.map(name => config[`${name}_location`]);
+}
+
+// Opens a folder of the receipt. It never opens a file.
+ipcMain.handle('shell:openFolder', (event, folder: unknown) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  return openFolder(folder, process.platform, ruleFolders, found => shell.openPath(found));
+});
+
+// How far files are, on the taskbar button. When they are done while the window is in the background,
+// the button flashes, until the person comes back.
+let barShown = false;
+ipcMain.handle('window:progress', (event, fraction: unknown) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  if (fraction !== null && !(typeof fraction === 'number' && fraction >= 0 && fraction <= 1)) {
+    throw new Error('The progress must be a number from 0 to 1, or null.');
+  }
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (fraction !== null) {
+    barShown = true;
+    win.setProgressBar(fraction);
+    return;
+  }
+  if (!barShown) return;
+  barShown = false;
+  win.setProgressBar(-1); // takes the bar away
+  if (!win.isFocused()) {
+    win.flashFrame(true);
+    win.once('focus', () => { if (!win.isDestroyed()) win.flashFrame(false); });
+  }
+});
+
 function failAndQuit(title: string, err: unknown, hint = '') {
   const reason = err instanceof Error ? err.message : String(err);
   console.error(`FrostSweep: ${title}. ${reason}`);
@@ -150,6 +192,49 @@ async function showUi(win: BrowserWindow) {
   }
 }
 
+interface Job { id: string | null; kind: string | null; current: number; total: number | null }
+
+/** The job that moves files or puts them back now, or null. Looking for copies or through a folder changes nothing. */
+async function movingJob(api: ApiInfo): Promise<Job & { id: string } | null> {
+  const job = await (await callBackend(api, '/api/job')).json() as Job;
+  return job.id !== null && (job.kind === 'organize' || job.kind === 'undo') ? { ...job, id: job.id } : null;
+}
+
+/** The question when the window is closed while files move or go back. */
+function stopQuestion({ kind, current, total }: Job) {
+  const undo = kind === 'undo';
+  // The file it has come to is not done yet
+  const done = current > 0 && total !== null ? `${current - 1} of ${total} files are done. ` : '';
+  return {
+    type: 'warning' as const,
+    title: 'FrostSweep',
+    message: undo ? 'Stop putting files back and close FrostSweep?' : 'Stop moving and close FrostSweep?',
+    detail: `${done}FrostSweep will finish the current file, then close. `
+      + (undo ? 'You can put the other files back later from History.' : 'You can put the moved files back later from History.'),
+    buttons: [undo ? 'Keep going' : 'Keep moving', 'Stop and close'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+}
+
+/** Tell the job to stop, and wait until it has ended: the file on its way is finished first. */
+async function stopJob(api: ApiInfo, id: string) {
+  for (let missed = 0; missed < 5;) {
+    // Another address or secret means that this backend is gone, and its job with it
+    if (getApiInfo()?.token !== api.token) return;
+    try {
+      // Asked each time: a call that got no answer may not have reached the backend
+      const { cancelled } = await (await callBackend(api, '/api/job/cancel', { id })).json() as { cancelled: boolean };
+      if (!cancelled) return; // it is not running any more
+      missed = 0;
+    } catch {
+      missed += 1;
+    }
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+}
+
 async function createWindow() {
   // Before the window exists, so it opens in the right colours and never flashes white.
   themeChoice = readSavedTheme(themeFile());
@@ -190,39 +275,47 @@ async function createWindow() {
     if (!explicitSet || !title.trim()) event.preventDefault();
   });
 
-  // Files survive a kill in the middle of a run, but the run stops half way, so ask first.
+  // While files move or go back, closing asks first. Then the job stops after the file on its way, and
+  // the window closes once it has.
   let closing = false;
+  let stopping = false;
+  let asking = false;
+  const leave = () => {
+    if (closing) return;
+    closing = true;
+    // preventDefault above also cancelled a quit (Cmd+Q), so ask for it again.
+    if (quitting) app.quit();
+    else if (!win.isDestroyed()) win.close();
+  };
   win.on('close', event => {
     const api = getApiInfo();
     if (closing || api === null) return; // no backend running, so nothing is being moved
     event.preventDefault();
     (async () => {
-      let busy = false;
-      try {
-        // Looking through a folder or for copies changes nothing, so only these two are asked about.
-        const { kind } = await (await callBackend(api, '/api/job')).json() as { kind: string | null };
-        busy = kind === 'organize' || kind === 'undo';
-      } catch {
-        // Backend gone: nothing is running
+      const ask = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, question)).response === 1;
+      if (stopping) {
+        // A big file, or a drive that does not answer, can take long. No file is lost either way: its
+        // original stays until the copy is checked, and the next start looks at what was left.
+        if (await ask({
+          type: 'warning', title: 'FrostSweep', message: 'FrostSweep is finishing the current file.',
+          detail: 'It closes as soon as that file is done. If you close it now, FrostSweep checks that file when it starts again. No file is lost.',
+          buttons: ['Wait', 'Close now'], defaultId: 0, cancelId: 0, noLink: true,
+        })) leave();
+        return;
       }
-      if (busy && !win.isDestroyed()) {
-        const { response } = await dialog.showMessageBox(win, {
-          type: 'warning',
-          message: 'FrostSweep is still moving files.',
-          detail: 'If you close now, the rest of the files stay where they are. You can undo the moved ones later.',
-          buttons: ['Keep open', 'Close anyway'],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        if (response === 0) {
+      const job = await movingJob(api).catch(() => null); // backend gone: nothing is running
+      if (job && !win.isDestroyed()) {
+        if (asking) return; // the question is on screen already
+        asking = true;
+        const stop = await ask(stopQuestion(job)).finally(() => { asking = false; });
+        if (!stop) {
           quitting = false;
           return;
         }
+        stopping = true;
+        await stopJob(api, job.id);
       }
-      closing = true;
-      // preventDefault above also cancelled a quit (Cmd+Q), so ask for it again.
-      if (quitting) app.quit();
-      else if (!win.isDestroyed()) win.close();
+      leave();
     })();
   });
 

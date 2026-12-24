@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { FolderOpen, Search } from 'lucide-react';
+import { FolderOpen, Search, Square } from 'lucide-react';
 import { baseName } from '../lib/errors';
 import { CopiesHeading, CopiesLists, type CopiesFound } from '../components/duplicates/CopiesReport';
 import type { FileActions } from '../components/duplicates/FileLocation';
@@ -10,6 +10,8 @@ interface Props extends FileActions {
   status: ReactNode;   // while the page waits for the file service
   locked: boolean;     // a request is running
   looking: boolean;    // the request looks for copies
+  count: string | null;  // how far it is
+  onStop: () => void;
   folder: string;      // the folder chosen in Tidy
   recursive: boolean;
   onRecursiveChange: (v: boolean) => void;
@@ -64,18 +66,26 @@ export default function DuplicatesView(props: Props) {
         </button>
       </fieldset>
       {/* One region from looking to the report: a screen reader reads the new words of a region that
-          is there already. While looking, its row has room at the end for a Stop button. */}
-      <div role="status" className={looking ? 'card summary looking' : 'copies-said'}>
-        {looking ? (
-          <div className="words">
-            <Spinner />
-            <div className="min-w-0">
-              <h2 className="t-section wrap-anywhere">{`Looking for copies in ${baseName(folder)}…`}</h2>
-              <p className="text-text-2">Large folders take a while. Nothing moves or changes.</p>
-            </div>
+          is there already. How far the look is changes all the time, so that is outside it. */}
+      <div className={looking ? 'card summary looking' : 'copies-area'}>
+        {looking && <Spinner />}
+        <div className="grow min-w-0">
+          <div role="status" className={looking ? undefined : 'copies-said'}>
+            {looking ? (
+              <>
+                <h2 className="t-section wrap-anywhere">{`Looking for copies in ${baseName(folder)}…`}</h2>
+                <p className="text-text-2">Large folders take a while. Nothing moves or changes.</p>
+              </>
+            ) : found && (
+              <CopiesHeading found={found} unreadId={unreadId} unreadOpen={unreadOpen} onToggleUnread={() => setUnreadOpen(!unreadOpen)} />
+            )}
           </div>
-        ) : found && (
-          <CopiesHeading found={found} unreadId={unreadId} unreadOpen={unreadOpen} onToggleUnread={() => setUnreadOpen(!unreadOpen)} />
+          {looking && props.count && <p className="text-text-2">{props.count}</p>}
+        </div>
+        {looking && (
+          <button id="stop-copies" type="button" className="btn" onClick={props.onStop}>
+            <Square size={16} aria-hidden="true" /> Stop
+          </button>
         )}
       </div>
       {!looking && found && (

@@ -173,6 +173,9 @@ test('a call from the main process sends the secret and follows no redirect', as
   const api = await backend.startPython(noCrash);
   assert.equal((await (await backend.callBackend(api, '/api/health')).json()).header, api.token);
   await assert.rejects(backend.callBackend(api, '/away'));
+  // With a body it is a POST, with the secret as well
+  const posted = await (await backend.callBackend(api, '/api/health', { id: 'j1' })).json();
+  assert.equal(posted.header, api.token);
 });
 
 test('the health check while it starts carries no secret', async () => {

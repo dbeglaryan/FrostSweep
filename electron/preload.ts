@@ -13,6 +13,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getKnownFolders: () => ipcRenderer.invoke('folders:known'),
   // Shows a file in its folder, and never opens it. The main process checks the path itself.
   showInFolder: (path: string) => ipcRenderer.invoke('shell:showInFolder', path),
+  // Opens a folder the last run moved files into. The main process checks the path itself.
+  openPath: (folder: string) => ipcRenderer.invoke('shell:openFolder', folder),
+  // How far files are, from 0 to 1, for the taskbar button, or null when they are done.
+  setProgress: (fraction: number | null) => ipcRenderer.invoke('window:progress', fraction),
   // The path of a folder dropped on the window, or null. It stays in this process and only reads
   // the path the drop already carries: it opens nothing.
   getPathForFile: (file: unknown): string | null => {

@@ -46,6 +46,7 @@
 
   /* 32 x 32, no border until hover. It always needs an aria-label. */
   .btn-icon {
+    flex: none;  /* beside a long title it would shrink below what a finger or a pointer can hit */
     width: 2rem;
     padding: 0;
     border-color: transparent;
@@ -233,7 +234,7 @@
   /* Exact copies: under each name, a line per place a copy is in. */
   .copies-said { display: flex; flex-direction: column; gap: 12px; }
   /* The heading is closer to its list than two cards are to each other */
-  .copies-said + div { margin-top: -8px; }
+  .copies-area + div { margin-top: -8px; }
   .locs { margin: 6px 0 0; padding: 0; list-style: none; }
   .locs > li {
     display: flex;
@@ -598,7 +599,8 @@
     scroll-padding-top: calc(var(--tools-h, 4rem) + 4px);
   }
   .dlg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); }
-  .dlg-foot > .msg { margin: 0 auto 0 0; color: var(--text-2); }
+  /* A long path in the message wraps, and leaves the buttons in their row */
+  .dlg-foot > .msg { flex: 1 1 12rem; min-width: 0; margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
 
   /* The facts over the groups: what is safe, and what stays. */
   .facts { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; }
@@ -689,6 +691,44 @@
   .det.warn { color: var(--warn); }
   .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 12px; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; }
 
+  /* While files move: the one progress bar, then a row per folder with its own line. */
+  .overall { margin-top: 12px; }
+  .moving { margin: 0; padding: 0; list-style: none; }
+  .moving > li {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 0 8px;
+    align-items: center;
+    padding-top: 12px;
+  }
+  .moving .name, .went .name { font-weight: 600; overflow-wrap: anywhere; }
+  .moving .dest { color: var(--text-2); overflow-wrap: anywhere; }
+  .moving .cnt { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .moving .all { color: var(--ok); }
+  .moving > li > .line { grid-column: 1 / -1; margin-top: 10px; }
+
+  /* The receipt: where the files went, each folder with a button that opens it. */
+  .dlg-state { flex: none; margin-top: 4px; }
+  .went { margin: 0; padding: 0; list-style: none; }
+  .went > li {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 0 12px;
+    align-items: center;
+    padding: 12px 16px;
+  }
+  .went > li > svg { grid-row: span 2; }
+  .went .dest { grid-column: 2; grid-row: 2; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .went .cnt { grid-column: 3; grid-row: 1 / span 2; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .went > li > .btn { grid-column: 4; grid-row: 1 / span 2; }
+  .went > li > .note { grid-column: 2 / -1; }
+  .went > li > .line { position: absolute; left: 16px; right: 16px; bottom: 0; }
+  .note { font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .dlg-body > .together { margin-top: 12px; }
+  .which { min-width: 0; }
+  .which > .btn-link { display: inline-flex; align-items: center; gap: 4px; }
+
   /* Stay where they are: a row per reason, with a few names under it. */
   .reasons { margin: 4px 0 12px; padding: 0; list-style: none; }
   .reasons > li { position: relative; padding: 8px 8px 8px 32px; border-bottom: 1px solid var(--line); }
@@ -705,6 +745,13 @@
     .dlg-foot { padding: 12px 16px; }
     .dlg-foot > .msg { flex-basis: 100%; }
     .dlg-foot > .btn { flex: 1; }
+    .moving > li { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .moving .dest { grid-column: 2 / -1; grid-row: 2; font-size: 0.75rem; line-height: 1rem; }
+    .went > li { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .went > li > svg { grid-row: 1; }
+    .went .cnt { grid-column: 3; grid-row: 1; }
+    .went .dest { grid-column: 2 / -1; }
+    .went > li > .btn { grid-column: 2 / -1; grid-row: 3; justify-self: start; margin-top: 6px; }
     .grp-h .name > small { display: none; }
     .grp-h .dest { display: block; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
     .rows thead { display: none; }
@@ -825,9 +872,23 @@
   }
   .small-dlg .dlg-icon { flex: none; margin-top: 6px; color: var(--danger); }
   .small-dlg-text { margin: 0; padding: 0 24px 16px; overflow-wrap: anywhere; }
+  .small-dlg-text > p { margin: 0; }
+  .small-dlg-text > .notices { margin: 0 0 12px; }
+  .small-dlg-text > p + .notices { margin: 12px 0 0; }
+  /* What came of Undo, which can hold a list of files. As in the plan, only its body scrolls, so the
+     title and the buttons stay in view. */
+  .mid-dlg { width: min(40rem, calc(100vw - 2rem)); overflow: hidden; }
+  .mid-dlg[open] { display: flex; flex-direction: column; }
+  .mid-dlg > .dlg-head, .mid-dlg > .dlg-foot { flex: none; }
+  .mid-dlg > .small-dlg-text { position: relative; flex: 0 1 auto; min-height: 0; overflow: auto; }
   .small-dlg > .dlg-foot { justify-content: flex-end; }
   @container app (max-width: 36rem) {
     .small-dlg-text { padding: 0 16px 16px; }
+  }
+  /* In a very low window the whole dialog scrolls, as the plan does */
+  @media (max-height: 20rem) {
+    .mid-dlg[open] { display: block; overflow: auto; }
+    .mid-dlg > .small-dlg-text { overflow: visible; }
   }
 
   /* A notice: a 3 px bar on the left, a soft fill and an icon in the colour of its kind, one bold

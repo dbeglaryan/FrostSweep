@@ -155,10 +155,12 @@ export function getApiInfo(): ApiInfo | null {
 /**
  * Call the running backend from the main process. Every call sends the secret. The backend never
  * redirects, so a redirect is an error: following one would send the secret to wherever it points.
+ * With a body, the call is a POST.
  */
-export function callBackend(to: ApiInfo, path: string): Promise<Response> {
+export function callBackend(to: ApiInfo, path: string, body?: object): Promise<Response> {
   return fetch(`${to.url}${path}`, {
-    headers: { [TOKEN_HEADER]: to.token },
+    ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    headers: { [TOKEN_HEADER]: to.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     redirect: 'error',
     signal: AbortSignal.timeout(2000),
   });

@@ -6,10 +6,9 @@ interface Props {
   title: string;
   text?: string;         // a plain sentence under the title
   busy?: boolean;        // the plan is being made again: the words are read once it is ready
-  // Looking through (section 5.2): the spinner before the words, and Stop beside them. Until the
-  // engine reports progress while it plans (E2b), that is all the card has, and Stop stops
-  // waiting for the answer.
+  // Looking through: the spinner before the words, how many files it looked at, and Stop beside them.
   looking?: boolean;
+  count?: string | null;  // it changes all the time, so it is outside the live region
   onStop?: () => void;
   notice?: ReactNode;    // between the words and the buttons, such as files that would leave a synced folder
   children?: ReactNode;  // under the words: the main button, the lock line and the link on the right
@@ -21,15 +20,18 @@ interface Props {
  * buttons. Every state is this one card, so the region stays on the page from looking through to
  * the summary: a screen reader reads the new words of a region, not a region that is new.
  */
-export default function PlanSummary({ small, title, text, busy, looking = false, onStop, notice, children }: Props) {
+export default function PlanSummary({ small, title, text, busy, looking = false, count, onStop, notice, children }: Props) {
   return (
     <div className={looking ? 'card summary looking' : 'card summary'}>
-      <div role="status" aria-busy={busy || undefined} className="words">
+      <div className="words">
         {looking && <Spinner />}
         <div className="min-w-0">
-          {small && <p className="text-text-2 wrap-anywhere">{small}</p>}
-          <h2 className={`${looking ? 't-section' : 't-title'} wrap-anywhere`}>{title}</h2>
-          {text && <p className={looking ? 'text-text-2' : 'mt-1'}>{text}</p>}
+          <div role="status" aria-busy={busy || undefined}>
+            {small && <p className="text-text-2 wrap-anywhere">{small}</p>}
+            <h2 className={`${looking ? 't-section' : 't-title'} wrap-anywhere`}>{title}</h2>
+            {text && <p className={looking ? 'text-text-2' : 'mt-1'}>{text}</p>}
+          </div>
+          {count && <p className="text-text-2">{count}</p>}
         </div>
       </div>
       {looking && onStop && (

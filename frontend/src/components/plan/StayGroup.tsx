@@ -3,15 +3,16 @@ import {
   AppWindow, ArrowUpRight, CircleAlert, Cloud, Code, Copy, EyeOff, FileQuestionMark, FileX, FolderCheck,
   FolderSymlink, Funnel, Globe, Info, Link, Loader, Lock, Shield, type LucideIcon,
 } from 'lucide-react';
-import { countItems } from '../../lib/format';
+import { countItems, formatCount } from '../../lib/format';
 import type { StayKind, StayRow } from '../../lib/plan';
+import WhichFiles from '../WhichFiles';
 import { GroupHead } from './PlanGroup';
 
 // The icons of section 3.7. What went wrong with one file has the alert circle, and a reason this
 // page does not know yet the information circle.
 const ICONS: Record<StayKind, LucideIcon> = {
   project: Code, app: AppWindow, unfinished: Loader, shortcut: ArrowUpRight, hidden: EyeOff,
-  scratch_copy: EyeOff, cloud: Cloud, protected: Lock, in_place: FolderCheck, identical: Copy,
+  scratch_copy: EyeOff, cloud: Cloud, protected: Lock, in_place: FolderCheck, identical: Copy, identical_moves: Copy,
   no_rule: FileQuestionMark, no_destination: FileQuestionMark, family: Link,
   family_no_name: Link, put_back: Link, saved_page: Globe, saved_page_folder: Globe, unreadable: FileX, filtered: Funnel,
   reserved_name: CircleAlert, destination_unusable: CircleAlert, not_planned: CircleAlert,
@@ -51,6 +52,7 @@ export default function StayGroup({ id, rows, count, open, onToggle, buttonRef, 
                   <Icon size={16} aria-hidden="true" />
                   <b>{row.label}.</b> <span>{row.why}</span>
                   {row.examples && <div className="ex">{row.examples}</div>}
+                  {row.list.length > 0 && <WhichFiles look="btn-link" label={`Show all ${formatCount(row.list.length)}`} list={row.list} about={row.label} />}
                   {row.kind === 'no_rule' && (
                     <div><button type="button" className="btn-link" onClick={onAddRule}>Add a rule</button></div>
                   )}

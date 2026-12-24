@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, runPlan } from '../src/api/client.ts';
 import {
-  causeOf, causesSentence, describeError, describeNotDone, notMoved, notMovedProblem, notPutBackProblem,
+  causeOf, causesSentence, describeError, describeNotDone, movedApart, notMoved, notMovedProblem, notPutBackProblem,
   undoNotDone, versionProblem, WINDOW_PROBLEM,
 } from '../src/lib/errors.ts';
 
@@ -444,6 +444,7 @@ test('every code of the engine has its words, and none shows the engine\'s own t
     [409, 'newer_run', 'newer-run'], [500, 'journal_write_failed', 'journal'], [403, 'export_failed', 'receipt'],
     [500, 'export_failed', 'receipt'], [422, 'invalid_request', 'other'], [404, 'not_found', 'other'],
     [405, 'method_not_allowed', 'other'], [500, 'internal_error', 'other'], [418, 'http_error', 'other'],
+    [401, 'wrong_token', 'refused'], [403, 'wrong_host', 'refused'], [403, 'wrong_origin', 'refused'], [400, 'unknown_category', 'other'],
   ];
   for (const [status, code, kind] of CODES) {
     for (const doing of ['plan', 'move', 'receipt']) {
@@ -454,6 +455,46 @@ test('every code of the engine has its words, and none shows the engine\'s own t
       assert.match(p.detail, /TECHNICAL TEXT/);
     }
   }
+});
+
+test('a page the file service does not accept is told so, not that nothing runs', () => {
+  assert.deepEqual(shown(coded(401, 'wrong_token', 'No')), ['The file service does not accept this window.', 'Your files are safe. Close FrostSweep and open it again.', null]);
+  for (const code of ['wrong_host', 'wrong_origin']) {
+    assert.equal(coded(403, code, 'No').text, 'Your files are safe. Open FrostSweep in its own window.');
+  }
+  assert.deepEqual(shown(coded(400, 'unknown_category', "There is no category named 'x'.")), [
+    'A rule that is not ticked no longer exists.', 'Choose Reset options under the folder, then look through it again.', null]);
+});
+
+test('the files a stopped run did not come to have no problem', () => {
+  const source = n => `C:\\in\\${n}`;
+  const plan = { items: ['a', 'b', 'sub\\b', 'c', 'd'].map(n => ({ source: source(n), target: `D:\\x\\${n}` })), skipped: [] };
+  const result = {
+    skipped: [
+      { source: source('c'), reason: 'Not reached', match: null, code: 'stopped' },
+      { source: source('d'), reason: 'A folder on its way is now a link', match: null, code: 'link_on_the_way' },
+    ],
+    errors: [{ file: 'b', error: 'in use by another program' }], moves: [[source('b'), 'D:\\x\\b']],
+  };
+  const missed = notMoved(result, plan);
+  assert.deepEqual(missed.map(d => [d.path, d.cause]), [[source('d'), 'way'], [source('sub\\b'), 'open']], 'the b that moved is not the one that failed');
+  assert.match(describeNotDone(missed[0]), /a folder on its way was replaced or is now a link/);
+  // With nothing to tell them apart, no folder is guessed
+  assert.equal(notMoved({ ...result, moves: [] }, plan).at(-1).path, 'b');
+});
+
+test('a file that moved without its set is not said to have stayed', () => {
+  const error = 'It moved, but could not be put back with the files kept together with it: in use by another program';
+  const result = { skipped: [], errors: [{ file: 'film.mkv', error }] };
+  assert.deepEqual(notMoved(result, { items: [], skipped: [] }), []);
+  assert.deepEqual(movedApart(result), ['film.mkv']);
+});
+
+test('a file that is gone is not said to be where it was', () => {
+  const file = (name, cause) => ({ name, path: name, cause, drive: null, detail: '' });
+  assert.equal(notMovedProblem([file('a', 'gone')], 'C:\\in').title, '1 file could not move.');
+  assert.equal(notMovedProblem([file('a', 'gone'), file('b', 'gone')], 'C:\\in', 'en-US').text, '2 are no longer there.');
+  assert.match(notMovedProblem([file('a', 'gone'), file('b', 'open')], 'C:\\in', 'en-US').text, /The others are still where they were\.$/);
 });
 
 test('the other codes by their words: folders, rules and receipts', () => {

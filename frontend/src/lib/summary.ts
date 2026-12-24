@@ -2,10 +2,10 @@
 // Every number comes from the plan, which is already made, so the summary always adds up.
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
-import type { PlanItem } from '../types';
+import type { Plan, PlanItem } from '../types';
 import type { RowDetail } from './details.ts';
 import { baseName } from './errors.ts';
-import { countFiles, countItems, formatCount, formatSize } from './format.ts';
+import { countFiles, countItems, formatCount, formatSize, joinAnd, plural } from './format.ts';
 import { moveGroups, reasonsLine, relativeTo, type PlanCounts } from './plan.ts';
 
 /** One row of "Where files will go": a folder files go into, and the rules that send them there. */
@@ -66,14 +66,33 @@ export function destinationText(folder: string, path: string): string {
   return `${baseName(folder)}${folder.includes('\\') ? '\\' : '/'}${below}`;
 }
 
+/** How big the files of the folder are, and what that size leaves out. */
+export interface FolderSize {
+  bytes: number;
+  subfolders: boolean;  // whether its subfolders were looked through
+  folders: number;      // folders that stay whole, whose files nobody measured
+  files: number;        // files whose size could not be read
+}
+
+/** The size of what moves and what stays together, or null from an older file service. */
+export function folderSize(plan: Pick<Plan, 'total_size_bytes' | 'staying_size'>, subfolders: boolean): FolderSize | null {
+  const s = plan.staying_size;
+  return s ? { bytes: plan.total_size_bytes + s.bytes, subfolders, folders: s.folders_not_measured, files: s.files_not_measured } : null;
+}
+
 /**
- * The small line over the title: "Downloads has 265 items." Sections 5.3 and 5.7 add the folder's
- * size, but the plan has no size for what stays or for what the filters leave out, so the page
- * cannot add it up, and section 12 names no need for it yet. The size is left out until the file
- * service sends it.
+ * The small line over the title: "Downloads has 265 items (1.4 GB)." What the size leaves out is
+ * said too, as a project folder can be bigger than all the rest.
  */
-export function itemsLine(folder: string, c: PlanCounts, locale?: string): string {
-  return `${baseName(folder)} has ${countItems(c.total, locale)}.`;
+export function itemsLine(folder: string, c: PlanCounts, locale?: string, size: FolderSize | null = null): string {
+  const items = `${baseName(folder)} has ${countItems(c.total, locale)}`;
+  if (!size || c.total === 0) return `${items}.`;
+  const out = [
+    ...(size.folders > 0 ? [plural(size.folders, 'folder that stays whole', 'folders that stay whole', locale)] : []),
+    ...(size.files > 0 ? [plural(size.files, 'file that could not be read', 'files that could not be read', locale)] : []),
+    ...(size.subfolders ? [] : ['its subfolders']),
+  ];
+  return `${items} (${formatSize(size.bytes, locale)}${out.length > 0 ? `, without ${joinAnd(out)}` : ''}).`;
 }
 
 /** Which state of sections 5.2 to 5.7 the summary is in, or null while there is nothing to say. */

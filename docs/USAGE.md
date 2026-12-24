@@ -7,7 +7,7 @@ The pane on the left opens the views:
 
 - **Tidy**, where you choose a folder, look through it and move its files. The window opens here.
 - **History**, the latest run that can be undone: when it was, from which folder, and how many
-  files moved, with **Undo**.
+  files moved, with **Undo all…**.
 - **Duplicates**, which finds exact copies in the folder chosen in Tidy.
 - **Rules**, where you add, change and delete rules.
 - **Settings**, at the bottom of the pane, with **Appearance**.
@@ -19,11 +19,13 @@ menu bar is hidden: press Alt to show it.
 The strip at the bottom of the window says "Nothing moves until you approve a plan. Every run can be
 undone, even after a restart." In Duplicates, Rules and Settings it names the last run instead, for
 example "Last run today at 14:02: moved 40 files out of Downloads. Every run can be undone.", with
-**Undo all…**, which opens History. When the file service that moves the files is not running, the
+**Undo all…**. When the file service that moves the files is not running, the
 strip says so in every view.
 
 The window title says where you are and what FrostSweep is doing, for example
-"Downloads – FrostSweep", "Looking through Downloads – FrostSweep" or "Rules – FrostSweep".
+"Downloads – FrostSweep", "Looking through Downloads – FrostSweep", "Moving 128 of 212 – FrostSweep" or
+"Rules – FrostSweep". While files move or go back, the button in the taskbar shows how far they are. It
+flashes when they are done and the window is in the background.
 
 ## Keyboard
 On a Mac, use Cmd instead of Ctrl.
@@ -38,7 +40,8 @@ On a Mac, use Cmd instead of Ctrl.
 | Ctrl+F | Find a file, in the plan. Escape empties the field, and a second Escape closes the plan |
 | Enter, Space | Open or close a group of the plan |
 | Up, Down, Home, End | Move through the choices of the **Change folder** menu. Escape closes it |
-| Ctrl+S | Save rules, in Rules |
+| Ctrl+S | Save rules, in Rules. In the receipt, save the receipt |
+| Escape | Close the plan or the receipt. While files move, it goes to **Stop** |
 | F6, Shift+F6 | Move between the pane, the page and the strip |
 
 No key moves or puts back files on its own. Opening a view puts the focus on its heading, so a
@@ -66,16 +69,20 @@ first.
 
 ## 2) Look through
 FrostSweep looks through the folder as soon as you choose it, and makes a plan. Looking through
-never changes anything. While it looks, **Stop** goes back to the folder you had before. If the
+never changes anything. While it looks, the page counts the files it has come to, for example
+"Looked at 1,204 files so far.", and **Stop** ends the look and goes back to the folder you had before. If the
 focus was in the summary, it moves to **Stop** while FrostSweep looks, and back into the summary
 when the look is done or stopped.
 
-Then the page sums up the plan, for example "Downloads has 265 items." and "212 files can go into 6
+Then the page sums up the plan, for example "Downloads has 265 items (1.4 GB)." and "212 files can go into 6
 folders. 53 will stay where they are." The numbers always add up: every item either moves or stays.
+The size is that of the files. FrostSweep does not look inside a folder that stays whole, so then it says
+"without 3 folders that stay whole".
 **Where files will go** has a row for each folder that files go into, most files first, with the
 number of files and their size, and a last row, **Stay where they are**, that says why the others
 stay. A line under them says what is kept together, for example "Kept together: 12 Live Photos and 1
-film with its subtitles." When nothing needs to move, the page says "Nothing needs to move." and why each item stays.
+film with its subtitles." When nothing needs to move, the page says "Nothing needs to move." and why each item stays, and
+**See why** opens the list with their names.
 **Look through again** (F5) looks again, for example after new downloads.
 
 When files would leave a folder that OneDrive, Dropbox or iCloud Drive keeps in sync, the page says
@@ -219,7 +226,8 @@ and the groups are back as they were.
 
 **See why** opens the last group, **Stay where they are**. It has a row for each reason, with the
 number of items, why in plain words, and up to three of the names, for example **3 that fit no
-rule.** "No rule says where they go, so they stay." `data.zzq, book.m4b, save-game.sav`.
+rule.** "No rule says where they go, so they stay." `data.zzq, book.m4b, save-game.sav`. When there are
+more, **Show all 12** lists every name. For a project it also says what makes it one, such as `.git`.
 **Add a rule** under that row opens **Rules** with a new empty rule, and **Edit rules** under files
 whose rule has no folder opens **Rules**.
 
@@ -247,26 +255,36 @@ moves nothing. When nothing would move, the window says "Nothing needs to move."
 **Close**. Older versions had **Preview**, **Organize** and **Dry Run**. **Review the plan** and
 **Move** replace all three.
 
-After the move, the page says, for example, "Downloads was tidied today at 14:02." and the focus
-goes to the card at the top that names the run, with **Undo**. **Look through again** looks for
-anything new.
+The same window then shows the move. Its title counts the files, for example "Moving 128 of 212 files",
+and the line under it names the file on its way and where it goes. Each folder has a row that says how
+many of its files are done, or "Waiting". There is no time left or percentage, because a few big files
+can take longer than hundreds of small ones.
+
+**Stop** ends the move after the file on its way, so no file is ever left half moved. Files kept
+together are finished as a set. The files it did not come to stay where they were. Nothing else closes
+the window: Escape only goes to **Stop**. If the page is loaded again meanwhile, it finds the move and
+shows it again, without the rows.
+
+When you close FrostSweep while files move, it asks "Stop moving and close FrostSweep?" **Keep moving**
+goes on. **Stop and close** finishes the current file, then closes. While files go back after Undo, it
+asks the same about that.
 
 The move does exactly what the plan says. It never picks another name or folder. A file that
 changed, was removed, or whose new name was taken after the plan was made stays where it is, and
-the Activity log names it. So does a file when the folder it is in, or one above it inside the
+the receipt says so. So does a file when the folder it is in, or one above it inside the
 folder you tidy, became a link or junction after FrostSweep looked through it, or when its
 destination folder did while files were moving. If the folder you tidy was itself replaced, every
 file stays. FrostSweep does not look through such a link. Files kept together, such as a film and
-its subtitles, move together or not at all. The last line says what happened,
-for example `Moved 40 files. 3 stayed where they were. 1 could not move.` A notice at the top then says why and
-what to do, for example "1 file stayed where it was. report.pdf is open in another program. Close
-it, then tidy Downloads again." A plan is carried out once. Changing the rules, or reviewing a new
-plan, makes the old one out of date: FrostSweep then says "This plan is out of date." with
-**Review a new plan**.
+its subtitles, move together or not at all.
+
+A plan is carried out once. Changing the rules, or reviewing a new plan, makes the old one out of date.
+**Move** then moves nothing and says "This plan is out of date." with **Review a new plan**. When
+FrostSweep is busy with something else, the plan stays, and you can press **Move** again.
 
 When a file with the same name is already in the folder a file goes to, FrostSweep compares their
 content. An exact copy stays where it is, and the plan counts it under **Stay where they are**, as
-"exact copies already there". So does a file whose exact copy goes to that folder in the same plan.
+"exact copies already there". A file whose exact copy goes to that folder in the same plan stays too.
+Such a file is counted as an "exact copy of a file that moves".
 Of `report.pdf` and an identical `report (1).pdf`, the one that moves is `report.pdf`.
 A file with the same name but other content moves and gets the next free name: `report_1.pdf`,
 `report_2.pdf` and so on. Names that differ only in capital letters count as the same name. Empty
@@ -322,7 +340,7 @@ judge a set by the rule of its first file: untick Images and the photo stays wit
 Video and both go to Images.
 
 If a file of a set cannot move during the run, the files that already moved go back. One that cannot
-go back stays where it moved, the Activity log names it, and Undo can still bring it back. Undo puts
+go back stays where it moved, the receipt names it, and Undo can still bring it back. Undo puts
 every file back under its own name.
 
 A `.mov` beside a photo of the same name is a Live Photo only while it is at most 20 MB and has
@@ -333,7 +351,7 @@ no subtitles. A bigger one is a film, and goes to Video on its own.
 
 - **Projects.** A folder that holds `.git`, `package.json`, `pyproject.toml`, `setup.py`,
   `Cargo.toml`, `go.mod`, a `.sln` file or another project file stays whole. If the folder you chose
-  is one, nothing moves and the log names the file. Move that file away, or choose a folder inside.
+  is one, nothing moves, and **See why** names the file. Move that file away, or choose a folder inside.
 - **Apps and bundles.** `node_modules`, `.git`, macOS apps, libraries and documents that are really
   folders (`.app`, `.photoslibrary`, `.logicx`, `.pages` and others), older macOS installers that
   are folders (`.pkg`, `.mpkg`; a `.pkg` file is sorted with Installers), and a subfolder that holds
@@ -367,10 +385,9 @@ type. A PDF named just `invoice` is one of them when subfolders are included, be
 bytes are not read then (see "How a file finds its rule" in section 3).
 
 The plan counts each of these under **Stay where they are**, in a row for its reason with the
-reason in plain words and up to three of the names. A folder kept whole counts as one item. The
-Activity log sums them up, for example
-`Left alone: 2 project folders and 1 unfinished download.` It lists up to 20 projects and apps that
-were kept whole, and names any folder it could not read.
+reason in plain words, up to three of the names, and **Show all** when there are more. A folder kept
+whole counts as one item. **Duplicates** sums them up under its report, for example "Left alone, so not
+compared: 2 project folders and 1 unfinished download.", and **Show which** lists them.
 
 These rules do not cover everything:
 
@@ -414,31 +431,63 @@ These rules do not cover everything:
   the PDFs.
 
 ## 5) Undo
-**Undo** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
-was and what it moved, for example "Last run: today at 14:02" and "Moved 12 files out of
-Downloads.", and its button shows how many files go back, for example **Undo 12 files**.
-**History** (Ctrl+2) shows the same run, with the same button. After Undo, **Tidy** looks through
-that folder again.
-It still works after FrostSweep is closed and opened again.
-If a file's old place is taken, it comes back as `name (restored).ext`, so nothing is replaced.
+**Undo all…** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
+was and what it moved, for example "Last run: today at 14:02" and "Moved 12 files out of Downloads into 3
+folders." **See what moved** on that card opens the receipt again. After a restart FrostSweep has no list
+to show, so the card has **Save receipt…** instead. **History** (Ctrl+2), the receipt and the strip at the
+bottom of **Duplicates**, **Rules** and **Settings** have **Undo all…** too. It works after FrostSweep is
+closed and opened again, and while a folder is being looked through.
+
+1. It asks first, for example "Put 12 files back?" **Put back 12 files** starts it, and **Cancel** changes
+   nothing.
+2. While files go back, the same window counts them, for example "Putting back 5 of 12 files". Do not move
+   these files by hand until it has finished. **Stop** ends it after the file on its way. Files kept
+   together go back as a set. Nothing else closes the window.
+3. Then it says how many files are back and where. After **Stop** it also says how many are still to go
+   back, and **Put back 7 files** goes on with them. You can do that later too: the card and **History** then
+   have **Put back the rest…**.
+4. **Done** opens **Tidy**, which looks through the folder again, so you never see old numbers. If you have
+   changes on **Rules** that are not saved, **Rules** stays open, and **Tidy** looks when you go there.
+
+If a newer file has the old name, both are kept: the one put back is called `name (restored).ext`. The
+window says so, and **Show in folder** shows it. In a browser, **Copy path** copies its path instead.
 Undo also removes the folders the run created, once they are empty. A folder that you put
 something in stays, and so does one that is now reached through a link or junction you put in its
 place or above it. A folder made for a move that failed is removed at once if it stayed empty.
 When a file cannot go back, for example because another program has it open, FrostSweep says how
-many could not be put back: close that program, then press **Undo** again, or **Try again** in the
-notice.
+many could not be put back, and **Show which** lists them. Close that program, then press **Put back**
+again. When FrostSweep is busy with something else, the window says with what, for example "FrostSweep is
+looking for copies.", and stays open so you can try again.
 When FrostSweep cannot open its record of the runs, for example because it may not write to its
 settings folder, it says "FrostSweep could not check which files can be put back." and what to do.
 No file has moved because of that, and **Try again** checks once more.
 
 ## 6) The receipt
-The download button of the Activity log, **Save receipt…**, saves the moves of the latest run as a
-CSV file. It offers a name such as `FrostSweep receipt 2026-12-24 14-02.csv`.
+The window of the move ends as its receipt, for example "Moved 211 files" and "Today at 14:02, from
+C:\Users\you\Downloads. Nothing was replaced or deleted." After **Stop** it says, for example, "Stopped
+after 121 files", and how many did not move.
+
+- When a file could not move, a notice comes first and says why and what to do, for example "1 file
+  stayed where it was. report.pdf is open in another program. Close it, then tidy Downloads again."
+  **Show in folder** shows that file. When there are several, **Show which** lists each with its reason.
+- **Where they went** has a row for each folder with the number of files. **Open folder** opens it. In a
+  browser, **Copy path** copies its path instead.
+- The last line says how many files stayed, as the plan said.
+- **Undo all…** asks once, then puts the files of this run back.
+- **Save receipt…** (Ctrl+S) saves the moves of the run as a CSV file. It offers a name such as
+  `FrostSweep receipt 2026-12-24 14-02.csv`. After a restart, the card of the last run on **Tidy** has
+  the same button.
+
+**Done** closes the receipt. **Tidy** then says, for example, "Downloads was tidied today at 14:02." and the
+focus goes to the card that names the run, with **Undo all…**. **Look through again** looks for anything new.
+
+If the page was loaded again while files moved, the receipt has the number of files that moved but cannot
+list them. **Save receipt…** still does.
 
 ## Duplicates
 Open **Duplicates** (Ctrl+3) and click **Look for copies** to list exact copies: files with the same
 content, whatever their names. It looks in the folder chosen in Tidy, and in its subfolders while
-**Include subfolders** is ticked. When no folder is chosen yet, **Choose folder…** in Duplicates
+**Include subfolders** is ticked. While it looks, the page says how far it is, and **Stop** ends it. When no folder is chosen yet, **Choose folder…** in Duplicates
 chooses one.
 
 The report starts with the total, such as "4 files have exact copies. The extra copies use 296 MB."

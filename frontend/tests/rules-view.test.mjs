@@ -74,7 +74,7 @@ test('every refused save is read out, also the same one again while the focus is
 });
 
 test('the same words twice in a row are read out twice, in the status region that stays on the page', () => {
-  assert.match(source('App.tsx'), /<p role="status" className="sr-only"><span key=\{log\.at\(-1\)\?\.id \?\? 0\}>\{status\.spoken\}<\/span><\/p>/);
+  assert.match(source('App.tsx'), /<p role="status" className="sr-only"><span key=\{said\?\.id \?\? 0\}>\{status\.spoken\}<\/span><\/p>/);
   // The file types of a rule have a region of their own, there before anything is said.
   assert.match(draw({ editing: 'images' }), /<p role="status" class="sr-only"><span><\/span><\/p>/);
   assert.match(source('components/rules/FileTypesField.tsx'), /<span key=\{said\.n\}>/);

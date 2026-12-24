@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
-import { ChevronDown, CircleCheck, Copy } from 'lucide-react';
+import { ChevronDown, CircleCheck, Copy, Shield } from 'lucide-react';
 import type { DuplicateReport } from '../../types';
 import {
   copiesFootnote, copiesTitle, copySets, lookedAt, noneTitle, setLine, showingCopies, unreadNotice,
 } from '../../lib/copies';
-import { showingLine } from '../../lib/plan';
+import { formatCount } from '../../lib/format';
+import { leftAloneCounts, leftAloneList, reasonsLine, showingLine } from '../../lib/plan';
 import Notice from '../Notice';
+import WhichFiles from '../WhichFiles';
 import FileLocation, { type FileActions } from './FileLocation';
 import PagedList from './PagedList';
 
@@ -59,6 +61,7 @@ export function CopiesLists({ found, unreadId, unreadOpen, ...actions }: { found
   const { report, folder } = found;
   const sets = useMemo(() => copySets(report), [report]);
   const unreadable = report.unreadable ?? [];
+  const left = report.left_alone;
   return (
     <>
       {unreadable.length > 0 && (
@@ -87,6 +90,20 @@ export function CopiesLists({ found, unreadId, unreadOpen, ...actions }: { found
             )}
           </PagedList>
           <p className="meta mt-2">{copiesFootnote(actions.platform, actions.onShow !== null, report.summary.wasted_bytes)}</p>
+        </div>
+      )}
+      {left.total > 0 && (
+        <div className="together">
+          <Shield size={16} aria-hidden="true" />
+          <div className="grow min-w-0">
+            Left alone, so not compared: {reasonsLine(leftAloneCounts(left))}.
+            {left.items.length > 0 && (
+              <WhichFiles
+                look="btn-link" list={leftAloneList(folder, left)} about="Files and folders left alone"
+                label={left.items.length < left.total ? `Show the first ${formatCount(left.items.length)}` : 'Show which'}
+              />
+            )}
+          </div>
         </div>
       )}
     </>

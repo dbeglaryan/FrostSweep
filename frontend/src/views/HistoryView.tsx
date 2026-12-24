@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { CircleCheck, History as HistoryIcon, Undo2 } from 'lucide-react';
 import type { UndoRun } from '../types';
 import { baseName } from '../lib/errors';
+import type { LastRun } from '../lib/run';
 import { countFiles, formatCount, formatWhen } from '../lib/format';
 
 interface Props {
@@ -10,8 +11,9 @@ interface Props {
   computer: string;      // "this PC", "this Mac" or "this computer"
   known: boolean;        // the file service has said what can be undone
   run: UndoRun | null;   // the latest run that can be undone
+  last: LastRun | null;  // what else the page knows of that run
   locked: boolean;       // a request is running
-  onUndo: () => void;
+  onUndo: () => void;    // asks first
   onChooseFolder: () => void;
 }
 
@@ -19,7 +21,9 @@ interface Props {
  * History (section 5.13). Until the file service can list every run and search the moved files (E3),
  * it shows the latest run that can be undone, from the same answer as Undo, and has no search.
  */
-export default function HistoryView({ notice, status, computer, known, run, locked, onUndo, onChooseFolder }: Props) {
+export default function HistoryView({ notice, status, computer, known, run, last, locked, onUndo, onChooseFolder }: Props) {
+  const moved = last?.moved ?? null;
+  const back = last?.back ?? 0;
   return (
     <>
       <div className="page-head">
@@ -38,13 +42,14 @@ export default function HistoryView({ notice, status, computer, known, run, lock
               <HistoryIcon size={16} className="list-icon" />
               <div className="min-w-0">
                 <b>{formatWhen(run.started, undefined, { start: true })}</b>
-                <div className="meta">{baseName(run.folder)} · {formatCount(run.count)} moved</div>
-                <span className="state state-ok"><CircleCheck size={16} /> Can be undone</span>
+                <div className="meta">{baseName(run.folder)} · {moved === null ? `${countFiles(run.count)} can go back` : `${formatCount(moved)} moved`}</div>
+                {back > 0
+                  ? <span className="state"><Undo2 size={16} aria-hidden="true" /> Partly put back{moved !== null && `: ${formatCount(back)} of ${formatCount(moved)}`}</span>
+                  : <span className="state state-ok"><CircleCheck size={16} aria-hidden="true" /> Can be undone</span>}
               </div>
               <div className="acts">
-                {/* It puts the files back at once, as Undo on Tidy does. Putting files back is safe. */}
                 <button type="button" onClick={onUndo} disabled={locked} className="btn">
-                  <Undo2 size={16} /> Undo {countFiles(run.count)}
+                  <Undo2 size={16} aria-hidden="true" /> {back > 0 ? 'Put back the rest…' : 'Undo all…'}
                 </button>
               </div>
             </li>

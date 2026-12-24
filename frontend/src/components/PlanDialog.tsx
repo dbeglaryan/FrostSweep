@@ -1,280 +1,137 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { flushSync } from 'react-dom';
-import { Link, Search, Shield, ShieldCheck, X } from 'lucide-react';
-import { getOrigins } from '../api/client';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { JobStatus } from '../api/client';
 import type { Plan } from '../types';
-import { driveNotice, syncNotices, togetherLine } from '../lib/details';
-import { countFiles, joinAnd } from '../lib/format';
-import { createOrigins } from '../lib/origins';
+import type { Problem } from '../lib/errors';
+import { moveGroups } from '../lib/plan';
 import {
-  categoryLabel, findIndex, findInPlan, findStatus, moveGroups, PAGE, planCounts, planDescription, planDialogTitle,
-  planFooter, startOpen, stayLine, stayRows,
-} from '../lib/plan';
-import { keyShortcut } from '../lib/shell';
-import { destinationText } from '../lib/summary';
-import { ruleIcon } from './ruleIcons';
-import PlanGroup from './plan/PlanGroup';
-import PlanNotices from './plan/PlanNotices';
-import StayGroup from './plan/StayGroup';
+  itemOf, movingTitle, nowMoving, receiptWords, STOP_LINE, stayedLine, type Phase, type Receipt as ReceiptData,
+} from '../lib/run';
+import { useSpoken } from '../hooks/useSpoken';
+import type { PathActions } from './PathButton';
+import MovingView from './plan/MovingView';
+import Receipt from './plan/Receipt';
+import ReviewView from './plan/ReviewView';
 
-// Find filters the groups this long after the last key, so a long plan is not filtered at every key.
-const FIND_DELAY = 150;
-// The key of the group of what stays. Every other group is keyed by the folder its files go to.
-const STAY = 'stay';
-
-function flip(set: Set<string>, key: string): Set<string> {
-  const next = new Set(set);
-  if (next.has(key)) next.delete(key); else next.add(key);
-  return next;
+/** What came of saving the receipt: where it is, or why it was not saved. */
+export interface Saved {
+  words: string;
+  problem: Problem | null;
 }
 
-interface Props {
-  plan: Plan;
+interface Props extends PathActions {
+  plan: Plan | null;        // null when the page was loaded again while files moved, and lost the plan
+  phase?: Phase;
+  problem?: Problem | null; // why Move did not start
+  job?: JobStatus | null;   // how far the run is, once the file service has said so
+  files?: number | null;    // how many files are to move, until then
+  receipt?: ReceiptData | null;
+  canUndo?: boolean;        // the run of the receipt can be undone
+  putBack?: number;         // how many of its files Undo put back since
   recursive: boolean;
   filterText: string;       // the sentence of the options that leave files out, or ''
   computer: string;         // "this PC", "this Mac" or "this computer"
   mac: boolean;             // Ctrl is Cmd on a Mac
   onApprove: () => void;
-  onCancel: () => void;
+  onCancel: () => void;     // closes the plan, or the receipt
+  onReviewAgain: () => void;
   onEditRule: (rule: string | null) => void;  // the plan closes and Rules opens, at this rule when it is named
   onAddRule: () => void;    // the same, with a new empty rule
+  onStop: () => void;
+  onUndoAll: () => void;
+  onSaveReceipt: () => Promise<Saved | null>; // null when no place was chosen
 }
 
 /**
- * The plan (section 5.8 of the design): where each file goes, and what stays where it is and why.
- * Nothing moves until Move is pressed, and Move carries out the whole plan: find and the groups
- * only change what is shown.
+ * One dialog from the plan to the receipt. Nothing moves until Move is pressed. While files move,
+ * only Stop ends the run, so nothing closes the dialog then.
  */
-export default function PlanDialog({ plan, recursive, filterText, computer, mac, onApprove, onCancel, onEditRule, onAddRule }: Props) {
+export default function PlanDialog({ phase = 'review', problem = null, job = null, receipt = null, files = null, ...p }: Props) {
+  const { plan, mac } = p;
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const findRef = useRef<HTMLInputElement>(null);
-  const stayRef = useRef<HTMLButtonElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const toolsRef = useRef<HTMLDivElement>(null);
+  const running = phase === 'moving' || phase === 'stopping';
+  const groups = useMemo(() => (plan && running ? moveGroups(plan.items) : []), [plan, running]);
+  const [saved, setSaved] = useState<Saved | null>(null);
 
-  // Made once for the plan, so that with 20,000 files nothing goes through all of them again while
-  // the dialog is open, except find.
-  const counts = useMemo(() => planCounts(plan), [plan]);
-  const groups = useMemo(() => moveGroups(plan.items), [plan]);
-  const index = useMemo(() => findIndex(plan.folder, groups, plan.skipped), [plan, groups]);
-  const service = plan.synced?.service;
-  const stay = useMemo(
-    () => stayRows(plan.folder, plan.skipped, plan.filtered_out, computer, undefined, service), [plan, computer, service]);
-  const together = useMemo(() => togetherLine(plan.items), [plan]);
-  const notices = useMemo(() => {
-    const drive = driveNotice(plan.folder, groups);
-    return [...syncNotices(plan, 'plan'), ...(drive ? [drive] : [])];
-  }, [plan, groups]);
-  const keys = useMemo(() => [...groups.map(g => g.folder), ...(counts.stay > 0 ? [STAY] : [])], [groups, counts]);
+  const words = phase === 'moving' ? movingTitle(job, files)
+    : phase === 'stopping' ? nowMoving(job, plan && itemOf(plan.items, job), null, true)
+      : receipt ? [receiptWords(receipt), receipt.missed.length > 0 ? `${receipt.missed.length} could not move.` : '', stayedLine(receipt.stay)]
+        .filter(Boolean).join(' ')
+        : problem ? `${problem.title} ${problem.text}` : '';
+  const { spoken, say } = useSpoken(words, { phase, problem, running: phase === 'moving', quiet: phase === 'review' && !problem });
 
-  // The groups the person has open, and how many rows each one shows.
-  const [open, setOpen] = useState(() => startOpen(keys, plan));
-  const [shown, setShown] = useState<Record<string, number>>({});
-  // Find: the words in the field, and those the groups are filtered by, 150 ms later. While find
-  // shows its matches, each group with one is open unless the person closes it. Emptying the field
-  // brings the groups back as they were at once, so a Tab right after it does not skip them.
-  const [query, setQuery] = useState('');
-  const [applied, setApplied] = useState('');
-  const [closedInFind, setClosedInFind] = useState<Set<string>>(() => new Set());
-  const [shownInFind, setShownInFind] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    const words = query.trim();
-    if (words === '' || words === applied) return;
-    const timer = window.setTimeout(() => {
-      setApplied(words);
-      setClosedInFind(new Set());
-      setShownInFind({});
-    }, FIND_DELAY);
-    return () => window.clearTimeout(timer);
-  }, [query, applied]);
-
-  const changeQuery = (value: string) => {
-    setQuery(value);
-    if (value.trim() === '') setApplied('');
-  };
-
-  const found = useMemo(() => (applied ? findInPlan(index, applied) : null), [index, applied]);
-  const foundStay = useMemo(() => (found ? stayRows(plan.folder, found.stay, 0, computer, undefined, service) : null),
-    [found, plan, computer, service]);
-  const finding = found !== null;
-
-  // Where the files on screen were downloaded from. Nothing is asked once the plan closes, and
-  // what came goes with it. The dialog has a new key for each plan, so this is for this plan only.
-  const [origins] = useState(() => createOrigins(sources => getOrigins(plan.plan_id, sources)));
-  useEffect(() => {
-    origins.start();
-    return () => origins.stop();
-  }, [origins]);
-
-  // React runs effects twice in development, and showModal throws on an open dialog.
-  // autoFocus does not work inside a dialog, so Cancel gets focus here.
+  // autoFocus does not work inside a dialog. So each phase marks what takes the focus: Cancel, Stop,
+  // the title while the run stops, and Done. React runs effects twice in development, and showModal
+  // throws on an open dialog.
   useEffect(() => {
     if (dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
-    cancelRef.current?.focus();
-  }, []);
+    dialogRef.current?.querySelector<HTMLElement>('[data-first]')?.focus();
+  }, [phase]);
 
-  // Find and Expand all stay at the top of the body while the groups scroll under them. The body
-  // keeps their height, so what Tab, See why or Show more brings into view stops below them, also
-  // when they wrap at a high zoom or the find status shows.
-  useEffect(() => {
-    const body = bodyRef.current;
-    const tools = toolsRef.current;
-    if (!body || !tools) return;
-    const keep = () => body.style.setProperty('--tools-h', `${tools.offsetHeight}px`);
-    keep();
-    if (typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(keep);
-    watch.observe(tools);
-    return () => watch.disconnect();
-  }, []);
-
-  // The groups on screen: all of them, or while finding those with a match.
-  const visible = found ? keys.filter(k => (k === STAY ? found.stay.length > 0 : found.groups.has(k))) : keys;
-  const visibleSet = new Set(visible);
-  const isOpen = (key: string) => (finding ? !closedInFind.has(key) : open.has(key));
-  const allOpen = visible.length > 0 && visible.every(isOpen);
-
-  const toggle = useCallback((key: string) => {
-    if (finding) setClosedInFind(prev => flip(prev, key)); else setOpen(prev => flip(prev, key));
-  }, [finding]);
-  const showMore = useCallback((key: string) => {
-    const grow = (prev: Record<string, number>) => ({ ...prev, [key]: (prev[key] ?? PAGE) + PAGE });
-    if (finding) setShownInFind(grow); else setShown(grow);
-  }, [finding]);
-  const toggleAll = () => {
-    if (finding) setClosedInFind(allOpen ? new Set(visible) : new Set());
-    else setOpen(allOpen ? new Set() : new Set(keys));
+  const save = async () => {
+    setSaved(null);
+    const next = await p.onSaveReceipt();
+    if (!next) return;
+    setSaved(next);
+    say(next.words);
   };
 
-  // "See why" opens what stays and goes to it. Find is cleared first, so that every reason shows.
-  const seeWhy = () => {
-    flushSync(() => {
-      changeQuery('');
-      setOpen(prev => new Set(prev).add(STAY));
-    });
-    stayRef.current?.scrollIntoView({ block: 'start' });
-    stayRef.current?.focus({ preventScroll: true });
+  // Every way to close the dialog comes here. While files move there is none but Stop.
+  const close = () => {
+    if (!running) { p.onCancel(); return; }
+    dialogRef.current?.querySelector<HTMLElement>('[data-first]')?.focus();
+    say(STOP_LINE);
   };
-
-  // Ctrl+F, or Cmd+F on a Mac, goes to find. The page's own keys are off while a dialog is open.
   const onKeyDown = (e: KeyboardEvent<HTMLDialogElement>) => {
-    if (e.key.toLowerCase() !== 'f' || e.altKey || e.shiftKey || !(mac ? e.metaKey : e.ctrlKey)) return;
-    e.preventDefault();
-    findRef.current?.focus();
-    findRef.current?.select();
-  };
-  // Escape clears a field with words in it. In an empty one it closes the dialog, as anywhere else.
-  const onFindKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Escape' || query === '') return;
-    e.preventDefault();
-    changeQuery('');
+    // Enter that is still held down from Move must not press Stop or Done, which take the focus next
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
+    // Chromium closes a dialog on the second Escape, whatever "cancel" says, unless the key is caught
+    if (e.key === 'Escape' && running) { e.preventDefault(); close(); return; }
+    if (e.altKey || e.shiftKey || !(mac ? e.metaKey : e.ctrlKey)) return;
+    // The page's own keys are off while a dialog is open
+    if (e.key.toLowerCase() === 'f') {
+      const find = dialogRef.current?.querySelector<HTMLInputElement>('input[type="search"]');
+      if (!find) return;
+      e.preventDefault();
+      find.focus();
+      find.select();
+    } else if (e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (receipt && receipt.moved !== 0) save();
+    }
   };
 
   return (
     <dialog
       ref={dialogRef}
-      // Escape, Cancel and any other close all end in onCancel, and the parent then removes the
-      // dialog. Some Chromium builds never fire "close", so Escape is caught at "cancel" as well.
-      // onCancel may run twice, which does no harm.
-      onCancel={e => { e.preventDefault(); onCancel(); }}
-      onClose={onCancel}
+      // Escape, Cancel and any other close all end in close(). Some Chromium builds never fire
+      // "close", so Escape is caught at "cancel" as well. It may run twice, which does no harm.
+      onCancel={e => { e.preventDefault(); close(); }}
+      onClose={() => { if (running) dialogRef.current?.showModal(); close(); }}
       onKeyDown={onKeyDown}
       aria-labelledby={`${id}-title`}
-      aria-describedby={notices.length > 0 ? `${id}-desc ${id}-notices` : `${id}-desc`}
+      aria-describedby={phase === 'review' || phase === 'out-of-date' ? `${id}-desc ${id}-notices` : `${id}-desc`}
       className="dialog plan-dlg"
     >
-      {/* Plain blocks, not header and footer, so the dialog adds no landmarks to the page. */}
-      <div className="dlg-head">
-        <div className="grow min-w-0">
-          <h2 id={`${id}-title`} className="t-title">{planDialogTitle(counts, plan.total_size_bytes)}</h2>
-          <p id={`${id}-desc`} className="dlg-desc">
-            {planDescription(plan.folder, recursive, filterText, counts.move > 0)}
-          </p>
-        </div>
-        <button type="button" className="btn btn-icon" aria-label="Close" onClick={onCancel}>
-          <X size={16} aria-hidden="true" />
-        </button>
-      </div>
-
-      <div ref={bodyRef} className="dlg-body">
-        {/* What needs the person comes first */}
-        <PlanNotices id={`${id}-notices`} notices={notices} asked onEditRule={onEditRule} />
-        <div className="facts">
-          {/* A plan that moves nothing makes no run, so there is nothing to undo either. */}
-          {counts.move > 0 && (
-            <p className="ok">
-              <ShieldCheck size={16} aria-hidden="true" />
-              <span><b>Nothing has moved yet.</b> Nothing is replaced or deleted, and you can undo the whole run later.</span>
-            </p>
-          )}
-          {counts.stay > 0 && (
-            <p>
-              <Shield size={16} aria-hidden="true" />
-              <span>
-                {stayLine(counts)}{' '}
-                <button type="button" className="btn-link" onClick={seeWhy}>See why</button>
-              </span>
-            </p>
-          )}
-          {together && (
-            <p>
-              <Link size={16} aria-hidden="true" />
-              <span>{together}</span>
-            </p>
-          )}
-        </div>
-
-        <div ref={toolsRef} className="dlg-tools">
-          <div className="find">
-            <Search size={16} aria-hidden="true" />
-            <label className="sr-only" htmlFor={`${id}-find`}>Find a file in this plan</label>
-            <input
-              ref={findRef} id={`${id}-find`} className="input" type="search" placeholder="Find a file in this plan"
-              aria-keyshortcuts={keyShortcut('F', mac)} value={query}
-              onChange={e => changeQuery(e.target.value)} onKeyDown={onFindKey}
-            />
-          </div>
-          <button type="button" className="btn" onClick={toggleAll} disabled={visible.length === 0}>
-            {allOpen ? 'Collapse all' : 'Expand all'}
-          </button>
-          <p role="status" className="find-status">{found ? findStatus(applied, found.count) : ''}</p>
-        </div>
-
-        {groups.map((g, i) => {
-          if (!visibleSet.has(g.folder)) return null;
-          const match = found?.groups.get(g.folder);
-          return (
-            <PlanGroup
-              key={g.folder} id={`${id}-g${i}`} groupKey={g.folder} folder={plan.folder}
-              icon={ruleIcon(g.categories[0])} title={joinAnd(g.categories.map(categoryLabel))}
-              destination={destinationText(plan.folder, g.folder)}
-              items={match?.items ?? g.items} size={match?.size ?? g.size}
-              open={isOpen(g.folder)} shown={(finding ? shownInFind : shown)[g.folder] ?? PAGE}
-              onToggle={toggle} onShowMore={showMore} origins={origins}
-            />
-          );
-        })}
-        {visibleSet.has(STAY) && (
-          <StayGroup
-            id={`${id}-stay`} rows={foundStay ?? stay} count={found ? found.stay.length : counts.stay}
-            open={isOpen(STAY)} onToggle={() => toggle(STAY)} buttonRef={stayRef}
-            onAddRule={onAddRule} onEditRules={() => onEditRule(null)}
-          />
-        )}
-      </div>
-
-      <div className="dlg-foot">
-        <p className="msg">{planFooter(counts)}</p>
-        <button ref={cancelRef} type="button" onClick={onCancel} className="btn">
-          {counts.move === 0 ? 'Close' : 'Cancel'}
-        </button>
-        {counts.move > 0 && (
-          <button type="button" onClick={onApprove} className="btn btn-main">Move {countFiles(counts.move)}</button>
-        )}
-      </div>
+      <p role="status" className="sr-only"><span key={spoken.n}>{spoken.words}</span></p>
+      {running ? (
+        <MovingView
+          id={id} plan={plan} groups={groups} job={job} files={files} stopping={phase === 'stopping'} onStop={p.onStop}
+        />
+      ) : receipt ? (
+        <Receipt
+          id={id} receipt={receipt} saved={saved} canUndo={p.canUndo === true} putBack={p.putBack ?? 0} mac={mac} platform={p.platform}
+          onShow={p.onShow} onOpenFolder={p.onOpenFolder} onCopyPath={p.onCopyPath}
+          onUndoAll={p.onUndoAll} onSave={save} onDone={p.onCancel}
+        />
+      ) : plan && (
+        <ReviewView
+          id={id} plan={plan} recursive={p.recursive} filterText={p.filterText} computer={p.computer} mac={mac}
+          problem={problem} used={phase === 'out-of-date'}
+          onApprove={p.onApprove} onCancel={p.onCancel} onReviewAgain={p.onReviewAgain}
+          onEditRule={p.onEditRule} onAddRule={p.onAddRule}
+        />
+      )}
     </dialog>
   );
 }

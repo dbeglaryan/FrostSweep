@@ -20,7 +20,7 @@ import {
 } from '../src/lib/planQueue.ts';
 import { keyLabel } from '../src/lib/shell.ts';
 import {
-  destinations, destinationText, itemsLine, lookingThrough, nothingLine, rowCount, summaryState,
+  destinations, destinationText, folderSize, itemsLine, lookingThrough, nothingLine, rowCount, summaryState,
 } from '../src/lib/summary.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -445,6 +445,14 @@ test('the summary always adds up: each item moves or stays, and is counted once'
   ], [stays('project', 'Project folder, kept whole (.git)'), stays('no_rule', 'Type in no category'), stays('hidden', 'Hidden')], 2);
   const c = planCounts(p);
   assert.equal(itemsLine('C:\\in', c, 'en-US'), 'in has 8 items.');
+  // The size is that of what moves and what stays, and what nobody measured is said
+  const MB = 1024 ** 2;
+  const size = (staying, subfolders = true) => folderSize({ total_size_bytes: 3 * MB, staying_size: staying }, subfolders);
+  const all = { bytes: 2 * MB, files: 3, folders_not_measured: 0, files_not_measured: 0 };
+  assert.equal(itemsLine('C:\\in', c, 'en-US', size(all)), 'in has 8 items (5.0 MB).');
+  assert.equal(itemsLine('C:\\in', c, 'en-US', size({ ...all, folders_not_measured: 2, files_not_measured: 1 }, false)),
+    'in has 8 items (5.0 MB, without 2 folders that stay whole, 1 file that could not be read and its subfolders).');
+  assert.equal(itemsLine('C:\\in', c, 'en-US', size(undefined)), 'in has 8 items.', 'an older file service');
   assert.equal(planTitle(c, 'en-US'), '3 files can go into 2 folders. 5 will stay where they are.');
   // The same for any mix of rows: the rows add up to what moves, and the reasons to what stays.
   let seed = 7;

@@ -11,6 +11,7 @@ import { createServer } from 'vite';
 import {
   copiesFootnote, copiesTitle, copySets, lookedAt, notShown, reportWords, setLine, showLabel, unreadNotice,
 } from '../src/lib/copies.ts';
+import { leftAloneList } from '../src/lib/plan.ts';
 
 const load = {};
 let vite;
@@ -101,6 +102,24 @@ test('while it looks, the same region says so, and no old report shows', () => {
   assert.match(draw(null), /<div role="status"[^>]*><\/div>/, 'the region is there before there is anything to say');
 });
 
+test('while it looks, how far it is shows beside Stop, and is not read out again and again', () => {
+  const html = draw(null, { looking: true, locked: true, count: 'Compared 12 of 40 files so far.' });
+  const region = /<div role="status"[^>]*>(.*?)<\/div>/.exec(html)[1];
+  assert.doesNotMatch(region, /Compared/);
+  assert.match(html, /Compared 12 of 40 files so far\./);
+  assert.match(html, /<button id="stop-copies"(?![^>]*disabled)[^>]*>.*Stop<\/button>/);
+  assert.doesNotMatch(draw(REPORT), /stop-copies/);
+});
+
+test('what was left alone is counted and can be listed', () => {
+  const left_alone = {
+    counts: { project: 1, link: 1 }, total: 2,
+    items: [{ path: `${IN}\\site`, reason: 'project', kind: 'folder', detail: '.git' }, { path: `${IN}\\a.lnk`, reason: 'link', kind: 'file', detail: '' }],
+  };
+  assert.match(draw({ ...REPORT, left_alone }), /Left alone, so not compared: (<!-- -->)?1 project folder and 1 shortcut/);
+  assert.deepEqual(leftAloneList(IN, left_alone), ['site: project folder, holds .git', 'a.lnk: shortcut']);
+});
+
 test('files that could not be read are counted and can be listed', () => {
   assert.equal(unreadNotice(0), null);
   const report = reportOf([], { unreadable: [`${IN}\\open.docx`, `${IN}\\locked.zip`] });
@@ -149,5 +168,5 @@ test('a report about another folder, or from before files moved, is never on the
   assert.match(app, /found=\{copies\?\.folder === folder \? copies : null\}/);
   assert.match(app, /const lookAt = \(path: string\) => \{\s*clearProblem\(\);\s*setCopies\(null\);/);
   assert.match(app, /if \(moved > 0\) setCopies\(null\);/);
-  assert.match(app, /if \(result\.success > 0\) setCopies\(null\);/);
+  assert.match(app, /if \(came\?\.changed\) setCopies\(null\);/);
 });

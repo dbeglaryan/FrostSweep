@@ -1,15 +1,15 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { Lock } from 'lucide-react';
-import type { ActivityEntry, CategoryData, UndoRun } from '../types';
+import { Lock, RefreshCw } from 'lucide-react';
+import type { CategoryData, UndoRun } from '../types';
 import type { Planner } from '../hooks/usePlan';
 import { syncNotices, togetherLine } from '../lib/details';
 import { baseName, describeError } from '../lib/errors';
 import { optionsLine, type TidyOptions } from '../lib/filters';
 import type { FolderChoice } from '../lib/folders';
 import { planCounts, planTitle } from '../lib/plan';
+import type { LastRun } from '../lib/run';
 import { keyLabel, keyShortcut } from '../lib/shell';
-import { destinations, itemsLine, nothingLine, summaryState } from '../lib/summary';
-import ActivityLog from '../components/ActivityLog';
+import { destinations, folderSize, itemsLine, nothingLine, summaryState } from '../lib/summary';
 import Notice from '../components/Notice';
 import ChangeFolderMenu from '../components/tidy/ChangeFolderMenu';
 import PlanNotices from '../components/plan/PlanNotices';
@@ -22,7 +22,7 @@ import WhereFilesGo from '../components/tidy/WhereFilesGo';
 
 interface Props {
   notice: ReactNode;
-  status: ReactNode;
+  status: ReactNode;          // while the page waits for the file service
   locked: boolean;            // a request is running
   serviceDown: boolean;       // the file service does not answer
   planner: Planner;
@@ -34,17 +34,19 @@ interface Props {
   computer: string;           // "this PC"
   mac: boolean;
   undoRun: UndoRun | null;    // the latest run, while it can be undone
-  onUndo: () => void;
+  lastRun: LastRun | null;    // what else the page knows of that run
+  onUndo: () => void;                // asks first
+  onSeeMoved: () => void;            // open the receipt of that run
   onLook: (folder: string) => void;  // look through this folder now
   onChooseAnother: () => void;       // the folder picker, then look through what was chosen
   onClearRecent: () => void;
   onLookAgain: () => void;
   onStop: () => void;                // stop looking through, back to what was on screen before
   onReview: () => void;
+  onSeeWhy: () => void;              // open the plan of a folder where nothing moves
   onOptions: (next: TidyOptions) => void;
   onEditRule: (rule: string | null) => void;  // Rules opens, at this rule when it is named
-  log: ActivityEntry[];
-  onClearLog: () => void;
+  looked: string | null;             // how many files the look has come to
   onSaveReceipt: () => void;
 }
 
@@ -72,6 +74,7 @@ export default function TidyView(p: Props) {
     sync: syncNotices(plan, 'summary'),
   }, [plan]);
   const counts = facts?.counts ?? null;
+  const items = shown && counts ? itemsLine(folder, counts, undefined, folderSize(shown.plan, shown.choice.recursive)) : undefined;
   const ready = planner.plan !== null && !p.locked && !p.serviceDown;
   // One state at a time decides the summary, the line under it and the rows of where files go.
   const state = summaryState({
@@ -105,20 +108,21 @@ export default function TidyView(p: Props) {
     summary = (
       <PlanSummary
         looking title={`Looking through ${name}…`} onStop={p.onStop}
-        text={planner.finishing ? 'Finishing the last look-through…' : undefined}
+        text={planner.finishing ? 'Finishing the last look-through…' : undefined} count={planner.finishing ? null : p.looked}
       />
     );
   } else if (state === 'tidied') {
     summary = (
-      <PlanSummary title={`${name} was tidied ${planner.tidiedWhen}.`} text="Look through it again to see if anything new needs sorting.">
+      <PlanSummary small={`${name} was tidied ${planner.tidiedWhen}.`} title="Look through it again to see if anything new needs sorting.">
         <button id="look-through" type="button" className="btn btn-main" aria-keyshortcuts="F5" disabled={p.locked} onClick={p.onLookAgain}>
-          Look through again
+          <RefreshCw size={16} aria-hidden="true" /> Look through again
         </button>
+        <LockLine />
       </PlanSummary>
     );
   } else if (state === 'filters' && planner.filterProblem) {
     summary = (
-      <PlanSummary small={counts ? itemsLine(folder, counts) : undefined} title={planner.filterProblem}>
+      <PlanSummary small={items} title={planner.filterProblem}>
         {reviewButton}
         <LockLine />
         {lookAgain}
@@ -127,19 +131,21 @@ export default function TidyView(p: Props) {
   } else if (state === 'nothing' && counts) {
     summary = (
       <PlanSummary
-        small={itemsLine(folder, counts)} title={updating ? 'Updating the plan…' : 'Nothing needs to move.'}
+        small={items} title={updating ? 'Updating the plan…' : 'Nothing needs to move.'}
         text={nothingLine(folder, counts)} busy={updating}
       >
         <button id="choose-another" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onChooseAnother}>
           Choose another folder…
         </button>
+        {/* The plan names every item that stays. It has no Move then. */}
+        {counts.stay > 0 && <button id="see-why" type="button" className="btn" disabled={!ready} onClick={p.onSeeWhy}>See why</button>}
         {lookAgain}
       </PlanSummary>
     );
   } else if (state === 'plan' && counts) {
     summary = (
       <PlanSummary
-        small={itemsLine(folder, counts)} title={updating ? 'Updating the plan…' : planTitle(counts)} busy={updating}
+        small={items} title={updating ? 'Updating the plan…' : planTitle(counts)} busy={updating}
         notice={facts && <PlanNotices id={noticeId} notices={facts.sync} asked={false} onEditRule={p.onEditRule} />}
       >
         {reviewButton}
@@ -157,8 +163,12 @@ export default function TidyView(p: Props) {
           the ring fits the word, not the page. */}
       <h1 tabIndex={-1} className="t-title sr-only focus-visible:not-sr-only max-w-fit">Tidy</h1>
       {p.notice}
-      {p.undoRun && <LastRunCard run={p.undoRun} locked={p.locked} onUndo={p.onUndo} />}
-      {/* The log is often below the fold, so the latest line is repeated here */}
+      {p.undoRun && p.lastRun && (
+        <LastRunCard
+          run={p.undoRun} last={p.lastRun} locked={p.locked || p.serviceDown}
+          onUndo={p.onUndo} onSeeMoved={p.onSeeMoved} onSaveReceipt={p.onSaveReceipt}
+        />
+      )}
       {p.status}
       {folder === '' ? (
         <Welcome
@@ -209,7 +219,6 @@ export default function TidyView(p: Props) {
           )}
         </>
       )}
-      <ActivityLog entries={p.log} onClear={p.onClearLog} onExport={p.onSaveReceipt} />
     </>
   );
 }

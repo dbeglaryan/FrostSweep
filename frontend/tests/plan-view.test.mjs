@@ -67,7 +67,7 @@ test('a closed group has no rows on the page, and an open one its first 200', ()
 
 test('"Add a rule" and "Edit rules" each do what they say', async () => {
   const { default: StayGroup } = await vite.ssrLoadModule('/src/components/plan/StayGroup.tsx');
-  const row = kind => ({ key: kind, kind, label: '1', why: '', examples: '' });
+  const row = kind => ({ key: kind, kind, label: '1', why: '', examples: '', list: [] });
   // The buttons by their words, with what each calls
   const buttons = node => (Array.isArray(node) ? node.flatMap(buttons)
     : !node?.props ? [] : node.type === 'button' ? [[node.props.children, node.props.onClick]] : buttons(node.props.children));
@@ -83,7 +83,7 @@ test('"Add a rule" and "Edit rules" each do what they say', async () => {
 });
 
 test('where files were downloaded from is asked for this plan only, and not once it closes', () => {
-  const dialog = readFileSync(new URL('../src/components/PlanDialog.tsx', import.meta.url), 'utf8');
+  const dialog = readFileSync(new URL('../src/components/plan/ReviewView.tsx', import.meta.url), 'utf8');
   assert.match(dialog, /createOrigins\(sources => getOrigins\(plan\.plan_id, sources\)\)/);
   assert.match(dialog, /origins\.start\(\);\s*return \(\) => origins\.stop\(\);/);
 });

@@ -18,7 +18,7 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-wind
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
 // main.js with stand-ins for Electron and for the backend, which never starts here.
-function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST } = {}) {
+function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST, shell = {} } = {}) {
   const windows = [];
   const handlers = {};
   class BrowserWindow {
@@ -36,6 +36,10 @@ function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST } 
     on(event, fn) { (this.events[event] ??= []).push(fn); }
     loadURL(address) { (this.loaded ??= []).push(address); return Promise.resolve(); }
     setBackgroundColor() {}
+    setProgressBar(value) { (this.bar ??= []).push(value); }
+    flashFrame(on) { (this.flashes ??= []).push(on); }
+    isFocused() { return this.focused !== false; }
+    once(event, fn) { this.on(event, fn); }
     isDestroyed() { return false; }
     close() { this.closed += 1; }
     static getAllWindows() { return windows; }
@@ -53,6 +57,7 @@ function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST } 
     },
     BrowserWindow,
     dialog,
+    shell,
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
     nativeTheme: { themeSource: 'system', shouldUseDarkColors: false, on() {} },
   };
@@ -194,32 +199,117 @@ test('the packaged page gets the secret from any folder the app is in', async ()
   }
 });
 
-// Press the X. Gives what was asked, and whether the window then closed.
-async function closeWindow(callBackend, response = 0) {
+// Press the X while the backend does a job. Gives what was asked, what the backend was told, and whether
+// the window then closed. `reply` answers the calls to stop the job, one after the other.
+async function closeWindow(job, { response = 0, reply = [{ cancelled: false }] } = {}) {
   const asked = [];
   const calls = [];
   const win = await openWindow({
-    python: { getApiInfo: () => API, callBackend: (...args) => { calls.push(args); return callBackend(); } },
-    dialog: { showMessageBox: async (_win, box) => { asked.push(box.message); return { response }; } },
+    python: {
+      getApiInfo: () => API,
+      callBackend: async (to, route, body) => {
+        assert.equal(to, API, 'with the secret');
+        calls.push(body ? [route, body] : [route]);
+        const answer = route === '/api/job' ? job : reply.shift();
+        if (answer instanceof Error || !answer) throw answer ?? new Error('gone');
+        return { json: async () => answer };
+      },
+    },
+    dialog: { showMessageBox: async (_win, box) => { asked.push(box); return { response }; } },
   });
   let prevented = false;
-  win.events.close[0]({ preventDefault: () => { prevented = true; } });
+  const press = () => win.events.close[0]({ preventDefault: () => { prevented = true; } });
+  press();
   assert.ok(prevented, 'the window waits for the answer');
   await settle();
-  assert.deepEqual(calls, [[API, '/api/job']], 'with the secret');
-  return { asked, closed: win.closed === 1 };
+  return { asked, calls, win, press, closed: () => win.closed === 1 };
 }
-const job = kind => () => Promise.resolve({ json: async () => ({ running: kind !== null, kind }) });
+const job = (kind, over = {}) => ({ running: kind !== null, id: kind && 'j1', kind, current: 122, total: 212, ...over });
+const until = async done => { for (let i = 0; i < 200 && !done(); i++) await new Promise(r => setTimeout(r, 20)); };
 
 test('closing asks first while files move or go back, and only then', async () => {
-  for (const kind of ['organize', 'undo']) {
-    const { asked, closed } = await closeWindow(job(kind));
-    assert.deepEqual(asked, ['FrostSweep is still moving files.'], kind);
-    assert.equal(closed, false, 'Keep open');
-    assert.equal((await closeWindow(job(kind), 1)).closed, true, 'Close anyway');
+  const [move, undo] = [await closeWindow(job('organize')), await closeWindow(job('undo'))];
+  const { message, detail, buttons, defaultId, cancelId } = move.asked[0];
+  assert.equal(message, 'Stop moving and close FrostSweep?');
+  // The file it has come to is not done yet
+  assert.equal(detail, '121 of 212 files are done. FrostSweep will finish the current file, then close. You can put the moved files back later from History.');
+  assert.deepEqual([buttons, defaultId, cancelId], [['Keep moving', 'Stop and close'], 0, 0]);
+  assert.equal(undo.asked[0].message, 'Stop putting files back and close FrostSweep?');
+  for (const kept of [move, undo]) {
+    assert.deepEqual(kept.calls, [['/api/job']], 'nothing is stopped');
+    assert.equal(kept.closed(), false);
   }
+  assert.doesNotMatch((await closeWindow(job('organize', { current: 0, total: null }))).asked[0].detail, /null|-1/);
   for (const kind of ['preview', 'duplicates', null]) {
-    assert.deepEqual(await closeWindow(job(kind)), { asked: [], closed: true }, `${kind}`);
+    const { asked, closed } = await closeWindow(job(kind));
+    assert.deepEqual([asked, closed()], [[], true], `${kind}`);
   }
-  assert.deepEqual(await closeWindow(() => Promise.reject(new Error('gone'))), { asked: [], closed: true });
+  const gone = await closeWindow(new Error('gone'));
+  assert.deepEqual([gone.asked, gone.closed()], [[], true]);
+});
+
+test('Stop and close tells that job to stop, and closes only once it has ended', async () => {
+  const { calls, win, closed } = await closeWindow(job('organize'), {
+    response: 1, reply: [{ cancelled: true }, new Error('no answer in time'), { cancelled: true }, { cancelled: false }],
+  });
+  assert.equal(closed(), false, 'the file on its way is finished first');
+  await until(() => win.closed > 0);
+  assert.equal(win.closed, 1);
+  assert.deepEqual(calls.slice(1), Array(4).fill(['/api/job/cancel', { id: 'j1' }]));
+});
+
+test('while the last file is finished, closing again asks whether to wait', async () => {
+  const { asked, win, press } = await closeWindow(job('organize'), { response: 1, reply: Array(100).fill({ cancelled: true }) });
+  press();
+  await settle();
+  assert.equal(asked.length, 2);
+  assert.match(asked[1].message, /finishing the current file/);
+  assert.deepEqual(asked[1].buttons, ['Wait', 'Close now']);
+  assert.equal(win.closed, 1, 'Close now');
+});
+
+const from = win => ({ sender: win.webContents, senderFrame: { url: 'http://localhost:5173/', parent: null } });
+
+test('the taskbar button shows how far files are, and flashes once they are done in the background', async () => {
+  const win = await openWindow();
+  const progress = win.handlers['window:progress'];
+  progress(from(win), null);
+  assert.equal(win.bar, undefined, 'nothing to take away');
+  progress(from(win), 0.5);
+  progress(from(win), 1);
+  progress(from(win), null);
+  assert.deepEqual([win.bar, win.flashes], [[0.5, 1, -1], undefined], 'no flash while the person looks at the window');
+  win.focused = false;
+  progress(from(win), 0);
+  progress(from(win), null);
+  assert.deepEqual(win.flashes, [true]);
+  win.events.focus[0]();
+  assert.deepEqual(win.flashes, [true, false]);
+  for (const bad of [-0.1, 1.1, NaN, Infinity, '0.5', undefined, {}]) assert.throws(() => progress(from(win), bad), /number from 0 to 1/, String(bad));
+  assert.equal(win.bar.length, 5);
+});
+
+test("only the app's own page can set the progress or open a folder", async () => {
+  const opened = [];
+  const images = path.join(fs.realpathSync.native(root), 'Images');
+  fs.mkdirSync(images);
+  const answers = { '/api/undo': { run: { id: 'r1' } }, '/api/config': { categories: ['images'], config: { images_location: images } } };
+  const win = await openWindow({
+    python: { getApiInfo: () => API, callBackend: async (_api, route) => ({ json: async () => answers[route] }) },
+    shell: { openPath: async folder => { opened.push(folder); return ''; } },
+  });
+  const other = [
+    { ...from(win), senderFrame: { url: 'https://example.com/', parent: null } }, { ...from(win), sender: {} },
+    { ...from(win), senderFrame: null }, { ...from(win), senderFrame: { url: 'http://localhost:5173/', parent: {} } },
+  ];
+  for (const event of other) {
+    assert.throws(() => win.handlers['window:progress'](event, 0.5), /Only the FrostSweep page/);
+    assert.throws(() => win.handlers['shell:openFolder'](event, images), /Only the FrostSweep page/);
+  }
+  assert.equal(await win.handlers['shell:openFolder'](from(win), root), 'cannot');
+  assert.deepEqual(opened, []);
+  assert.equal(await win.handlers['shell:openFolder'](from(win), images), 'opened');
+  assert.deepEqual(opened, [images + path.sep]);
+  answers['/api/undo'] = { run: null };
+  assert.equal(await win.handlers['shell:openFolder'](from(win), images), 'cannot', 'no run to undo');
 });

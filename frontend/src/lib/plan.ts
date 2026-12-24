@@ -57,7 +57,7 @@ export function relativeTo(folder: string, path: string): string {
  */
 export const STAY_ORDER = [
   'project', 'app', 'unfinished', 'shortcut', 'hidden', 'cloud', 'protected', 'in_place', 'identical',
-  'no_rule', 'together', 'saved_page', 'page_folder', 'unreadable', 'filtered', 'other',
+  'identical_moves', 'no_rule', 'together', 'saved_page', 'page_folder', 'unreadable', 'filtered', 'other',
 ] as const;
 export type StayReason = typeof STAY_ORDER[number];
 export type StayCounts = Partial<Record<StayReason, number>>;
@@ -73,6 +73,7 @@ const STAY_WORDS: Record<StayReason, [string, string]> = {
   protected: ['in a protected folder', 'in a protected folder'],
   in_place: ['already in place', 'already in place'],
   identical: ['exact copy already there', 'exact copies already there'],
+  identical_moves: ['exact copy of a file that moves', 'exact copies of files that move'],
   no_rule: ['that fits no rule', 'that fit no rule'],
   together: ['kept together with another file', 'kept together with other files'],
   saved_page: ['saved web page', 'saved web pages'],
@@ -90,7 +91,7 @@ const STAY_WORDS: Record<StayReason, [string, string]> = {
  */
 export const STAY_KINDS = [
   'project', 'app', 'unfinished', 'shortcut', 'hidden', 'scratch_copy', 'cloud', 'protected', 'in_place',
-  'identical', 'no_rule', 'no_destination', 'family', 'family_no_name', 'put_back', 'saved_page',
+  'identical', 'identical_moves', 'no_rule', 'no_destination', 'family', 'family_no_name', 'put_back', 'saved_page',
   'saved_page_folder', 'unreadable', 'filtered', 'reserved_name', 'destination_unusable',
   'not_planned', 'link_on_the_way', 'folder_replaced', 'changed', 'gone', 'name_taken', 'other',
 ] as const;
@@ -100,7 +101,7 @@ export type StayKind = typeof STAY_KINDS[number];
 const KIND_REASONS: Record<StayKind, StayReason> = {
   project: 'project', app: 'app', unfinished: 'unfinished', shortcut: 'shortcut',
   hidden: 'hidden', scratch_copy: 'hidden', cloud: 'cloud', protected: 'protected', in_place: 'in_place',
-  identical: 'identical', no_rule: 'no_rule', no_destination: 'no_rule', family: 'together',
+  identical: 'identical', identical_moves: 'identical_moves', no_rule: 'no_rule', no_destination: 'no_rule', family: 'together',
   family_no_name: 'together', put_back: 'together', saved_page: 'saved_page', saved_page_folder: 'page_folder',
   unreadable: 'unreadable',
   filtered: 'filtered', reserved_name: 'other', destination_unusable: 'other', not_planned: 'other',
@@ -160,10 +161,20 @@ const SENTENCES: [RegExp, StayKind][] = [
   [/^Its new name was taken after the plan was made/, 'name_taken'],
 ];
 
-/** Which row of "Stay where they are" a row that stays is in: by its code, else by its sentence. */
-export function stayKindOf(s: Pick<PlanSkip, 'reason' | 'code'>): StayKind {
+/** Where the files of the plan go. A copy that stays because of one of them is a copy of a file that moves. */
+export function targetsOf(items: Pick<PlanItem, 'target'>[]): Set<string> {
+  return new Set(items.map(i => i.target));
+}
+
+/**
+ * Which row of "Stay where they are" a row that stays is in: by its code, else by its sentence. An
+ * exact copy is of a file already there, or of one that goes there in the same plan: then its match
+ * is among `targets`, where the plan's files go.
+ */
+export function stayKindOf(s: Pick<PlanSkip, 'reason' | 'code'> & Partial<Pick<PlanSkip, 'match'>>, targets?: Set<string>): StayKind {
   const byCode = s.code ? CODE_KINDS.get(s.code) : undefined;
-  return byCode ?? SENTENCES.find(([match]) => match.test(s.reason))?.[1] ?? 'other';
+  const kind = byCode ?? SENTENCES.find(([match]) => match.test(s.reason))?.[1] ?? 'other';
+  return kind === 'identical' && s.match && targets?.has(s.match) ? 'identical_moves' : kind;
 }
 
 /** Why a row stays: by its code when the engine sends a known one, else by its sentence. */
@@ -185,6 +196,18 @@ export function leftAloneCounts(left: LeftAlone): StayCounts {
     counts[reason] = (counts[reason] ?? 0) + n;
   }
   return counts;
+}
+
+/**
+ * What a look for copies left alone, one line for each: "website: project folder, holds .git". The
+ * file service lists 200 of them at most, folders first.
+ */
+export function leftAloneList(folder: string, left: LeftAlone): string[] {
+  return left.items.map(i => {
+    const reason = LEFT_ALONE_REASONS[i.reason] ?? 'other';
+    const why = reason === 'unreadable' ? 'could not be read' : STAY_WORDS[reason][0];
+    return `${relativeTo(folder, i.path)}: ${why}${reason === 'project' && i.detail ? `, holds ${i.detail}` : ''}`;
+  });
 }
 
 /**
@@ -215,8 +238,9 @@ export interface PlanCounts {
  */
 export function planCounts(plan: Pick<Plan, 'items' | 'skipped' | 'filtered_out' | 'synced'>): PlanCounts {
   const reasons: StayCounts = {};
+  const targets = targetsOf(plan.items);
   for (const s of plan.skipped) {
-    const reason = stayReasonOf(s.reason, s.code);
+    const reason = KIND_REASONS[stayKindOf(s, targets)];
     reasons[reason] = (reasons[reason] ?? 0) + 1;
   }
   if (plan.filtered_out > 0) reasons.filtered = plan.filtered_out;
@@ -301,6 +325,8 @@ export interface StayRow {
   label: string;     // "3 project folders"
   why: string;       // "Kept whole, so what is inside still works."
   examples: string;  // "website-draft, budget-app and 1 more", or '' when the engine names none
+  // Every name, and for a project or an app what makes it one. Empty when the examples say it all.
+  list: string[];
 }
 
 // What follows the count, for one and for more, then why they stay, for one and for more.
@@ -324,6 +350,9 @@ const STAY_ROW_WORDS: Record<Exclude<StayKind, 'other'>, [string, string, string
   in_place: ['already in place', 'already in place', 'It is already in the right folder.', 'They are already in the right folder.'],
   identical: ['exact copy already there', 'exact copies already there',
     'The same file is already in the folder it would go to.', 'The same files are already in the folders they would go to.'],
+  identical_moves: ['exact copy of a file that moves', 'exact copies of files that move',
+    'The same file goes to that folder in this plan, so this copy stays.',
+    'The same files go to those folders in this plan, so these copies stay.'],
   no_rule: ['that fits no rule', 'that fit no rule',
     'No rule says where it goes, so it stays.', 'No rule says where they go, so they stay.'],
   no_destination: ['whose rule has no folder', 'whose rule has no folder',
@@ -393,21 +422,28 @@ function keptWith(others: Set<string>, one: boolean, locale?: string): string {
  * sentence this page does not know. Every row that stays is in one of them, and the files the
  * filters left out in the last but one, so the rows add up to s. The engine does not name those
  * files, so their row has no names. service names what syncs the folder, for "4 only in OneDrive".
+ * targets is where the plan's files go (see stayKindOf).
  */
 export function stayRows(
   folder: string, skipped: PlanSkip[], filteredOut: number, computer: string, locale?: string, service?: string,
+  targets?: Set<string>,
 ): StayRow[] {
   const found = new Map<string, {
     kind: StayKind; reason: string; count: number; names: string[]; rules: Set<string>; others: Set<string>;
+    list: string[];
   }>();
   for (const s of skipped) {
-    const kind = stayKindOf(s);
+    const kind = stayKindOf(s, targets);
     // A sentence nobody knows yet is a row of its own, in the engine's words.
     const key = kind === 'other' ? `other:${s.reason}` : kind;
     let row = found.get(key);
-    if (!row) found.set(key, row = { kind, reason: s.reason, count: 0, names: [], rules: new Set(), others: new Set() });
+    if (!row) found.set(key, row = { kind, reason: s.reason, count: 0, names: [], rules: new Set(), others: new Set(), list: [] });
     row.count += 1;
-    if (row.names.length < 3) row.names.push(relativeTo(folder, s.source));
+    const name = relativeTo(folder, s.source);
+    if (row.names.length < 3) row.names.push(name);
+    // What makes a folder a project or an app, such as .git: only the sentence of the engine says it
+    const why = kind === 'project' || kind === 'app' ? /\((.+)\)$/.exec(s.reason)?.[1] : undefined;
+    row.list.push(!why ? name : kind === 'project' ? `${name}, which holds ${why}` : `${name} (${why})`);
     // "Category 'books' has no destination folder" is the only place that names the rule.
     const rule = kind === 'no_destination' ? /^Category '(.+)' has no destination folder/.exec(s.reason)?.[1] : undefined;
     if (rule) row.rules.add(categoryLabel(rule));
@@ -416,7 +452,7 @@ export function stayRows(
     if (other) row.others.add(other);
   }
   if (filteredOut > 0) {
-    found.set('filtered', { kind: 'filtered', reason: '', count: filteredOut, names: [], rules: new Set(), others: new Set() });
+    found.set('filtered', { kind: 'filtered', reason: '', count: filteredOut, names: [], rules: new Set(), others: new Set(), list: [] });
   }
   const order = (kind: StayKind) => STAY_KINDS.indexOf(kind);
   // Map keeps the order rows were found in, so the rows of unknown sentences keep it among themselves.
@@ -442,6 +478,7 @@ export function stayRows(
     return {
       key, kind: row.kind, count: row.count, label: `${formatCount(row.count, locale)} ${label}`, why,
       examples: exampleLine(row.names, row.count, locale),
+      list: row.list.length > 3 || row.list.some((line, i) => line !== row.names[i]) ? row.list : [],
     };
   });
 }

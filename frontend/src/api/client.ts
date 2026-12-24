@@ -49,8 +49,26 @@ async function service(): Promise<{ url: string; token: string | null }> {
   return info;
 }
 
+/**
+ * Send one request. When the file service refuses the secret, it may have started again between
+ * asking for the secret and sending it. It did nothing then, so the request goes once more if the
+ * desktop app has another secret by now.
+ */
 async function request<T>(path: string, opts?: Pick<RequestInit, 'method' | 'body'>): Promise<T> {
-  const { url: base, token } = await service();
+  const used = await service();
+  try {
+    return await send<T>(used, path, opts);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 401 || used.token === null) throw e;
+    const now = await service();
+    if (now.token === used.token) throw e;
+    return send<T>(now, path, opts);
+  }
+}
+
+async function send<T>(
+  { url: base, token }: { url: string; token: string | null }, path: string, opts?: Pick<RequestInit, 'method' | 'body'>,
+): Promise<T> {
   const url = `${base}${path}`;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token !== null) headers['X-FrostSweep-Token'] = token;

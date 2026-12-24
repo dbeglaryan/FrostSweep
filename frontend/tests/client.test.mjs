@@ -50,6 +50,22 @@ test('a plain browser uses the port of the README and has no secret to send', as
   assert.ok(!('X-FrostSweep-Token' in calls[0].headers));
 });
 
+test('a refused secret is asked for once more, and the request goes again only with another one', async () => {
+  const refuse = new Set(['old', 'same']);
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url, ...opts });
+    const bad = refuse.has(opts.headers['X-FrostSweep-Token']);
+    return new Response(JSON.stringify(bad ? { detail: 'No', code: 'wrong_token' } : {}), { status: bad ? 401 : 200 });
+  };
+  const infos = ['old', 'new'];
+  window.electronAPI = { getApiInfo: async () => ({ url: 'http://127.0.0.1:4001', token: infos.shift() ?? 'same' }) };
+  await runPlan('p1');
+  assert.deepEqual(calls.map(c => [c.headers['X-FrostSweep-Token'], c.body]), [['old', '{"plan_id":"p1"}'], ['new', '{"plan_id":"p1"}']]);
+  calls = [];
+  await assert.rejects(getConfig(), err => err.status === 401 && err.code === 'wrong_token');
+  assert.equal(calls.length, 1, 'the same secret is not tried twice');
+});
+
 test('the secret is in no error', async () => {
   window.electronAPI = { getApiInfo: async () => ({ url: 'http://127.0.0.1:4001', token: 'hush' }) };
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };

@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   exampleLine, findIndex, findInPlan, findStatus, moveGroups, OPEN_ALL_UP_TO, PAGE, planCounts, planDescription,
-  planDialogTitle, reasonsLine, showingLine, showMoreLabel, STAY_KINDS, stayKindOf, stayReasonOf, stayRows, startOpen, stayLine,
+  planDialogTitle, reasonsLine, showingLine, showMoreLabel, STAY_KINDS, stayKindOf, stayReasonOf, stayRows, startOpen, stayLine, targetsOf,
 } from '../src/lib/plan.ts';
 import { childRows, driveNotice, rowDetails, syncNotices, togetherLine } from '../src/lib/details.ts';
 import { destinations } from '../src/lib/summary.ts';
@@ -100,7 +100,31 @@ test('every code of the engine has a row of its own words', () => {
       assert.doesNotMatch(row.label, /another reason/, code);
     }
   }
-  assert.ok(STAY_KINDS.every(k => k === 'other' || k === 'filtered' || Object.values(CODES).includes(k)));
+  assert.ok(STAY_KINDS.every(k => k === 'other' || k === 'filtered' || k === 'identical_moves' || Object.values(CODES).includes(k)));
+});
+
+test('a copy of a file that moves in the same plan is not said to be a copy of one already there', () => {
+  const goes = 'C:\\in\\Docs\\report.pdf';
+  const copy = (name, match) => ({ source: `${IN}\\${name}`, reason: 'Identical', match, code: 'identical' });
+  const skipped = [copy('report (1).pdf', goes), copy('old.pdf', 'C:\\in\\Docs\\old.pdf')];
+  const items = [{ source: `${IN}\\report.pdf`, target: goes, category: 'documents', size: 1, renamed: false }];
+  const found = stayRows(IN, skipped, 0, 'this PC', 'en-US', undefined, targetsOf(items));
+  assert.deepEqual(found.map(r => [r.kind, r.label, r.why]), [
+    ['identical', '1 exact copy already there', 'The same file is already in the folder it would go to.'],
+    ['identical_moves', '1 exact copy of a file that moves', 'The same file goes to that folder in this plan, so this copy stays.'],
+  ]);
+  const counts = planCounts({ items, skipped, filtered_out: 0 });
+  assert.equal(reasonsLine(counts.reasons, 'en-US'), '1 exact copy already there and 1 exact copy of a file that moves');
+  assert.equal(counts.total, 3);
+});
+
+test('every name that the examples leave out can be listed, and what makes a folder a project', () => {
+  const parts = Array.from({ length: 5 }, (_, i) => stays(`${i}.part`, 'Unfinished download', 'unfinished'));
+  const [project, unfinished] = rows([...parts, stays('site', 'Project folder, kept whole (.git)', 'project')]);
+  assert.deepEqual(unfinished.list, ['0.part', '1.part', '2.part', '3.part', '4.part']);
+  assert.deepEqual(project.list, ['site, which holds .git']);
+  assert.equal(project.examples, 'site');
+  assert.deepEqual(rows(parts.slice(0, 3))[0].list, [], 'the examples say it all');
 });
 
 test('a row without a code, or with one the page does not know, is read by its sentence', () => {
