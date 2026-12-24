@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as path from 'path';
 
 // The window's colours before the page paints. The page keeps the theme choice in its own storage
 // and applies it before its first paint (frontend/public/theme-boot.js), but the window and the
@@ -14,8 +15,21 @@ export const THEME_COLORS = {
   dark: { bg: '#12181B', text: '#E5EBED' },
 } as const;
 
-// The placeholder mark (section 3.8 of the design): three white bars, longest first, on its tile.
-const MARK_TILE = '#2C6353';
+// The mark is one file, which the page shows as well: from the built page, or from its source in
+// development. Compiled code runs from <root>/electron/dist.
+const MARK_FILES = ['dist', 'public'].map(dir => path.join(__dirname, '..', '..', 'frontend', dir, 'icon.svg'));
+
+/** The mark as SVG text, or nothing if it cannot be read: the words say enough. */
+function mark(): string {
+  for (const file of MARK_FILES) {
+    try {
+      return fs.readFileSync(file, 'utf8').replace('<svg ', '<svg width="48" height="48" aria-hidden="true" ');
+    } catch {
+      // Try the next one
+    }
+  }
+  return '';
+}
 
 export function isThemeChoice(value: unknown): value is ThemeChoice {
   return typeof value === 'string' && CHOICES.includes(value);
@@ -54,9 +68,7 @@ export function startingPage(): string {
     + 'font:400 .875rem/1.25rem "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,'
     + 'BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}p{margin:0}'
     + '</style></head><body>'
-    + '<svg width="48" height="48" viewBox="0 0 64 64" aria-hidden="true">'
-    + `<rect width="64" height="64" rx="10" fill="${MARK_TILE}"/>`
-    + '<path d="M12 17h40M12 32h27M12 47h14" stroke="#FFFFFF" stroke-width="8"/></svg>'
+    + mark()
     + '<p>Starting FrostSweep\u2026</p></body></html>';
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }

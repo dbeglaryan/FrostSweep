@@ -54,7 +54,7 @@ test('the starting page uses the tokens of both themes, the mark and no script',
   const html = decodeURIComponent(url.slice(url.indexOf(',') + 1));
   for (const colour of [LIGHT.bg, LIGHT.text, DARK.bg, DARK.text]) assert.ok(html.includes(colour), colour);
   assert.match(html, /@media \(prefers-color-scheme:dark\)\{html\{color-scheme:dark;background:#12181B/);
-  assert.match(html, /<path d="M12 17h40M12 32h27M12 47h14"/);
+  assert.match(html, /<svg width="48" height="48" aria-hidden="true" /);
   assert.ok(html.includes('Starting FrostSweep\u2026'));
   assert.ok(!/<script/i.test(html));
   assert.ok(html.startsWith('<!doctype html><html lang="en">'));
@@ -197,4 +197,16 @@ test('the page reaches setTheme through the preload bridge on the same channel',
   assert.deepEqual(invoked, [['theme:set', 'dark']]);
   const main = loadMain();
   assert.equal(typeof main.handlers['theme:set'], 'function', 'main listens on the channel the preload uses');
+});
+
+test('the mark is one drawing: on the starting page, in the page and as the icon of the program', () => {
+  const root = path.join(__dirname, '..', '..');
+  const icon = fs.readFileSync(path.join(root, 'frontend', 'public', 'icon.svg'), 'utf8');
+  assert.match(icon, /^<svg [^>]*viewBox=/);
+  const drawing = icon.slice(icon.indexOf('>') + 1);
+  assert.ok(decodeURIComponent(theme.startingPage()).includes(drawing), 'the starting page shows another mark');
+  const { build } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  for (const file of [build.win.icon, build.mac.icon, build.linux.icon]) {
+    assert.ok(fs.statSync(path.join(root, file)).size > 0, file);
+  }
 });
