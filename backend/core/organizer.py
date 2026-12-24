@@ -7,7 +7,7 @@ import os
 import stat
 import unicodedata
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
@@ -16,7 +16,7 @@ from .config import ConfigDict, destination_problems, link_problem
 from .mover import (
     PART_PREFIX, explain, real_location, refuse_reserved, remove_empty_dirs, safe_move,
 )
-from .scanner import file_ext, known_extensions
+from .scanner import file_ext, known_extensions, reason_code
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,19 @@ NAME_TAKEN = "Its new name was taken after the plan was made"
 # Something was put in place of a folder after the scan or the plan looked at it.
 LINK_ON_THE_WAY = "A folder on its way is now a link"
 FOLDER_REPLACED = "The folder being sorted was replaced"
+
+# The sentence of each row that always reads the same, by the row's code. The sentence is for
+# people and may be reworded; scripts and the UI tell rows apart by the code, which stays.
+_SAYS = {
+    'in_place': ALREADY_THERE,
+    'identical': "Identical copy",
+    'scratch_copy': "A scratch copy of FrostSweep",
+    'gone': "No longer there",
+    'changed': "Changed after the plan was made",
+    'name_taken': NAME_TAKEN,
+    'link_on_the_way': LINK_ON_THE_WAY,
+    'folder_replaced': FOLDER_REPLACED,
+}
 
 # How each reason of the scan reads in the plan. A folder kept whole is one row.
 _LEFT_ALONE = {
@@ -144,6 +157,9 @@ class PlanSkip:
     source: str
     reason: str
     match: str | None = None
+    # Why, as a word that never changes. Keyword-only and required, so no row is made without
+    # one; it comes last in the API's rows, after the fields older clients read.
+    code: str = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -174,7 +190,8 @@ def folder_replaced(folder: str, folder_id: safety.EntryId | None) -> bool:
 
 
 def _way_changed(folder: str, folder_id: safety.EntryId | None, *paths: str) -> str | None:
-    """Why a look at these folders would not see what the scan or the plan saw, or None.
+    """The code of why a look at these folders would not see what the scan or the plan saw:
+    'folder_replaced' or 'link_on_the_way'. None if it would.
 
     folder is the folder being sorted and folder_id what it was then. The scan enters no link
     and makes sure no folder on its way was swapped for one, but a link can take a folder's
@@ -186,9 +203,9 @@ def _way_changed(folder: str, folder_id: safety.EntryId | None, *paths: str) -> 
     if not folder:
         return None
     if folder_replaced(folder, folder_id):
-        return FOLDER_REPLACED
+        return 'folder_replaced'
     if any(safety.link_below(folder, path) for path in paths):
-        return LINK_ON_THE_WAY
+        return 'link_on_the_way'
     return None
 
 
@@ -261,13 +278,15 @@ class _Destination:
 
 
 def left_alone_rows(entries: Iterable[dict[str, str]]) -> list[PlanSkip]:
-    """The scan's list of what it left alone, as rows of the plan."""
+    """The scan's list of what it left alone, as rows of the plan, each with the scan's code."""
     rows: list[PlanSkip] = []
     for entry in entries:
         reason = _LEFT_ALONE.get(entry['reason'], entry['reason'])
         if entry.get('detail'):
             reason = f"{reason} ({entry['detail']})"
-        rows.append(PlanSkip(entry['path'], reason))
+        # A caller may pass a list made without FolderScan.skip, which has no code.
+        code = entry.get('code') or reason_code(entry['reason'])
+        rows.append(PlanSkip(entry['path'], reason, code=code))
     return rows
 
 
@@ -321,24 +340,26 @@ def build_plan(
             ways[parent] = _way_changed(folder, folder_id, parent)
         way = ways[parent]
         if way:
-            skipped.append(PlanSkip(source, way))
+            skipped.append(PlanSkip(source, _SAYS[way], code=way))
             return
         try:
             st = os.lstat(fp)  # never through a link: one may have taken the file's place
         except FileNotFoundError:
             return
         except OSError as e:
-            skipped.append(PlanSkip(source, f"Cannot be read: {e.strerror or e}"))
+            why = f"Cannot be read: {e.strerror or e}"
+            skipped.append(PlanSkip(source, why, code='unreadable'))
             return
         if not stat.S_ISREG(st.st_mode) or safety.is_link(st):
             return  # no longer the plain file the scan found
         if os.path.basename(source).startswith(PART_PREFIX):
-            skipped.append(PlanSkip(source, "A scratch copy of FrostSweep"))
+            skipped.append(PlanSkip(source, _SAYS['scratch_copy'], code='scratch_copy'))
             return
         destination, category = match_category_and_destination(
             file_ext(fp, known), config, categories)
         if not isinstance(destination, str) or not destination.strip():
-            skipped.append(PlanSkip(source, f"Category '{category}' has no destination folder"))
+            why = f"Category '{category}' has no destination folder"
+            skipped.append(PlanSkip(source, why, code='no_destination'))
             return
         # The plan shows where a file really goes, so it holds full paths only.
         destination = os.path.abspath(os.path.expanduser(destination))
@@ -355,8 +376,8 @@ def build_plan(
             try:
                 destinations[key] = _Destination(destination)
             except OSError as e:
-                skipped.append(PlanSkip(
-                    source, f"Its destination folder cannot be used: {e.strerror or e}"))
+                why = f"Its destination folder cannot be used: {e.strerror or e}"
+                skipped.append(PlanSkip(source, why, code='destination_unusable'))
                 return
         dest = destinations[key]
 
@@ -364,7 +385,7 @@ def build_plan(
         if parent not in source_folders:
             source_folders[parent] = _folder_id(parent)
         if dest.folder_id is not None and dest.folder_id == source_folders[parent]:
-            skipped.append(PlanSkip(source, ALREADY_THERE))
+            skipped.append(PlanSkip(source, _SAYS['in_place'], code='in_place'))
             return
 
         # Empty files are all equal, which says nothing, so they are never treated as copies.
@@ -375,8 +396,8 @@ def build_plan(
             match = next((c for c in same_size if own is not None and digest(c) == own), None)
             if match is not None:
                 # A copy this plan moves is named where it will be, which is where to look for it.
-                skipped.append(PlanSkip(
-                    source, "Identical copy", os.path.normpath(promised.get(match, match))))
+                where = os.path.normpath(promised.get(match, match))
+                skipped.append(PlanSkip(source, _SAYS['identical'], where, code='identical'))
                 return
             same_size.append(source)
 
@@ -393,8 +414,8 @@ def build_plan(
         if safety.reserved_part(fp):
             # Before abspath, lstat or open, which would each act on the name Windows makes of
             # this one: another file's. normpath keeps the name as it is.
-            skipped.append(PlanSkip(os.path.normpath(os.path.join(os.getcwd(), fp)),
-                                    _LEFT_ALONE['reserved name']))
+            odd = os.path.normpath(os.path.join(os.getcwd(), fp))
+            skipped.append(PlanSkip(odd, _LEFT_ALONE['reserved name'], code='reserved_name'))
             continue
         source = os.path.abspath(fp)  # the journal needs full paths whatever the working folder is
         try:
@@ -403,25 +424,27 @@ def build_plan(
             raise  # it stops the whole run, like a bad destination found before the loop
         except Exception as e:  # one odd file or setting must not stop the plan
             logger.error(f"Error planning {fp}: {e}")
-            skipped.append(PlanSkip(source, f"Could not be planned: {explain(e)}"))
+            why = f"Could not be planned: {explain(e)}"
+            skipped.append(PlanSkip(source, why, code='not_planned'))
     return Plan(items, skipped + left_alone_rows(left_alone), folder_id)
 
 
 def _why_not_now(item: PlanItem) -> str | None:
-    """Why this item can no longer be carried out as planned, or None if it can."""
+    """The code of why this item can no longer be carried out as planned, or None if it can."""
     try:
         st = os.lstat(item.source)  # a link that took the file's place is not looked through
     except FileNotFoundError:
-        return "No longer there"
+        return 'gone'
     if (not stat.S_ISREG(st.st_mode) or safety.is_link(st)
             or (st.st_size, st.st_mtime_ns) != (item.size, item.mtime_ns)):
-        return "Changed after the plan was made"
+        return 'changed'
     return None
 
 
-def _late_skip(item: PlanItem, reason: str) -> PlanSkip:
+def _late_skip(item: PlanItem, code: str) -> PlanSkip:
     """A row for a file that no longer fits the plan. A taken name is named, as a copy is."""
-    return PlanSkip(item.source, reason, item.target if reason == NAME_TAKEN else None)
+    taken = item.target if code == 'name_taken' else None
+    return PlanSkip(item.source, _SAYS[code], taken, code=code)
 
 
 def _make_folder(run: journal.Run, n: int, folder: str) -> None:
@@ -480,13 +503,13 @@ def execute_plan(
             late.append(_late_skip(item, way))
             continue
         try:
-            reason = _why_not_now(item) or (NAME_TAKEN if os.path.lexists(item.target) else None)
+            why = _why_not_now(item) or ('name_taken' if os.path.lexists(item.target) else None)
         except (OSError, ValueError):
-            reason = None  # the move below tries it and reports why it failed
-        if reason is None:
+            why = None  # the move below tries it and reports why it failed
+        if why is None:
             todo.append(item)
         else:
-            late.append(_late_skip(item, reason))
+            late.append(_late_skip(item, why))
     entries = [{'src': i.source, 'dst': i.target, 'category': i.category} for i in todo]
     run = journal.Run()
     run.items = {n: {'s': 'plan', **entry} for n, entry in enumerate(entries)}
@@ -513,24 +536,24 @@ def execute_plan(
                 run.finish(n, 'failed', sync=True)
                 continue
             try:
-                reason = _why_not_now(item)
-                if reason is None:
+                why = _why_not_now(item)
+                if why is None:
                     _make_folder(run, n, os.path.dirname(item.target))
                     if os.path.lexists(item.target):
-                        reason = NAME_TAKEN
+                        why = 'name_taken'
                     else:
                         try:
                             safe_move(item.source, item.target, run.part(n, item.target),
                                       lambda: run.mark(n, 'plan', sync=True, copied=True))
                         except FileExistsError:
-                            reason = NAME_TAKEN  # taken between the check and the move
+                            why = 'name_taken'  # taken between the check and the move
             except Exception as e:
                 logger.error(f"Error moving {item.source}: {e}")
                 errors.append({'file': base, 'error': explain(e)})
                 run.finish(n, 'failed', item.target)
                 continue
-            if reason is not None:
-                late.append(_late_skip(item, reason))
+            if why is not None:
+                late.append(_late_skip(item, why))
                 # On disk at once: lost to a power cut, this line would leave the item planned,
                 # and recovery could take a file at its name for one the run moved.
                 run.finish(n, 'failed', item.target, sync=True)

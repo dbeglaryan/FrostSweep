@@ -18,6 +18,22 @@ MAX_LEFT_ALONE_ITEMS = 200
 # them in a home folder, and they must not push the kept projects off the list.
 _REASON_ORDER = {'project': 0, 'app': 1, 'unreadable': 2, 'system': 3, 'link': 4, 'hidden': 5}
 
+# The stable code of each reason, which scripts and the UI group by. The reasons stay as they
+# are, because they are the keys of the summary's counts, which scripts already read. 'system'
+# is a protected folder; a file marked as a system file is counted as hidden, with its own code.
+REASON_CODES = {
+    'project': 'project', 'app': 'app', 'link': 'shortcut', 'system': 'protected',
+    'hidden': 'hidden', 'unfinished': 'unfinished', 'cloud-only': 'cloud_only',
+    'unreadable': 'unreadable', 'special': 'special', 'reserved name': 'reserved_name',
+    'unknown type': 'no_rule',
+}
+
+
+def reason_code(reason: str) -> str:
+    """The code of a reason. One with no code of its own gets 'left_alone', so that no item and
+    no row of a plan is ever without a code."""
+    return REASON_CODES.get(reason, 'left_alone')
+
 
 @dataclass
 class FolderScan:
@@ -28,8 +44,11 @@ class FolderScan:
     # tell whether something else has taken its place since. None if it was not listed.
     folder_id: safety.EntryId | None = None
 
-    def skip(self, path: str, reason: str, kind: str = 'file', detail: str = '') -> None:
-        self.left_alone.append({'path': path, 'reason': reason, 'kind': kind, 'detail': detail})
+    def skip(self, path: str, reason: str, kind: str = 'file', detail: str = '',
+             code: str = '') -> None:
+        """Leave path alone. code is the reason's own code unless one is given."""
+        self.left_alone.append({'path': path, 'reason': reason, 'kind': kind, 'detail': detail,
+                                'code': code or reason_code(reason)})
 
     def summary(self) -> dict[str, Any]:
         """Counts per reason, plus a capped list: folders first, kept projects and apps on top."""
@@ -147,7 +166,9 @@ def scan_folder(folder: str, recursive: bool = False) -> FolderScan:
             else:
                 reason = safety.file_skip_reason(entry.name, st, siblings)
                 if reason:
-                    here.skip(entry.path, reason)
+                    # A system file still counts as hidden, as it always has, with its own code.
+                    system = reason == 'hidden' and safety.is_system_file(st)
+                    here.skip(entry.path, reason, code='system' if system else '')
                 else:
                     here.files.append(entry.path)
         try:

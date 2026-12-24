@@ -5,19 +5,24 @@ from __future__ import annotations
 import argparse
 import copy
 import csv
+import errno
 import io
 import logging
 import os
 import sys
 import threading
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core import config as cfg
 from core import duplicates, journal, safety, scanner
@@ -27,10 +32,11 @@ from core.organizer import (
     DestinationError, Plan, build_plan, check_destinations, dry_run_result, execute_plan,
     folder_replaced, undo_run,
 )
+from version import VERSION
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="FrostSweep API", version="2.0.0")
+app = FastAPI(title="FrostSweep API", version=VERSION)
 
 # Restrict CORS to localhost origins only (Electron + Vite dev server)
 app.add_middleware(
@@ -78,31 +84,100 @@ def _runs_dir() -> str:
     return os.path.join(os.path.dirname(_config_path), 'runs')
 
 
+# --- Error replies ---
+# Every error reply is {"detail": ..., "code": ...}. detail is the sentence older clients show,
+# so it stays as it was. code never changes, so scripts and the UI can tell errors apart
+# without reading the sentence. The README lists every code.
+
+class ApiError(HTTPException):
+    """An error reply with its code. extra goes into the reply too, such as the cause of a
+    failed write."""
+
+    def __init__(self, status_code: int, code: str, detail: str, **extra: str) -> None:
+        super().__init__(status_code, detail)
+        self.code = code
+        self.extra = extra
+
+
+# Replies that FastAPI makes by itself, for a path or method no endpoint has.
+_STATUS_CODES = {404: 'not_found', 405: 'method_not_allowed'}
+
+
+def _reply(status: int, code: str, detail: Any, headers: Mapping[str, str] | None = None,
+           **extra: str) -> JSONResponse:
+    return JSONResponse({"detail": detail, "code": code, **extra}, status, headers=headers)
+
+
+@app.exception_handler(StarletteHTTPException)
+def _http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    if isinstance(exc, ApiError):
+        return _reply(exc.status_code, exc.code, exc.detail, exc.headers, **exc.extra)
+    return _reply(exc.status_code, _STATUS_CODES.get(exc.status_code, 'http_error'),
+                  exc.detail, exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    # detail keeps FastAPI's own list of what is wrong with the request, as before.
+    return _reply(422, 'invalid_request', jsonable_encoder(exc.errors()))
+
+
+@app.exception_handler(Exception)
+def _unexpected(_request: Request, _exc: Exception) -> JSONResponse:
+    # Any error no other handler takes. Without this the reply is the bare text "Internal
+    # Server Error", which has no code. The error is still raised again afterwards, so it is
+    # logged as before.
+    return _reply(500, 'internal_error', "Something unexpected went wrong in FrostSweep.")
+
+
 @app.exception_handler(journal.Busy)
 def _busy(_request: Request, _exc: journal.Busy) -> JSONResponse:
-    return JSONResponse({"detail": "FrostSweep is already moving files. Try again when it has finished."}, 409)
+    return _reply(409, 'busy',
+                  "FrostSweep is already moving files. Try again when it has finished.")
 
 
 @app.exception_handler(DestinationError)
 def _bad_destination(_request: Request, exc: DestinationError) -> JSONResponse:
-    return JSONResponse({"detail": str(exc)}, 400)
+    return _reply(400, 'bad_destination', str(exc))
+
+
+# A full disk. EDQUOT is a full quota, which the user fixes the same way.
+_NO_SPACE = {errno.ENOSPC, getattr(errno, 'EDQUOT', errno.ENOSPC)}
+
+
+def _write_cause(e: OSError) -> str:
+    """Why a write failed, as the UI tells it: no_space, no_permission or other."""
+    winerror = getattr(e, 'winerror', None)
+    if e.errno in _NO_SPACE or winerror in (39, 112):  # Windows: the disk is full
+        return 'no_space'
+    if winerror in (32, 33):
+        # Python calls a file another program holds open "permission denied". The
+        # permissions are fine, and trying again later usually works.
+        return 'other'
+    if isinstance(e, PermissionError) or e.errno == errno.EROFS:
+        return 'no_permission'
+    return 'other'
 
 
 # --- Path validation ---
 def _validate_folder(folder: str) -> str:
-    """Validate and resolve a folder path. Raises HTTPException on invalid input."""
+    """Validate and resolve a folder path. Raises ApiError on invalid input."""
     if not folder.strip():
         # realpath('') is the backend's own working folder, which nobody chose.
-        raise HTTPException(400, "Choose a folder")
+        raise ApiError(400, 'no_folder', "Choose a folder")
     if safety.reserved_part(os.path.expanduser(folder)):
         # Resolving would turn 'photos.' into 'photos', and the run would sort the wrong folder.
-        raise HTTPException(400, "Windows reads this folder's name as another name. Rename it first.")
+        raise ApiError(400, 'reserved_name',
+                       "Windows reads this folder's name as another name. Rename it first.")
     resolved = os.path.realpath(os.path.expanduser(folder))
     if not os.path.isdir(resolved):
-        raise HTTPException(400, "Invalid folder path")
+        # The UI says the folder is no longer there only when nothing is there. An lstat:
+        # resolved is the end of every link already.
+        code = 'not_a_folder' if os.path.lexists(resolved) else 'folder_missing'
+        raise ApiError(400, code, "Invalid folder path")
     refusal = safety.source_refusal(resolved)
     if refusal:
-        raise HTTPException(403, refusal)
+        raise ApiError(403, 'protected_folder', refusal)
     return resolved
 
 
@@ -111,10 +186,11 @@ def _validate_save_path(save_path: str) -> str:
     resolved = os.path.realpath(os.path.expanduser(save_path))
     parent = os.path.dirname(resolved)
     if not os.path.isdir(parent):
-        raise HTTPException(400, f"Parent directory does not exist: {parent}")
+        raise ApiError(400, 'export_folder_missing', f"Parent directory does not exist: {parent}")
     ext = os.path.splitext(resolved)[1].lower()
     if ext not in ('.csv', '.json', '.txt', '.log', '.xlsx'):
-        raise HTTPException(400, "Export only supports .csv, .json, .txt, .log files")
+        why = "Export only supports .csv, .json, .txt, .log files"
+        raise ApiError(400, 'export_file_type', why)
     return resolved
 
 
@@ -207,7 +283,7 @@ def _collect(
 # --- Endpoints ---
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": app.version}
+    return {"status": "ok", "version": VERSION}
 
 
 @app.get("/api/config")
@@ -237,7 +313,7 @@ def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
     ]
     problems = [error for _, error in destinations if error]
     if problems:
-        raise HTTPException(400, " ".join(problems))
+        raise ApiError(400, 'bad_destination', " ".join(problems))
     for category, (path, _) in zip(categories, destinations):
         category['destination'] = path
     with _state_lock:
@@ -245,7 +321,8 @@ def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
             try:
                 _app_config = cfg.update_config_from_categories(categories, _app_config)
             except ValueError as e:
-                raise HTTPException(400, str(e))
+                # A name it refuses, or one name twice.
+                raise ApiError(400, 'bad_category_name', str(e))
             _categories_changed()
         cfg.save_config(_config_path, _app_config)
         return {"config": _app_config, "categories": _categories()}
@@ -287,7 +364,8 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
     left_alone = found.summary()
     with _state_lock:
         if version != _categories_version:
-            raise HTTPException(409, "The categories changed while the plan was being made. Review a new plan.")
+            why = "The categories changed while the plan was being made. Review a new plan."
+            raise ApiError(409, 'categories_changed', why)
         _plan = (plan_id, folder, plan, left_alone)
     return {
         "plan_id": plan_id,
@@ -311,7 +389,8 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
     global _plan
     if req.plan_id is not None and req.dry_run:
         # Moving files here would surprise a caller who asked for a dry run.
-        raise HTTPException(400, "Send plan_id or dry_run, not both. A plan already shows what would move.")
+        raise ApiError(400, 'plan_with_dry_run',
+                       "Send plan_id or dry_run, not both. A plan already shows what would move.")
     if req.plan_id is None:
         folder = _validate_folder(req.folder)
         with _state_lock:
@@ -322,7 +401,8 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
         if req.plan_id is not None:
             with _state_lock:
                 if _plan is None or _plan[0] != req.plan_id:
-                    raise HTTPException(409, "This plan is out of date. Review a new plan.")
+                    raise ApiError(409, 'plan_out_of_date',
+                                   "This plan is out of date. Review a new plan.")
                 _, folder, plan, left_alone = _plan
                 _plan = None  # a plan runs once
                 # Any change to the categories clears the plan, so these are the ones it was made with.
@@ -345,7 +425,9 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
         try:
             result = execute_plan(plan, journal_dir=_runs_dir(), folder=folder)
         except OSError as e:
-            raise HTTPException(500, f"Nothing was moved, because the undo record could not be saved: {e}")
+            raise ApiError(500, 'journal_write_failed',
+                           f"Nothing was moved, because the undo record could not be saved: {e}",
+                           cause=_write_cause(e))
     result['left_alone'] = left_alone
     return result
 
@@ -373,7 +455,8 @@ def undo(req: UndoRequest | None = None) -> dict[str, Any]:
         if run is None:
             return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [], "remaining": 0}
         if req and req.run_id and req.run_id != run.id:
-            raise HTTPException(409, "Another run is now the latest one. Check it and press Undo again.")
+            raise ApiError(409, 'newer_run',
+                           "Another run is now the latest one. Check it and press Undo again.")
         return undo_run(run)
 
 
@@ -394,11 +477,12 @@ def add_category(req: AddCategoryRequest) -> dict[str, Any]:
         ('', None) if cfg.category_name_problem(key)
         else cfg.normalize_destination(req.destination, key, resolve=False))
     if error:
-        raise HTTPException(400, error)
+        raise ApiError(400, 'bad_destination', error)
     with _state_lock:
         _app_config, error = cfg.add_category(_app_config, req.name, req.extensions, destination)
         if error:
-            raise HTTPException(400, error)
+            # Every refusal here is of the name: blank, unusable, the catch-all's, or taken.
+            raise ApiError(400, 'bad_category_name', error)
         _categories_changed()
         cfg.save_config(_config_path, _app_config)
         return {"config": _app_config, "categories": _categories()}
@@ -410,7 +494,8 @@ def delete_category(name: str) -> dict[str, Any]:
     with _state_lock:
         _app_config, error = cfg.delete_category(_app_config, name)
         if error:
-            raise HTTPException(400, error)
+            # The only refusal: the catch-all category stays.
+            raise ApiError(400, 'catch_all_category', error)
         _categories_changed()
         cfg.save_config(_config_path, _app_config)
         return {"config": _app_config, "categories": _categories()}
@@ -422,7 +507,7 @@ def export_log(req: ExportLogRequest) -> dict[str, str]:
         logs = (journal.log_rows(run) for run in journal.load_all(_runs_dir()))
         log_data = next((rows for rows in logs if rows), None)
     if not log_data:
-        raise HTTPException(400, "No log data to export")
+        raise ApiError(400, 'nothing_to_export', "No log data to export")
 
     save_path = _validate_save_path(req.save_path)
     try:
@@ -434,10 +519,11 @@ def export_log(req: ExportLogRequest) -> dict[str, str]:
         with open(save_path, 'w', newline='') as f:
             f.write(output.getvalue())
         return {"saved": save_path}
-    except PermissionError:
-        raise HTTPException(403, f"Permission denied writing to: {save_path}")
+    except PermissionError as e:
+        raise ApiError(403, 'export_failed', f"Permission denied writing to: {save_path}",
+                       cause=_write_cause(e))
     except OSError as e:
-        raise HTTPException(500, f"Failed to export: {e}")
+        raise ApiError(500, 'export_failed', f"Failed to export: {e}", cause=_write_cause(e))
 
 
 if __name__ == "__main__":

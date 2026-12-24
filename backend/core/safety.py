@@ -308,6 +308,12 @@ def is_hidden_dir(name: str, st: os.stat_result) -> bool:
     return name.startswith('.') or bool(getattr(st, 'st_file_attributes', 0) & _ATTR_HIDDEN)
 
 
+def is_system_file(st: os.stat_result) -> bool:
+    """Windows marks this file as part of the system, such as desktop.ini. file_skip_reason
+    counts it as hidden; this tells the two apart for the code a plan shows."""
+    return bool(getattr(st, 'st_file_attributes', 0) & _ATTR_SYSTEM)
+
+
 def file_skip_reason(name: str, st: os.stat_result, siblings: frozenset[str]) -> str | None:
     """Why this file must stay where it is, or None. siblings holds lower-case names."""
     low = name.lower()

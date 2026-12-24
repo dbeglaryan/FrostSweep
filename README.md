@@ -111,7 +111,7 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/health` | Health check |
+| GET | `/api/health` | Health check, with the backend's version |
 | GET | `/api/config` | Get configuration and categories |
 | PUT | `/api/config` | Update configuration |
 | POST | `/api/scan` | Scan a directory |
@@ -125,11 +125,76 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | POST | `/api/export-log` | Export operation log to CSV |
 | GET | `/api/recent-folders` | Get recently used folders |
 
-`/api/preview` returns a plan: `plan_id`, `folder`, `total`, `total_size_bytes`, `filtered_out` (files the filters left out), `items` and `skipped`. Each item has `source`, `target`, `category`, `size` and `renamed`. Each skipped row has `source`, `reason` and `match`, which names the identical copy for "Identical copy" and is `null` on every other row of the plan. What the scan left alone is in `skipped` too, and a folder kept whole is one row. On Windows, a file or folder whose name Windows reads as another name is a row "Name Windows cannot use", and `left_alone` counts it as `reserved name`. A file is a row "A folder on its way is now a link" when a folder inside the folder being sorted, on the way to the file, was swapped for a link after the scan, and every file is a row "The folder being sorted was replaced" when that folder itself was. If the categories change while the plan is being made, it gives 409 and no plan is kept. Older versions answered with a `preview` list of `current_path`, `destination_path` and `duplicate`, so a script that reads this answer must change.
+`/api/preview` returns a plan: `plan_id`, `folder`, `total`, `total_size_bytes`, `filtered_out` (files the filters left out), `items` and `skipped`. Each item has `source`, `target`, `category`, `size` and `renamed`. Each skipped row has `source`, `reason`, `match` and `code`: `match` names the identical copy for "Identical copy" and is `null` on every other row of the plan, and `code` says why in a word, as listed below. What the scan left alone is in `skipped` too, and a folder kept whole is one row. On Windows, a file or folder whose name Windows reads as another name is a row "Name Windows cannot use" (code `reserved_name`), and `left_alone` counts it as `reserved name`. A file is a row "A folder on its way is now a link" (`link_on_the_way`) when a folder inside the folder being sorted, on the way to the file, was swapped for a link after the scan, and every file is a row "The folder being sorted was replaced" (`folder_replaced`) when that folder itself was. If the categories change while the plan is being made, it gives 409 and no plan is kept. Older versions answered with a `preview` list of `current_path`, `destination_path` and `duplicate`, so a script that reads this answer must change.
 
 Send `{"plan_id": "..."}` to `/api/organize` to carry out that plan. Only the newest plan can run, and only once. An older id, or a plan made before the categories changed, gives 409 "This plan is out of date". The run never picks another name or folder: a file that changed, is gone, or whose new name was taken after the plan was made stays where it is. The result lists it in `skipped`, after the plan's own rows. A row for a name taken after the plan was made has the taken path in `match`. A file already in its destination folder is a row of `skipped` too, "Already in the right folder", where older versions only counted it in `already_organized`. A destination that became unsafe after the plan was made, for example through a link put in its place inside the folder being sorted, gives 400, and nothing moves. A file stays as a row "A folder on its way is now a link" when such a link takes the place of a folder on its way after the plan was made, or of its destination folder while the run goes on, and every file stays as "The folder being sorted was replaced" when that folder itself was. With `folder` instead of `plan_id`, `/api/organize` plans and moves in one step, and with `dry_run` it only returns that plan, as `log_data`. `plan_id` and `dry_run` together give 400. `dup_strategy` is `"Rename"` (a taken name gets a number, the default) or `"Skip duplicates"` (a file whose copy with the same content is already there stays where it is). Any other value gives 422.
 
 Scan, preview, organize and duplicates also return `left_alone`: a count per reason, the total, and up to 200 of the files and folders left alone, folders first and kept projects and apps at the top. Organize also returns `created_dirs`, the folders the run made. Preview and organize take `move_unknown`: `true` or `false` decides whether file types that are in no category move, and `null` (the default) moves them in a run on one folder only. A blank folder gives 400, and so does, on Windows, a folder whose name Windows reads as another name. A folder that may not be organized gives 403. A destination that is not a full path, is in a protected folder as written, or whose name Windows reads as another name, gives 400 when it is saved, and a blank one is checked as the default folder it stands for. Saving opens no link in a destination, so one that reaches a protected folder through a link, or is on a drive or share that does not answer, is saved, and preview and organize give 400 for it instead. Preview, organize with `folder` and the approval of a plan give 400, naming the category and the link, when a destination goes through a link inside the folder being sorted. If an older settings file has a destination that is refused, preview and organize give 400 and nothing moves. A category name that holds `/`, `\` or `:`, or is only dots, gives 400, and so does any save while an older settings file holds one. In `PUT /api/config`, each category's `name` must be text, `destination` text or `null`, and `extensions` a list of text, or it gives 422.
+
+`/api/health` returns `status` and the backend's `version`, such as `{"status": "ok", "version": "2.0.0"}`. The number is `VERSION` in `backend/version.py`, which the packaged backend carries, and a test keeps it equal to `version` in package.json, so a client can tell whether the backend it reaches is the one it was built with.
+
+### Codes for what stays
+
+Every row of `skipped` also has `code`, after `match`: why the file or folder stays, as a word that never changes. `reason` is the sentence for people and may be reworded, so a script groups and matches on `code`. This holds for `/api/preview`, for a dry run and for the result of `/api/organize`. Each item `left_alone` lists has the same `code` beside its `path`, `reason`, `kind` and `detail`. The counts in `left_alone` stay keyed by `reason` as before: a file Windows marks as a system file still counts under `hidden`, with the code `system`, and a system, program or app data folder counts under `system`, with the code `protected`.
+
+| `code` | Why it stays |
+|--------|--------------|
+| `project` | A project folder, kept whole |
+| `app` | An app, a program folder or a bundle, kept whole |
+| `unfinished` | A download that has not finished |
+| `shortcut` | A link or junction. It is never followed |
+| `hidden` | A hidden file or folder |
+| `system` | A file Windows marks as a system file, such as `desktop.ini` |
+| `cloud_only` | Its content is only in the cloud. It is never opened |
+| `protected` | A system, program or app data folder inside the folder being sorted |
+| `in_place` | Already in the right folder |
+| `identical` | An identical copy is already in its destination folder, or goes there in this plan. `match` names it |
+| `no_rule` | Its type is in no category, in a run that leaves such files |
+| `reserved_name` | Windows reads its name as another name |
+| `special` | Not a regular file, such as a device or a pipe |
+| `unreadable` | It could not be read: a folder the scan could not list, or a file the plan could not look at |
+| `scratch_copy` | A copy FrostSweep makes while it moves a file. Only a plan made without a scan meets one |
+| `no_destination` | Its category has no destination folder |
+| `destination_unusable` | Its destination folder cannot be used |
+| `not_planned` | Something about this file stopped its plan. The other files are planned |
+| `link_on_the_way` | A folder on its way is now a link |
+| `folder_replaced` | Something else now stands where the folder being sorted stood |
+| `changed` | It changed after the plan was made. Only in the result of a run |
+| `gone` | It is no longer there. Only in the result of a run |
+| `name_taken` | Its new name was taken after the plan was made. `match` names the taken path. Only in the result of a run |
+| `left_alone` | Left alone for a reason this version has no code of its own for |
+
+### Error replies
+
+Every error reply has `detail` and `code`. `detail` is the same text as before: a sentence, or for 422 FastAPI's list of what is wrong with the request. `code` never changes, so a script or the UI can tell errors apart without reading the sentence.
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `no_folder` | No folder was given |
+| 400 | `folder_missing` | Nothing is there, such as a folder that was moved, renamed or is on a drive that is not connected |
+| 400 | `not_a_folder` | Something other than a folder is there, such as a file |
+| 400 | `reserved_name` | Windows reads the folder's name as another name |
+| 403 | `protected_folder` | FrostSweep does not sort this folder: a system, program or app data folder, the root of the disk, or a folder that holds Windows or the home folder |
+| 400 | `bad_destination` | A destination is not a full path, is in a protected folder, or goes through a link inside the folder being sorted. When saved, or when a plan is made or approved |
+| 400 | `bad_category_name` | A category name cannot be used, or is taken |
+| 400 | `catch_all_category` | `other_files` cannot be deleted |
+| 400 | `plan_with_dry_run` | `plan_id` and `dry_run` were sent together |
+| 409 | `busy` | A run, an Undo or an export is under way |
+| 409 | `plan_out_of_date` | The plan is not the newest, has run already, or the categories changed after it was made |
+| 409 | `categories_changed` | The categories changed while the plan was being made. No plan is kept |
+| 409 | `newer_run` | Undo was asked for a run that is no longer the latest |
+| 500 | `journal_write_failed` | Nothing moved, because the undo record could not be saved. Has `cause` |
+| 400 | `nothing_to_export` | No run has a log to export yet |
+| 400 | `export_folder_missing` | The folder to save the log in does not exist |
+| 400 | `export_file_type` | The log cannot be saved as that type of file |
+| 403 or 500 | `export_failed` | The log could not be written. Has `cause` |
+| 422 | `invalid_request` | The request has the wrong shape |
+| 404 | `not_found` | No endpoint has this path |
+| 405 | `method_not_allowed` | The endpoint does not take this method |
+| 500 | `internal_error` | Something unexpected went wrong. The backend's log has the details |
+| any | `http_error` | Any other HTTP error |
+
+A failed write also has `cause`, for the advice to give: `no_space` when the disk or the user's quota is full, `no_permission` when FrostSweep may not write there, and `other` for anything else, such as a file another program holds open.
 
 ## Project Structure
 
