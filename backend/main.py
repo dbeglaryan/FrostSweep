@@ -29,8 +29,8 @@ from core import duplicates, journal, safety, scanner
 from core.config import ConfigDict
 from core.filters import apply_filters
 from core.organizer import (
-    DestinationError, Plan, build_plan, check_destinations, dry_run_result, execute_plan,
-    folder_replaced, match_details, undo_run,
+    ContentTypes, DestinationError, Plan, build_plan, check_destinations, dry_run_result,
+    execute_plan, folder_replaced, match_details, undo_run,
 )
 from core.rules import RuleTable, compile_rules
 from version import VERSION
@@ -283,8 +283,9 @@ class ConfigUpdateRequest(BaseModel):
 def _collect(
     folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
     config: ConfigDict, table: RuleTable,
-) -> tuple[list[str], scanner.FolderScan, int]:
-    """Files a run may move, what it leaves alone and why, and how many the filters left out.
+) -> tuple[list[str], scanner.FolderScan, int, ContentTypes | None]:
+    """Files a run may move, what it leaves alone and why, how many the filters left out, and
+    the request's look at file contents for its plan, or None when the plan reads none.
 
     Preview and organize both use this, so they always start from the same list. table is
     the request's rule table, the one its plan uses too.
@@ -301,11 +302,19 @@ def _collect(
     )
     filtered_out = len(found.files) - len(files)
     # Unknown types inside subfolders usually belong to something. Leave them by default.
-    if not (move_unknown if move_unknown is not None else not recursive):
-        files, unknown = scanner.split_unknown(files, config, table)
+    moves_unknown = move_unknown if move_unknown is not None else not recursive
+    # A name such as 'invoice' or 'download.php' says nothing, but the file's first bytes
+    # often do. They are read in a run on one folder, where such names are downloads, and in a
+    # run that moves files no category takes anyway. Never in a subfolder run that leaves
+    # them: there such a file usually belongs to something.
+    content = ContentTypes(table, folder, found.folder_id) if (
+        not recursive or moves_unknown) else None
+    if not moves_unknown:
+        files, unknown = scanner.split_unknown(files, config, table,
+                                               content.match if content else None)
         for path in unknown:
             found.skip(path, 'unknown type')
-    return files, found, filtered_out
+    return files, found, filtered_out, content
 
 
 # --- Endpoints ---
@@ -369,8 +378,12 @@ def scan_directory(req: ScanRequest) -> dict[str, Any]:
     # Reading every file takes a while, so it happens outside the lock that guards the settings.
     table = compile_rules(config)  # one per request, so the counts are by the plan's own rules
     found = scanner.scan_folder(folder, req.recursive)
-    extensions = scanner.scan_extensions(found.files, table.suffixes)
-    stats = scanner.compute_scan_stats(found.files, config, cfg.get_categories(config), table)
+    extensions = scanner.scan_extensions(found.files, table.suffixes)  # names only, as filters
+    # Counted by first bytes only where a plan of this folder reads them by default: in a run
+    # on one folder (_collect). A scan with subfolders opens no file.
+    content = None if req.recursive else ContentTypes(table, folder, found.folder_id)
+    stats = scanner.compute_scan_stats(found.files, config, cfg.get_categories(config), table,
+                                       content.match if content else None)
     return {"extensions": extensions, "stats": stats, "left_alone": found.summary()}
 
 
@@ -384,10 +397,10 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         version = _categories_version
     # Listing and comparing files takes a while, so it happens outside the lock.
     table = compile_rules(config)  # one per request: the split and the plan agree on every file
-    files, found, filtered_out = _collect(folder, req.recursive, req.filters, req.move_unknown,
-                                          config, table)
+    files, found, filtered_out, content = _collect(
+        folder, req.recursive, req.filters, req.move_unknown, config, table)
     plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone,
-                      folder=folder, folder_id=found.folder_id, table=table)
+                      folder=folder, folder_id=found.folder_id, table=table, content=content)
     plan_id = uuid.uuid4().hex
     left_alone = found.summary()
     with _state_lock:
@@ -445,12 +458,12 @@ def organize(req: OrganizeRequest) -> dict[str, Any]:
                 check_destinations(config, folder)
         else:
             table = compile_rules(config)
-            files, found, _ = _collect(folder, req.recursive, req.filters, req.move_unknown,
-                                       config, table)
+            files, found, _, content = _collect(folder, req.recursive, req.filters,
+                                                req.move_unknown, config, table)
             left_alone = found.summary()
             plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy,
                               found.left_alone, folder=folder, folder_id=found.folder_id,
-                              table=table)
+                              table=table, content=content)
             if req.dry_run:
                 return {**dry_run_result(plan), 'left_alone': left_alone}
         try:

@@ -197,7 +197,7 @@ cd frontend && npm run build
 **Icon:** Cpu
 
 ### Phase 4: Core Engine
-**Description:** Python modules, among them scanner (file enumeration + stats), rules (one table that matches every file to its category), organizer (planning + moving + undo), filters (size/date/extension filtering), duplicates (MD5 hashing), config (persistence). Zero external dependencies beyond FastAPI/uvicorn.
+**Description:** Python modules, among them scanner (file enumeration + stats), rules (one table that matches every file to its category), sniff (what a file is by its first bytes, when its name does not say), organizer (planning + moving + undo), filters (size/date/extension filtering), duplicates (MD5 hashing), config (persistence). Zero external dependencies beyond FastAPI/uvicorn.
 **Icon:** Code
 
 ### Phase 5: File Operations

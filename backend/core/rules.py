@@ -2,7 +2,9 @@
 
 Preview, dry run, the run and the scan statistics all ask the same table, so they agree about
 every file, and each file costs a few dictionary lookups instead of a walk through every
-category's list. The table works on names alone and never touches the disk.
+category's list. The table works on names alone and never touches the disk. When a name gives
+no type a category lists, organizer.ContentTypes may read the file's first bytes and ask the
+table for the rule of the type they show (RuleTable.by_content).
 """
 
 from __future__ import annotations
@@ -26,8 +28,9 @@ UNKNOWN = 'UNKNOWN'  # the catch-all's folder for files that have no type
 MAX_FOLDER_NAME = 32
 
 # How a file was matched. Every kind but 'extension' deserves a note in the plan. Written like
-# the API's other codes, because the plan sends it as one.
-How = Literal['extension', 'compound', 'tar', 'numbered', 'unlisted', 'no_type']
+# the API's other codes, because the plan sends it as one. 'content' is the one the table never
+# gives by itself: the file's first bytes showed a listed type that its name did not.
+How = Literal['extension', 'compound', 'tar', 'numbered', 'unlisted', 'no_type', 'content']
 
 # Characters Windows refuses, and the ASCII control characters. str.translate swaps them at C
 # speed, and most names are plain ASCII, so only the rest is looked at one character at a time.
@@ -120,6 +123,11 @@ class RuleTable:
             return self._to_catch_all(name, last)
         return self._to_rule(found)
 
+    def by_content(self, suffix: str) -> Match:
+        """The rule for a file whose first bytes show suffix, a type a category lists
+        (sniff.type_by_content gives only such types). Its how is 'content'."""
+        return self._to_rule((suffix, 'content'))
+
     def _find(self, root: str, last: str) -> tuple[str, How] | None:
         """The listed extension that decides a name split into root and last. Two parts at most."""
         inner = ''
@@ -193,11 +201,23 @@ def compile_rules(categories: ConfigDict) -> RuleTable:
 
 def two_part_type(name: str, match: Match) -> str | None:
     """The two parts of name that the table read as one type, such as '.tar.gz' for a listed
-    two-part extension or '.tar.lz4' for a packed tar. None for every other match."""
+    two-part extension or '.tar.lz4' for a packed tar, also before a number, as in
+    'backup.tar.gz.001'. None for every other match."""
     if match.how == 'compound':
         return match.suffix
     if match.how == 'tar':
         return '.tar' + _fold(os.path.splitext(name)[1])
+    if match.how == 'numbered':
+        # The type before the number decided, and match.suffix is the listed type it gave.
+        # Two dots: a listed two-part type. A tar's listed type before a packer: a packed tar,
+        # because rule 3 is the only way to that type from a packer.
+        root, last = os.path.splitext(os.path.splitext(name)[0])
+        if match.suffix.count('.') > 1:
+            return match.suffix
+        packer = _fold(last)
+        if (match.suffix in _TAR and packer in _TAR_PACKERS
+                and _fold(os.path.splitext(root)[1]) == '.tar'):
+            return '.tar' + packer
     return None
 
 

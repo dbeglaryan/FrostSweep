@@ -171,7 +171,7 @@ Every row of `skipped` also has `code`, after `match`: why the file or folder st
 | `protected` | A system, program or app data folder inside the folder being sorted |
 | `in_place` | Already in the right folder |
 | `identical` | An identical copy is already in its destination folder, or goes there in this plan. `match` names it |
-| `no_rule` | Its type is in no category, in a run that leaves such files |
+| `no_rule` | Its type is in no category, in a run that leaves such files. Where its first bytes were read, they showed no such type either |
 | `reserved_name` | Windows reads its name as another name |
 | `special` | Not a regular file, such as a device or a pipe |
 | `unreadable` | It could not be read: a folder the scan could not list, or a file the plan could not look at |
@@ -188,14 +188,15 @@ Every row of `skipped` also has `code`, after `match`: why the file or folder st
 
 ### How a file finds its category
 
-Preview, organize, the scan's counts and the leave-alone split all ask one table, built once per request from the categories, so they agree about every file. Only the name decides; nothing is read from the disk.
+Preview, organize, the scan's counts and the leave-alone split all ask one table, built once per request from the categories, so they agree about every file. The name decides first. Only when it gives no type a category lists may the file's first bytes decide (rule 6), and one request reads each file at most once.
 
 1. Of the last two parts of a name, the longest one a category lists wins: `.tar.gz` before `.gz`.
 2. An inner part never overrides the last one: `invoice.pdf.exe` is a program.
 3. A `.tar` packed with something no category lists, such as `site.tar.lz4`, goes with the category that lists `.tar` (or else `.tgz`). Only packers count: `x.tar.scr` is a program.
 4. When the last part is a number, rules 1 to 3 look at the rest of the name once: `app.log.1` goes with `.log` and `movie.7z.001` with `.7z`, if a category lists them.
 5. A type that two categories list goes to the first of them. Other Files always comes last, so a category you made for one of its types wins.
-6. Everything else goes to Other Files, into a folder named after its type, or `UNKNOWN` when it has none. Text after the last dot is a type only if it has no spaces and is not all digits: `Invoice No. 45` has none.
+6. A file whose name gives no type a category lists goes with the type its first bytes show, if a category lists that type: `invoice`, `download.php` and `Invoice No. 45` holding a PDF go with `.pdf`. See [Reading the first bytes](#reading-the-first-bytes) for when they are read.
+7. Everything else goes to Other Files, into a folder named after its type, or `UNKNOWN` when it has none. Text after the last dot is a type only if it has no spaces and is not all digits: `Invoice No. 45` has none.
 
 Each item of a plan says which rule found its category:
 
@@ -205,10 +206,26 @@ Each item of a plan says which rule found its category:
 | `compound` | a two-part extension a category lists, such as `.tar.gz` |
 | `tar` | rule 3: a `.tar` packed with something no category lists |
 | `numbered` | rule 4: the type before a number, for a numbered copy or part |
+| `content` | rule 6: the file's first bytes, which show a type a category lists. `detected_type` names it |
 | `unlisted` | nothing: no category lists its type, so it goes to Other Files |
 | `no_type` | nothing: it has no type, so it goes to Other Files, `UNKNOWN` |
 
-`suffix` is the extension that decided, in lower case, with its dot, and `''` for `no_type`. `subfolder` is, for Other Files, the folder for the file's type inside the Other Files folder, such as `PSD` or `UNKNOWN`, and `''` for every other category. That folder is made safe on every system, and `folder_renamed` is `true` when it needed a safer name than the type: `.aux` files go in `AUX_`, because Windows reads `AUX` as a device, characters Windows refuses or nobody sees become `_`, and a type longer than 32 characters is cut. `compound` is the two-part type read as one: the listed type for `compound`, such as `.tar.gz`, and the file's own `.tar` and packer for `tar`, such as `.tar.lz4`. It is `null` for every other match.
+`suffix` is the extension that decided, in lower case, with its dot, and `''` for `no_type`. For `content` it is the type the first bytes showed. `subfolder` is, for Other Files, the folder for the file's type inside the Other Files folder, such as `PSD` or `UNKNOWN`, and `''` for every other category. That folder is made safe on every system, and `folder_renamed` is `true` when it needed a safer name than the type: `.aux` files go in `AUX_`, because Windows reads `AUX` as a device, characters Windows refuses or nobody sees become `_`, and a type longer than 32 characters is cut. `compound` is the two-part type read as one, for the note "Recognised as one archive (.tar.gz)": the listed type for `compound`, such as `.tar.gz`, the file's own `.tar` and packer for `tar`, such as `.tar.lz4`, and either of them before a number for `numbered`, such as `.tar.gz` for `backup.tar.gz.001`. It is `null` for every other match, and for `content` too: the first bytes of `backup` show gzip, and nothing reads further to see a tar inside.
+
+`detected_type` is, for `content` only, the type the first bytes showed, as a category lists it: `.pdf`, or `.jpeg` when a category lists `.jpeg` but not `.jpg`. `detected_kind` says that type in plain words with an article, such as `a PDF`, `a Windows program` or `an MP3 audio file`, for the note "No file type in its name. Its content is a PDF." Both are `null` when the name decided.
+
+### Reading the first bytes
+
+A name such as `invoice`, `download.php` or `Invoice No. 45` says nothing about the file, but the first bytes of most binary formats do: PDF, Office and OpenDocument files, images, audio, video, archives, Windows programs and installers, fonts and SQLite databases. The types are listed in `KINDS` in `backend/core/sniff.py`. Text carries no such mark, so a text file is never guessed and keeps going by its name.
+
+- **Which files.** Only a file the scan listed whose name gives no type a category lists. A type a category lists is never second-guessed, and such a file is not even opened. Nor is one piece of a file cut into parts, such as `movie.mkv.001`: only the first piece has a header, and the pieces must stay together. An archive or video type counts only for a name with no type, a web server's type such as `.php`, or another name of the same type: `app.apk` is a ZIP file, but its own type says more.
+- **When.** In a run on one folder, whatever `move_unknown` says, and in a run with subfolders that moves files no category takes (`move_unknown` `true`). Never in a run with subfolders that leaves them: there such a file usually belongs to something. A scan of one folder reads them too, so its counts match the plan. Filters go by names only, and the duplicate finder, the move itself and Undo never ask what a file's first bytes show.
+- **How much.** At most the first 4 KB, opened read-only. Nothing is written, renamed or created, and the file keeps its name.
+- **Never.** A link, a cloud-only file (reading it would download it), anything else the scan leaves alone, an empty file, a name Windows reads as another name, or a file in a folder that was replaced since the scan. The file is looked at again just before it is opened, and once more when it is open, so one that became a link or went cloud-only in the meantime is not read either. Any error reading it leaves it to its name, as before.
+
+### Moves to another drive
+
+`cross_drive` is set when a file's destination is on another drive than the file itself. Such a move cannot rename the file: it copies it, checks the copy, then removes the original. It names where the destination's drive starts, for the note "Copied to drive D:, checked, then removed here": `D:` for a whole drive on Windows, `\\server\share` for a network share, or the folder the drive is mounted at, such as `/Volumes/Backup` or `/media/usb`. It is `null` when the destination is on the file's own drive, and when the plan cannot tell: the plan compares the drive of the file with the drive of the nearest folder of the destination that exists, never looks through a link to do so, and makes no claim when that folder is a link. The move itself does not depend on it: it finds out from the system, as before.
 
 ### Warnings about the categories
 

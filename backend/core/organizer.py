@@ -11,12 +11,12 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
-from . import duplicates, journal, safety
+from . import duplicates, journal, safety, sniff
 from .config import ConfigDict, destination_problems, link_problem
 from .mover import (
     PART_PREFIX, explain, real_location, refuse_reserved, remove_empty_dirs, safe_move,
 )
-from .rules import How, RuleTable, compile_rules, two_part_type
+from .rules import How, Match, RuleTable, compile_rules, two_part_type
 from .scanner import reason_code
 
 logger = logging.getLogger(__name__)
@@ -126,6 +126,11 @@ class PlanItem:
     subfolder: str = ''
     folder_renamed: bool = False
     compound: str | None = None  # the two-part type read as one, '.tar.gz' or '.tar.lz4'
+    # The listed type the file's first bytes showed, when they decided its rule: '.pdf'.
+    detected_type: str | None = None
+    # Where the drive of the target starts, 'D:' or '/Volumes/Backup', when it is another drive
+    # than the file's own: the move copies the file, checks the copy, then removes it here.
+    cross_drive: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,6 +190,89 @@ def _way_changed(folder: str, folder_id: safety.EntryId | None, *paths: str) -> 
     return None
 
 
+class ContentTypes:
+    """The rule of each file for one request: the table's, unless no category lists the type in
+    the file's name and its first bytes show a type one does (sniff.type_by_content).
+
+    Each file is read at most once, so the leave-alone split, the scan's counts and the plan
+    agree about it. A file whose name decides is never opened. folder is the folder being
+    sorted and folder_id what it was when the scan listed it: no file is read through a link
+    that has taken the place of a folder on its way since then, as no plan looks through one.
+    """
+
+    def __init__(self, table: RuleTable, folder: str = "",
+                 folder_id: safety.EntryId | None = None) -> None:
+        self.table = table
+        self._folder, self._folder_id = folder, folder_id
+        self._ways: dict[str, str | None] = {}
+        self._found: dict[str, str | None] = {}
+
+    def match(self, path: str) -> Match:
+        m = self.table.match(path)
+        if m.listed:
+            return m
+        if path not in self._found:
+            self._found[path] = self._read(path, m.suffix)
+        found = self._found[path]
+        return m if found is None else self.table.by_content(found)
+
+    def _read(self, path: str, suffix: str) -> str | None:
+        if safety.reserved_part(path):
+            return None  # before abspath, which would act on the name Windows makes of it
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent not in self._ways:
+            self._ways[parent] = _way_changed(self._folder, self._folder_id, parent)
+        if self._ways[parent]:
+            return None  # the plan leaves the file where it is and says why
+        return sniff.type_by_content(path, suffix, self.table.suffixes)
+
+
+def _drive_of(path: str) -> tuple[int, str] | None:
+    """The device of the nearest folder at or above path that is there, and that folder, by
+    lstat. A folder the run will make goes on the device of the one it is made in. None if
+    that is a link, whose own device says nothing about where its files are, or if it cannot
+    be looked at."""
+    current = path
+    while True:
+        try:
+            st = os.lstat(current)
+        except (FileNotFoundError, NotADirectoryError):
+            parent = os.path.dirname(current)
+            if parent == current:
+                return None  # a drive that is not there; the move fails and says so
+            current = parent
+            continue
+        except (OSError, ValueError):
+            return None
+        return None if safety.is_link(st) else (st.st_dev, current)
+
+
+def _drive_name(folder: str, device: int) -> str:
+    """Where the drive that folder is on starts, as people know it: 'D:' or '\\\\server\\share'
+    for a whole drive on Windows, else the folder it is reached at, such as '/Volumes/Backup'.
+
+    Walks up with lstat while the device stays the same, and stops at a link: a junction or a
+    folder Windows mounts a drive at is where that drive is reached, and never looked through.
+    """
+    top = folder
+    while True:
+        parent = os.path.dirname(top)
+        if parent == top:
+            break
+        try:
+            st = os.lstat(parent)
+        except (OSError, ValueError):
+            break
+        if safety.is_link(st):
+            top = parent
+            break
+        if st.st_dev != device:
+            break
+        top = parent
+    drive, rest = os.path.splitdrive(top)
+    return drive if drive and not rest.strip('\\/') else top
+
+
 def _name_key(name: str) -> str:
     """Two names with one key may be one file on Windows or macOS."""
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
@@ -205,6 +293,7 @@ class _Destination:
     """What one destination folder holds now, plus the names this plan has already given out."""
 
     def __init__(self, path: str) -> None:
+        self.path = path
         self.folder_id = _folder_id(path)
         self._entries: list[os.DirEntry[str]] = []
         try:
@@ -215,6 +304,22 @@ class _Destination:
         self.taken = {_name_key(entry.name) for entry in self._entries}
         self._next: dict[str, int] = {}
         self._by_size: dict[int, list[str]] | None = None
+        self._drive: tuple[int, str] | None = None
+        self._drive_looked = False
+        self._drive_name: str | None = None
+
+    def other_drive(self, device: int) -> str | None:
+        """Where the drive of this folder starts, if it is not the drive with this device, so
+        moving a file here copies it. None for the same drive, and when that cannot be told
+        without looking through a link. Looked at once, by lstat, and named on first need."""
+        if not self._drive_looked:
+            self._drive_looked = True
+            self._drive = _drive_of(self.path)
+        if self._drive is None or self._drive[0] == device:
+            return None
+        if self._drive_name is None:
+            self._drive_name = _drive_name(self._drive[1], self._drive[0])
+        return self._drive_name
 
     def reserve(self, base: str) -> str:
         """Give out a free name. Case is ignored so the plan is the same on every platform."""
@@ -275,6 +380,7 @@ def build_plan(
     folder: str = "",
     folder_id: safety.EntryId | None = None,
     table: RuleTable | None = None,
+    content: ContentTypes | None = None,
 ) -> Plan:
     """Decide the fate of every file. Moves nothing.
 
@@ -288,7 +394,9 @@ def build_plan(
 
     table is the request's rule table, so the plan agrees with the leave-alone split made
     with it; without it one is built from config. categories is no longer needed, because the
-    table keeps the settings' order itself.
+    table keeps the settings' order itself. content is the request's ContentTypes, made with
+    table: with it, a file whose name gives no listed type is matched by its first bytes too.
+    Without it, only names decide and no file is read.
     """
     if folder_id is None and folder:
         folder_id = _entry_id(folder)
@@ -297,7 +405,8 @@ def build_plan(
     # look through that, so then none is made: every file becomes a row of skipped below.
     if not folder_replaced(folder, folder_id):
         check_destinations(config, folder)
-    rule_table = table or compile_rules(config)  # once per plan: each file is a few lookups
+    # One table per plan: each file is a few lookups, and a read only where its name says nothing.
+    match_file = content.match if content is not None else (table or compile_rules(config)).match
     items: list[PlanItem] = []
     skipped: list[PlanSkip] = []
     destinations: dict[str, _Destination] = {}
@@ -336,7 +445,7 @@ def build_plan(
         if os.path.basename(source).startswith(PART_PREFIX):
             skipped.append(PlanSkip(source, _SAYS['scratch_copy'], code='scratch_copy'))
             return
-        m = rule_table.match(fp)
+        m = match_file(fp)  # reads the first bytes only if the name gives no listed type
         destination, category = m.destination, m.category
         if destination is None:
             why = f"Category '{category}' has no destination folder"
@@ -391,6 +500,10 @@ def build_plan(
             size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != base,
             how=m.how, suffix=m.suffix, subfolder=m.subfolder,
             folder_renamed=m.folder_renamed, compound=two_part_type(fp, m),
+            detected_type=m.suffix if m.how == 'content' else None,
+            # The file's own lstat against the destination's: by device, which a move can
+            # rename within and must copy across.
+            cross_drive=dest.other_drive(st.st_dev),
         ))
 
     for fp in files:
@@ -577,9 +690,13 @@ def _log_entry(item: PlanItem, time: str, dry_run: bool) -> dict[str, Any]:
 
 
 def match_details(item: PlanItem) -> dict[str, Any]:
-    """How the rule table matched the item, as the plan sends it for its notes."""
+    """How the rule table matched the item, and whether its move crosses drives, as the plan
+    sends it for its notes. detected_kind is the plain words for detected_type: 'a PDF'."""
+    kind = sniff.describe(item.detected_type) if item.detected_type else None
     return {'how': item.how, 'suffix': item.suffix, 'subfolder': item.subfolder,
-            'folder_renamed': item.folder_renamed, 'compound': item.compound}
+            'folder_renamed': item.folder_renamed, 'compound': item.compound,
+            'detected_type': item.detected_type, 'detected_kind': kind,
+            'cross_drive': item.cross_drive}
 
 
 def build_preview(
@@ -589,9 +706,11 @@ def build_preview(
     dup_strategy: str = RENAME,
     folder: str = "",
     table: RuleTable | None = None,
+    content: ContentTypes | None = None,
 ) -> list[dict[str, Any]]:
     """The plan in the shape of the old preview. folder is the folder being sorted."""
-    plan = build_plan(files, config, categories, dup_strategy, folder=folder, table=table)
+    plan = build_plan(files, config, categories, dup_strategy, folder=folder, table=table,
+                      content=content)
     return [{
         'current_path': item.source,
         'destination_path': item.target,
@@ -612,13 +731,15 @@ def organize_files(
     folder: str = "",
     left_alone: Iterable[dict[str, str]] = (),
     table: RuleTable | None = None,
+    content: ContentTypes | None = None,
 ) -> dict[str, Any]:
     """Plan and, unless dry_run, carry out in one call. The UI does not use this: it approves a plan.
 
     folder is the folder being sorted. With journal_dir, raises OSError before the first move
     if the journal cannot be written.
     """
-    plan = build_plan(files, config, categories, dup_strategy, left_alone, folder, table=table)
+    plan = build_plan(files, config, categories, dup_strategy, left_alone, folder, table=table,
+                      content=content)
     if dry_run:
         return dry_run_result(plan)
     return execute_plan(plan, progress_callback, journal_dir, folder)

@@ -6,7 +6,7 @@ import os
 import stat
 import unicodedata
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +15,7 @@ from .config import ConfigDict
 
 if TYPE_CHECKING:
     # rules imports file_ext from here, so at run time it is imported inside the functions.
-    from .rules import RuleTable
+    from .rules import Match, RuleTable
 
 MAX_LEFT_ALONE_ITEMS = 200
 
@@ -221,18 +221,21 @@ def file_ext(path: str, known: Collection[str] = ()) -> str:
 
 def split_unknown(
     files: list[str], config: ConfigDict, table: RuleTable | None = None,
+    match: Callable[[str], Match] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Split into files whose type a category lists, and all others. A numbered copy of a
     listed type (app.log.1) and a packed tar count as listed, as the plan files them so.
 
-    table is the request's rule table; without it one is built from config.
+    table is the request's rule table; without it one is built from config. match is the
+    request's organizer.ContentTypes.match, when the plan may read files: then a file whose
+    first bytes show a listed type counts as listed too. Without it, only names decide.
     """
     from .rules import compile_rules  # rules imports this module
-    table = table or compile_rules(config)
+    find = match or (table or compile_rules(config)).match
     matched: list[str] = []
     unknown: list[str] = []
     for f in files:
-        (matched if table.match(f).listed else unknown).append(f)
+        (matched if find(f).listed else unknown).append(f)
     return matched, unknown
 
 
@@ -248,14 +251,17 @@ def scan_extensions(files: list[str], known: Collection[str] = ()) -> list[str]:
 
 def compute_scan_stats(
     files: list[str], config: ConfigDict, categories: list[str], table: RuleTable | None = None,
+    match: Callable[[str], Match] | None = None,
 ) -> dict[str, Any]:
     """Counts and sizes, by the category the run would use for each file.
 
     table is the request's rule table; without it one is built from config. categories is
-    no longer needed, because the table keeps the settings' order itself.
+    no longer needed, because the table keeps the settings' order itself. match is the
+    request's organizer.ContentTypes.match where the plan would read files too, so a file is
+    counted where the plan puts it; without it, only names decide.
     """
     from .rules import compile_rules  # rules imports this module
-    table = table or compile_rules(config)
+    find = match or (table or compile_rules(config)).match
 
     file_list = [(f, st) for f in files if (st := safety.file_stat(f)) is not None]
     total_count = len(file_list)
@@ -266,7 +272,7 @@ def compute_scan_stats(
     for f, st in file_list:
         size = st.st_size
         total_size += size
-        cat = table.match(f).category
+        cat = find(f).category
         if cat not in breakdown:
             breakdown[cat] = {'count': 0, 'size': 0}
         breakdown[cat]['count'] += 1
