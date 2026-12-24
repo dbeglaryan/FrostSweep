@@ -82,6 +82,7 @@ async function loadMain(isPackaged) {
     },
     BrowserWindow,
     dialog: {},
+    Menu: { buildFromTemplate: () => null, setApplicationMenu() {}, getApplicationMenu: () => null },
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
     nativeTheme: { themeSource: 'system', shouldUseDarkColors: false, on() {} },
     // Anything but showItemInFolder would be a call that is not a function, and fail the test

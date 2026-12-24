@@ -82,7 +82,7 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
   const title = phase === 'stopping' ? 'Stopping after the current file…' : phase === 'back' ? puttingBackTitle(job, files)
     : report ? report.title : question?.title;
   const text = running ? nowPuttingBack(job, phase === 'stopping') : report ? report.text : question?.text;
-  const newerRun = problem?.kind === 'newer-run';
+  const missingRun = problem?.kind === 'run-missing';
   const Icon = report?.all ? CircleCheck : Info;
   return (
     <dialog
@@ -109,8 +109,8 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
         {problem && (
           <div id={`${id}-problem`} className="notices"><Notice tone={problem.tone} title={problem.title} text={problem.text} /></div>
         )}
-        {/* A question about a run that is no longer the latest one has nothing left to say */}
-        {!newerRun && <p id={`${id}-text`}>{text}</p>}
+        {/* A question about a run that is no longer in the history has nothing left to say */}
+        {!missingRun && <p id={`${id}-text`}>{text}</p>}
         {running && <div className="overall"><Line name="Progress of putting back" value={doneShare(job)} label={doneLine(job, files ?? 0)} /></div>}
         {report && (notBack || report.kept) && (
           <div className="notices">
@@ -145,7 +145,7 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
           <>
             {looks && <p className="msg">{looks}</p>}
             <button data-first type="button" className="btn" onClick={p.onCancel}>Cancel</button>
-            {newerRun
+            {missingRun
               ? <button type="button" className="btn btn-main" onClick={p.onOpenHistory}>Open History</button>
               : <button type="button" className="btn btn-main" onClick={p.onPutBack}>Put back {countFiles(run.count)}</button>}
           </>

@@ -1,11 +1,11 @@
 import type {
-  Plan, OrganizeResult, OriginsReply, UndoResult, UndoRun,
+  HistoryFile, HistoryRun, RunRecord, Plan, OrganizeResult, OriginsReply, UndoResult, UndoRun,
   DuplicateReport, ConfigResponse, FilterParams,
 } from '../types';
 
 /**
  * A request that did not work. status is the HTTP status, or 0 when the file service could not be
- * reached at all. code is the engine's error code (E10 in section 12 of the design), or null from
+ * reached at all. code is the engine's error code, or null from
  * an older file service. writeCause is why a write failed, for the codes that say: 'no_space',
  * 'no_permission' or 'other'. message is the technical text: lib/errors.ts turns the error into
  * the words the page shows, and the text itself only goes to the console.
@@ -49,12 +49,17 @@ async function service(): Promise<{ url: string; token: string | null }> {
   return info;
 }
 
+type Options = Pick<RequestInit, 'method' | 'body' | 'signal'>;
+
+/** The file service says at once what it does, also while it works. One silent for this long hangs. */
+export const SILENT_MS = 10000;
+
 /**
  * Send one request. When the file service refuses the secret, it may have started again between
  * asking for the secret and sending it. It did nothing then, so the request goes once more if the
  * desktop app has another secret by now.
  */
-async function request<T>(path: string, opts?: Pick<RequestInit, 'method' | 'body'>): Promise<T> {
+async function request<T>(path: string, opts?: Options): Promise<T> {
   const used = await service();
   try {
     return await send<T>(used, path, opts);
@@ -67,7 +72,7 @@ async function request<T>(path: string, opts?: Pick<RequestInit, 'method' | 'bod
 }
 
 async function send<T>(
-  { url: base, token }: { url: string; token: string | null }, path: string, opts?: Pick<RequestInit, 'method' | 'body'>,
+  { url: base, token }: { url: string; token: string | null }, path: string, opts?: Options,
 ): Promise<T> {
   const url = `${base}${path}`;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -77,7 +82,11 @@ async function send<T>(
     // The file service never redirects. Following a redirect would send the secret along.
     res = await fetch(url, { ...opts, headers, redirect: 'error' });
   } catch (e) {
-    throw noAnswer(new ApiError(0, `No answer from ${url}: ${e instanceof Error ? e.message : String(e)}`));
+    const why = `No answer from ${url}: ${e instanceof Error ? e.message : String(e)}`;
+    // A new file service runs since: the request went with the old one, and nothing is wrong now
+    const now = token === null ? null : await window.electronAPI?.getApiInfo().catch(() => null);
+    if (now && now.token !== token) throw new ApiError(0, why, 'restarted');
+    throw noAnswer(new ApiError(0, why));
   }
   // Any reply, even a refusal, means the file service is running.
   answerListeners.forEach(listener => listener(true));
@@ -90,6 +99,12 @@ async function send<T>(
     throw new ApiError(res.status, detail, text(body.code), text(body.cause));
   }
   return res.json();
+}
+
+/** The version of the file service, or null when it says none. */
+export async function getServiceVersion(): Promise<string | null> {
+  const { version } = await request<{ version?: unknown }>('/api/health');
+  return typeof version === 'string' && version !== '' ? version : null;
 }
 
 export async function getConfig() {
@@ -112,8 +127,8 @@ export async function getRecentFolders() {
 }
 
 /**
- * What happens to a file whose name is taken in the folder it would go to. It is not a setting
- * (section 5.15 of the design): an exact copy of the file already there stays where it is, and a
+ * What happens to a file whose name is taken in the folder it would go to. It is not a setting:
+ * an exact copy of the file already there stays where it is, and a
  * different file moves and gets a number. The file service's other value, "Rename", would move the
  * copy as well.
  */
@@ -122,7 +137,7 @@ const NAME_TAKEN: 'Rename' | 'Skip duplicates' = 'Skip duplicates';
 /**
  * Ask for a plan. Nothing moves until runPlan is called with its id. Looking through a folder is
  * making its plan, so the page has no other way to look. move_unknown is always sent: files that
- * fit no rule stay where they are unless the person chose otherwise (E9).
+ * fit no rule stay where they are unless the person chose otherwise.
  */
 export async function makePlan(folder: string, recursive: boolean, filters: FilterParams, move_unknown: boolean) {
   return request<Plan>('/api/preview', {
@@ -162,7 +177,8 @@ export interface JobStatus {
 }
 
 export async function getJob() {
-  return request<JobStatus>('/api/job');
+  // No other request has a limit, as moving files or looking through a folder can take long
+  return request<JobStatus>('/api/job', { signal: AbortSignal.timeout(SILENT_MS) });
 }
 
 /**
@@ -177,8 +193,30 @@ export async function getUndoStatus() {
   return request<{ busy: boolean; run: UndoRun | null }>('/api/undo');
 }
 
-export async function undoOrganize(run_id: string) {
-  return request<UndoResult>('/api/undo', { method: 'POST', body: JSON.stringify({ run_id }) });
+/** Put back the files of this run, the latest or an older one, or only these items of it. */
+export async function undoOrganize(run_id: string, items?: number[]) {
+  return request<UndoResult>('/api/undo', { method: 'POST', body: JSON.stringify({ run_id, items }) });
+}
+
+/** Some of the runs, newest first. unreadable is how many records could not be read. */
+export async function getHistory(offset: number, limit: number) {
+  return request<{ runs: HistoryRun[]; total: number; unreadable: number }>(`/api/history?offset=${offset}&limit=${limit}`);
+}
+
+/** The moved files whose old or new name holds query. With more, there are more than total. */
+export async function findMoved(query: string, offset: number, limit: number) {
+  return request<{ files: HistoryFile[]; total: number; more: boolean }>(
+    `/api/history?query=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`);
+}
+
+/** One run, and the folders its files went to. */
+export async function getRun(run_id: string) {
+  return request<RunRecord>(`/api/history?run_id=${encodeURIComponent(run_id)}&limit=1`);
+}
+
+/** Forget every run. No file is touched. kept is how many records could not be cleared. */
+export async function clearHistory() {
+  return request<{ forgotten: number; kept: number }>('/api/history', { method: 'DELETE' });
 }
 
 export async function detectDuplicates(folder: string, recursive: boolean) {
@@ -188,9 +226,10 @@ export async function detectDuplicates(folder: string, recursive: boolean) {
   });
 }
 
-export async function exportLog(save_path: string) {
+/** Save the moves of a run, or without one, of the latest. */
+export async function exportLog(save_path: string, run_id?: string) {
   return request<{ saved: string }>('/api/export-log', {
     method: 'POST',
-    body: JSON.stringify({ save_path }),
+    body: JSON.stringify({ save_path, run_id }),
   });
 }

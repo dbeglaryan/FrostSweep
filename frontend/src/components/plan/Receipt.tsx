@@ -4,9 +4,10 @@ import { showLabel } from '../../lib/copies';
 import { describeNotDone, notMovedProblem } from '../../lib/errors';
 import { countFiles, joinAnd } from '../../lib/format';
 import { categoryLabel, type MoveGroup } from '../../lib/plan';
-import { apartNotice, putBackLine, receiptText, receiptTitle, stayedLine, type Receipt as ReceiptData } from '../../lib/run';
+import { apartNotice, filesIn, putBackLine, receiptText, receiptTitle, stayedLine, type Receipt as ReceiptData } from '../../lib/run';
 import { keyShortcut } from '../../lib/shell';
 import { destinationText } from '../../lib/summary';
+import type { FolderCount } from '../../types';
 import Notice from '../Notice';
 import PathButton, { type PathActions } from '../PathButton';
 import type { Saved } from '../PlanDialog';
@@ -34,7 +35,7 @@ export default function Receipt({ id, receipt: r, saved, canUndo, putBack, mac, 
   const ok = !r.stopped && r.moved !== 0;
   const Icon = ok ? CircleCheck : Info;
   const one = r.missed.length === 1 ? r.missed[0] : null;
-  const row = (g: MoveGroup) => {
+  const row = (g: MoveGroup | FolderCount) => {
     const RuleIcon = ruleIcon(g.categories[0]);
     const where = destinationText(r.folder, g.folder);
     const open = paths.onOpenFolder;
@@ -43,7 +44,7 @@ export default function Receipt({ id, receipt: r, saved, canUndo, putBack, mac, 
         <RuleIcon size={16} aria-hidden="true" />
         <span className="name">{joinAnd(g.categories.map(categoryLabel))}</span>
         <span className="dest">{where}</span>
-        <span className="cnt">{countFiles(g.items.length)}</span>
+        <span className="cnt">{countFiles(filesIn(g))}</span>
         <PathButton label={open ? 'Open folder' : 'Copy path'} name={where} act={() => (open ?? paths.onCopyPath)(g.folder)} />
         <Line value={1} />
       </li>

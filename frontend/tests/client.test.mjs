@@ -1,7 +1,8 @@
 // How the page calls the file service: where, with which secret, and what it sends for the job.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, cancelJob, getConfig, getJob, onAnswer, runPlan } from '../src/api/client.ts';
+import { ApiError, cancelJob, getConfig, getJob, onAnswer, runPlan, SILENT_MS } from '../src/api/client.ts';
+import { planStopped } from '../src/lib/errors.ts';
 
 const realFetch = globalThis.fetch;
 let calls;
@@ -70,6 +71,45 @@ test('the secret is in no error', async () => {
   window.electronAPI = { getApiInfo: async () => ({ url: 'http://127.0.0.1:4001', token: 'hush' }) };
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   await assert.rejects(getConfig(), err => err.status === 0 && !JSON.stringify([err.message, err]).includes('hush'));
+});
+
+test('a file service that hangs counts as not running, by the one request that is always answered at once', async () => {
+  const real = AbortSignal.timeout;
+  const answers = [];
+  const stop = onAnswer(answered => answers.push(answered));
+  AbortSignal.timeout = ms => { assert.equal(ms, SILENT_MS); return real.call(AbortSignal, 20); };
+  globalThis.fetch = (url, opts) => {
+    calls.push(opts);
+    return new Promise((_, reject) => { opts.signal?.addEventListener('abort', () => reject(opts.signal.reason)); });
+  };
+  try {
+    const keepsNodeRunning = setTimeout(() => {}, 2000);
+    await assert.rejects(getJob(), err => err instanceof ApiError && err.status === 0);
+    clearTimeout(keepsNodeRunning);
+    assert.deepEqual(answers, [false]);
+    // Moving files can take hours, so its request is never given up
+    void runPlan('p1');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(calls.at(-1).signal, undefined);
+    assert.deepEqual(answers, [false]);
+  } finally {
+    stop();
+    AbortSignal.timeout = real;
+  }
+});
+
+test('a request that went down with the old file service says so, and does not call the new one down', async () => {
+  let token = 'old';
+  window.electronAPI = { getApiInfo: async () => ({ url: 'http://127.0.0.1:1', token }) };
+  const answers = [];
+  const stop = onAnswer(answered => answers.push(answered));
+  globalThis.fetch = async () => { token = 'new'; throw new TypeError('Failed to fetch'); };
+  await assert.rejects(getConfig(), err => err.status === 0 && err.code === 'restarted' && planStopped(err));
+  assert.deepEqual(answers, []);
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(getConfig(), err => err.status === 0 && err.code === null && !planStopped(err));
+  assert.deepEqual(answers, [false]);
+  stop();
 });
 
 test('the job is read, and Stop names the job it means', async () => {

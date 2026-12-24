@@ -6,15 +6,20 @@ FrostSweep moves files. Try it on a copy of a folder first.
 The pane on the left opens the views:
 
 - **Tidy**, where you choose a folder, look through it and move its files. The window opens here.
-- **History**, the latest run that can be undone: when it was, from which folder, and how many
-  files moved, with **Undo all…**.
+- **History**, every run, and **Where did it go?**, which finds a file that moved.
 - **Duplicates**, which finds exact copies in the folder chosen in Tidy.
 - **Rules**, where you add, change and delete rules.
-- **Settings**, at the bottom of the pane, with **Appearance**.
+- **Settings**, at the bottom of the pane: the appearance, the history, the keyboard shortcuts and help.
 
 In a window narrower than about 700 pixels, or when you zoom in, the pane becomes a row of tabs at
 the top, and **Settings** moves beside the name. The window can be made as small as 400 × 500. Its
-menu bar is hidden: press Alt to show it.
+menu bar is hidden: press Alt or F10 to show it. It has **Choose folder…**, **Look through again**,
+**Open settings folder** and **Exit** under File, typing under Edit, the zoom and full screen under
+View, and the keyboard shortcuts, **About FrostSweep**, **Source code** and **Report a problem** under
+Help. What cannot be used right now is grey. On a Mac it is the menu bar of the system.
+
+**Where did it go?** at the top of the pane finds a file that moved: type part of its name and press
+Enter. In a narrow window, the magnifying glass beside the name opens the same field in History.
 
 The strip at the bottom of the window says "Nothing moves until you approve a plan. Every run can be
 undone, even after a restart." In Duplicates, Rules and Settings it names the last run instead, for
@@ -37,12 +42,15 @@ On a Mac, use Cmd instead of Ctrl.
 | Ctrl+O | Choose a folder |
 | F5 | Look through the folder again, on Tidy |
 | Ctrl+Enter | Review the plan, on Tidy. It only opens the plan: **Move** is still a button |
-| Ctrl+F | Find a file, in the plan. Escape empties the field, and a second Escape closes the plan |
+| Ctrl+F | Go to **Where did it go?** In the plan, find a file. Escape empties the field, and a second Escape closes the plan |
 | Enter, Space | Open or close a group of the plan |
 | Up, Down, Home, End | Move through the choices of the **Change folder** menu. Escape closes it |
 | Ctrl+S | Save rules, in Rules. In the receipt, save the receipt |
 | Escape | Close the plan or the receipt. While files move, it goes to **Stop** |
+| F1 | Show the keyboard shortcuts |
 | F6, Shift+F6 | Move between the pane, the page and the strip |
+| Alt or F10 | Show the menu bar, on Windows and Linux |
+| Ctrl+Z | Take back typing. It never undoes a run |
 
 No key moves or puts back files on its own. Opening a view puts the focus on its heading, so a
 screen reader reads the new page, and Tab goes on from there.
@@ -433,9 +441,9 @@ These rules do not cover everything:
 ## 5) Undo
 **Undo all…** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
 was and what it moved, for example "Last run: today at 14:02" and "Moved 12 files out of Downloads into 3
-folders." **See what moved** on that card opens the receipt again. After a restart FrostSweep has no list
-to show, so the card has **Save receipt…** instead. **History** (Ctrl+2), the receipt and the strip at the
-bottom of **Duplicates**, **Rules** and **Settings** have **Undo all…** too. It works after FrostSweep is
+folders." **See what moved** on that card opens the receipt again, also after a restart. **History**
+(Ctrl+2) has **Undo all…** for every run that can be undone, not only the latest (see
+[History](#history)). The receipt and the strip at the bottom of **Duplicates**, **Rules** and **Settings** have **Undo all…** too. It works after FrostSweep is
 closed and opened again, and while a folder is being looked through.
 
 1. It asks first, for example "Put 12 files back?" **Put back 12 files** starts it, and **Cancel** changes
@@ -475,14 +483,46 @@ after 121 files", and how many did not move.
 - The last line says how many files stayed, as the plan said.
 - **Undo all…** asks once, then puts the files of this run back.
 - **Save receipt…** (Ctrl+S) saves the moves of the run as a CSV file. It offers a name such as
-  `FrostSweep receipt 2026-12-24 14-02.csv`. After a restart, the card of the last run on **Tidy** has
-  the same button.
+  `FrostSweep receipt 2026-12-24 14-02.csv`.
 
 **Done** closes the receipt. **Tidy** then says, for example, "Downloads was tidied today at 14:02." and the
 focus goes to the card that names the run, with **Undo all…**. **Look through again** looks for anything new.
 
-If the page was loaded again while files moved, the receipt has the number of files that moved but cannot
-list them. **Save receipt…** still does.
+**See what moved** on that card, and **Receipt** in **History**, open it again later. After a restart it comes
+from the record of the run: when it was, where the files went and how many did not move, without the reasons.
+
+If the page was loaded again while files moved, the receipt first has the number of files only. **Receipt** in
+**History** lists the folders.
+
+## History
+**History** (Ctrl+2) keeps every run on this computer, up to the last 500, so you can find a file or put
+files back at any time.
+
+**Where did it go?** (Ctrl+F) takes any part of a file's old name, in capital or small letters. Its new name
+works too, when the old one was taken. The list says where each file is now, where it was, and when it moved:
+
+- **Show in folder** opens the folder with the file selected. In a browser, **Copy path** copies its path.
+- **Put back** moves that one file back. It asks nothing, because it is safe: a newer file with the old name
+  is kept, and the one put back is called `name (restored).ext`.
+- A file that is back says so. One that you moved or deleted yourself says that it is no longer there, because
+  FrostSweep knows only what it moved itself.
+
+**Runs** lists every run with its folder, how many files moved and how many stayed, and what can be done:
+
+- **Can be undone** comes with **Undo all…**, which asks first, as for the latest run.
+- **Partly put back** says how many files are back, and **Put back the rest…** goes on with the others.
+- **Put back** says when.
+- **Receipt** shows where the files of that run went, and saves the list with **Save receipt…**.
+
+You can undo runs in any order. When a later run moved a file on, FrostSweep follows it to where it is now and
+puts it back from there. Sometimes nothing proves that it is the same file, for example because you edited it in
+between. Then it stays, and FrostSweep names the later run: undo that one first, then this one. Files kept
+together go back together or stay together.
+
+**Clear history…** in **Settings** forgets every run (see [Settings](#settings)).
+
+A record that cannot be read, for example after a disk problem, is left as it is, and History says how many
+there are.
 
 ## Duplicates
 Open **Duplicates** (Ctrl+3) and click **Look for copies** to list exact copies: files with the same
@@ -512,14 +552,22 @@ longer be true.
 
 ## When something goes wrong
 A notice at the top of the page says what happened and what to do, with at most one button, such
-as **Choose another folder…**, **Review a new plan** or **Try again**. For example, when the file
-service that moves the files is not running, it says "FrostSweep's file service is not running.
-Your files are safe." The notice goes by the kind of problem the file service reports, not by its
+as **Choose another folder…**, **Review a new plan** or **Try again**. The notice goes by the kind of problem the file service reports, not by its
 wording, so a file chosen instead of a folder says, for example, `C:\Users\you\notes.txt is not a
-folder.`, and a full disk asks you to free some space there. The technical details go to the
-developer console, not to the window. If the
-window itself fails, it shows "Something went wrong in this window" with **Reload window** and
-**Copy details**, which copies those details for a problem report.
+folder.`, and a full disk asks you to free some space there. The technical details are not shown:
+they go to the console, which you see when you run FrostSweep from the source.
+
+A separate part of FrostSweep, the file service, moves the files. If it stops, the desktop app asks
+whether to restart it or quit. No file is lost: the files that did not move yet stay where they are, and
+those that did can be put back from **History**. While it is not running, or no longer answers, every
+view says "FrostSweep's file service is not running." with **Restart file service**. After the restart
+the page goes on where it was: rules you changed and did not save are still there, and a new plan is made.
+A file service that no longer answers, but may still be moving files, is never ended for this. The
+notice then says so, and what to do.
+
+If the window itself fails, it shows "Something went wrong in this window" with **Reload window** and
+**Copy details**, which copies what went wrong for a problem report. It leaves out where FrostSweep is
+installed, as that can hold your name.
 
 ## Numbers and dates
 Sizes count in steps of 1,024 and show one decimal below 10, such as 4.2 MB and 18 MB. Counts use
@@ -527,7 +575,24 @@ the digit grouping of your system, such as 1,204 files. A time is "today at 14:0
 09:15" or "18 Dec 2026, 09:15", in the 12 or 24-hour clock of your system's language.
 
 ## Settings
-Settings are kept in `frostsweep_config.json`. See "Where settings are stored" in the README.
+**Settings** (Ctrl+,) has:
+
+- **Appearance**: see below.
+- **History**: how many runs are kept, and **Clear history…**. It asks first. Afterwards you can no
+  longer put the files of those runs back or find where they went. Your files stay where they are. A
+  record FrostSweep could not finish checking, for example because its drive is not connected, is kept,
+  and the page says so.
+- **Keyboard shortcuts**: the list of keys (F1).
+- **Settings folder**: opens the folder with your rules and the history.
+- **Report a problem**: opens the project's list of problems in your browser. FrostSweep itself sends nothing.
+- **About FrostSweep**: the version of the app and of its file service, which must be the same. If they
+  are not, Tidy says so too, and reinstalling FrostSweep fixes it. **Copy details** copies the two
+  versions and the name of your system, and nothing else, for a problem report.
+
+In a browser, **Settings folder**, **Report a problem** and **Source code** are missing, because only the
+desktop app can open them.
+
+The rules are kept in `frostsweep_config.json`. See "Where settings are stored" in the README.
 The file holds the whole list of rules. A file you edit by hand is used as it is, so rules it does
 not list are not added back. FrostSweep writes the file when it first starts, so it always starts
 again with the same rules.

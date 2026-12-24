@@ -102,6 +102,7 @@ function loadMain({ saved, systemDark = false } = {}) {
     },
     BrowserWindow,
     dialog: {},
+    Menu: { buildFromTemplate: () => null, setApplicationMenu() {}, getApplicationMenu: () => null },
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
     nativeTheme,
   };

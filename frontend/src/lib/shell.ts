@@ -1,5 +1,5 @@
 // The shell of the window: the views, the bottom strip, the window title and the keys that work in
-// every view (sections 4.2 to 4.5 and 8.1 of the design). It has no React and no DOM, and its
+// every view. It has no React and no DOM, and its
 // runtime imports name the .ts file, so the unit tests can load it in Node.
 import type { UndoRun } from '../types';
 import { baseName } from './errors.ts';
@@ -16,11 +16,14 @@ export const VIEWS: readonly { id: View; label: string; key: string }[] = [
   { id: 'settings', label: 'Settings', key: ',' },
 ];
 
+/** The id of "Where did it go?" in the nav pane, which Ctrl+F puts the focus in. */
+export const NAV_FIELD = 'nav-find';
+
 export function viewLabel(view: View): string {
   return VIEWS.find(v => v.id === view)?.label ?? 'Tidy';
 }
 
-/** The words for the computer the app runs on (section 7.4). */
+/** The words for the computer the app runs on. */
 export function thisComputer(platform: string): string {
   if (platform === 'win32') return 'this PC';
   if (platform === 'darwin') return 'this Mac';
@@ -43,10 +46,10 @@ export type Busy =
   // file: the one it has come to, once the file service has said so. total can be fewer than count.
   | { doing: 'move' | 'undo'; count: number | null; file?: number; total?: number }
   | { doing: 'done' | 'stopped'; count: number | null }  // the receipt is open
-  | { doing: 'save-rules' };
+  | { doing: 'save-rules' | 'clear-history' };
 
 /**
- * The window title, which is also the name of the taskbar button (section 4.5). Moving, putting
+ * The window title, which is also the name of the taskbar button. Moving, putting
  * back and looking through come first, so the taskbar says what FrostSweep is doing even while
  * another view is open.
  */
@@ -76,7 +79,7 @@ export interface Strip {
 }
 
 /**
- * The bottom strip of section 4.4. Tidy and History show the promise even after a run, because
+ * The bottom strip. Tidy and History show the promise even after a run, because
  * Tidy has its own way to undo and History lists the run, so neither repeats "Undo all…". `moved` is
  * how many files the run moved, or null when only the files that can still go back are known.
  */
@@ -125,7 +128,7 @@ export interface StatusState {
 }
 
 /**
- * The status line (sections 8.2 and 9). `spoken` is the text of the one polite status region, which
+ * The status line. `spoken` is the text of the one polite status region, which
  * reads every result, also one that arrives while the person is in another view. `visible` is the
  * same words on screen, in the view whose action wrote them only. The words of a notice are not
  * shown twice, not even once the notice is gone, and those of an error are left to the alert. A
@@ -148,12 +151,12 @@ export function statusFor({ view, last, noticeLine, connecting }: StatusState): 
 }
 
 /** What a key does in every view. The page decides when each one has something to do. */
-export type Shortcut = View | 'choose-folder' | 'look-again' | 'review' | 'save' | 'next-region' | 'previous-region';
+export type Shortcut = View | 'choose-folder' | 'look-again' | 'find' | 'review' | 'save' | 'next-region' | 'previous-region' | 'shortcuts';
 
 export type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
 
 /**
- * The shortcut of section 8.1 a key press asks for, or null. Ctrl is Cmd on a Mac. Digits are read
+ * The shortcut a key press asks for, or null. Ctrl is Cmd on a Mac. Digits are read
  * from the key's place, so Ctrl+1 works on keyboards that need Shift for digits; letters from the
  * key's label, so Ctrl+O works on any Latin layout.
  */
@@ -162,6 +165,7 @@ export function shortcutOf(press: KeyPress, mac: boolean): Shortcut | null {
   const command = mac ? press.metaKey && !press.ctrlKey : press.ctrlKey && !press.metaKey;
   if (!command) {
     if (press.ctrlKey || press.metaKey) return null;
+    if (press.key === 'F1' && !press.shiftKey) return 'shortcuts';
     if (press.key === 'F5' && !press.shiftKey) return 'look-again';
     if (press.key === 'F6') return press.shiftKey ? 'previous-region' : 'next-region';
     return null;
@@ -173,6 +177,7 @@ export function shortcutOf(press: KeyPress, mac: boolean): Shortcut | null {
   if (press.key === 'Enter') return 'review';
   const letter = /^[a-z]$/i.test(press.key) ? press.key.toLowerCase() : /^Key([A-Z])$/.exec(press.code)?.[1].toLowerCase();
   if (letter === 'o') return 'choose-folder';
+  if (letter === 'f') return 'find';
   if (letter === 's') return 'save';
   return null;
 }
@@ -188,15 +193,17 @@ export interface KeyState {
 
 /**
  * What a key may start. Moving and putting back files are not here: they always need a button,
- * and the most a key does is open the plan, which still needs Move (section 8.1).
+ * and the most a key does is open the plan, which still needs Move.
  */
 export interface KeyActions {
   chooseView: (view: View) => void;
   chooseFolder: () => void;
   lookAgain: () => void;
+  find: () => void;  // to the field "Where did it go?"
   review: () => void;
   save: () => void;
   focusRegion: (back: boolean) => void;
+  showShortcuts: () => void;
 }
 
 /**
@@ -209,11 +216,43 @@ export function shortcutActions(state: KeyState, actions: KeyActions): Partial<R
     ...Object.fromEntries(VIEWS.map(v => [v.id, () => actions.chooseView(v.id)])),
     'choose-folder': state.locked ? undefined : actions.chooseFolder,
     'look-again': onTidy && state.folder.trim() ? actions.lookAgain : undefined,
+    find: state.locked ? undefined : actions.find,
     review: onTidy && state.canReview ? actions.review : undefined,
     save: state.view === 'rules' && !state.locked && state.ready ? actions.save : undefined,
     'next-region': () => actions.focusRegion(false),
     'previous-region': () => actions.focusRegion(true),
+    shortcuts: actions.showShortcuts,
   };
+}
+
+/** What the items of the menu bar do: those a key does too, and About. */
+export type MenuActions = Partial<Record<string, () => void>>;
+
+/** The items the page can do now, from what the keys do now. None while a dialog is open, which has its own keys. */
+export function menuActions(keys: Partial<Record<Shortcut, () => void>>, about: () => void, covered: boolean): MenuActions {
+  if (covered) return {};
+  return Object.fromEntries(Object.entries({
+    'choose-folder': keys['choose-folder'], 'look-again': keys['look-again'], shortcuts: keys.shortcuts, about,
+  }).filter(([, run]) => run !== undefined));
+}
+
+/** Every key and what it does, for the Keyboard shortcuts dialog. menuBar: the window has one of its own. */
+export function shortcutRows(mac: boolean, menuBar: boolean): { keys: string; does: string }[] {
+  const key = (k: string) => keyLabel(k, mac);
+  return [
+    { keys: key('O'), does: 'Choose a folder' },
+    { keys: 'F5', does: 'Look through the folder again' },
+    { keys: key('Enter'), does: 'Review the plan. It never moves files' },
+    { keys: key('F'), does: 'Where did it go? In the plan: find a file in this plan' },
+    { keys: `${key('1')} to ${key('4')}`, does: VIEWS.slice(0, 4).map(v => v.label).join(', ') },
+    { keys: key(','), does: 'Settings' },
+    { keys: key('S'), does: 'Save rules, or save the receipt' },
+    { keys: 'Esc', does: 'Close a dialog or menu. While files move, it points to Stop' },
+    { keys: 'F1', does: 'Keyboard shortcuts' },
+    { keys: 'F6', does: 'Move between the nav pane, the page and the bottom strip' },
+    ...(menuBar && !mac ? [{ keys: 'Alt or F10', does: 'Show the menu bar' }] : []),
+    { keys: key('Z'), does: 'Undo typing only. Undoing a run always needs a button' },
+  ];
 }
 
 /**

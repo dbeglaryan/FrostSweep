@@ -1,6 +1,6 @@
 import { Component, type ReactNode, type ErrorInfo } from 'react';
 import { Copy, OctagonAlert, RefreshCw } from 'lucide-react';
-import { WINDOW_PROBLEM } from '../lib/errors';
+import { WINDOW_PROBLEM, windowErrorDetails } from '../lib/errors';
 
 interface Props {
   children: ReactNode;
@@ -13,7 +13,7 @@ interface State {
 }
 
 /**
- * Replaces the page when it fails (section 5.17 of the design). The technical text is never shown:
+ * Replaces the whole page when any part of it fails, so the window is never empty. The technical text is never shown:
  * it goes to the console, and Copy details puts it on the clipboard for a problem report.
  */
 export default class ErrorBoundary extends Component<Props, State> {
@@ -33,14 +33,11 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   copyDetails = async () => {
     const { error, stack } = this.state;
-    const details = [
-      'FrostSweep window error', `${error?.name}: ${error?.message}`, error?.stack ?? '', stack, navigator.userAgent,
-    ].filter(Boolean).join('\n');
     try {
-      await navigator.clipboard.writeText(details);
+      await navigator.clipboard.writeText(windowErrorDetails(error, stack, navigator.userAgent));
       this.setState({ copied: 'The details are copied.' });
     } catch {
-      this.setState({ copied: 'The details could not be copied. They are in the developer console.' });
+      this.setState({ copied: 'The details could not be copied. Try again.' });
     }
   };
 

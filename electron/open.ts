@@ -3,7 +3,7 @@ import * as path from 'path';
 import { isInside } from './folders';
 import { localPath, lookAlong } from './show';
 
-// "Open folder" in the receipt: opens a folder that the last run moved files into. The path comes from
+// "Open folder" in the receipt: opens a folder that a run moved files into. The path comes from
 // the page, so it is checked here, without trusting the page. The backend says which folders the
 // rules send files to, and a run moves files nowhere else.
 
@@ -17,7 +17,7 @@ const NOT_A_LIST: Record<string, RegExp> = { darwin: /\.[a-z][a-z0-9]*$/i, win32
 /**
  * Passes the folder to `open` if it is a plain folder on this computer, named in full, with no link on
  * the way, and it is the folder of a rule or inside one. `ruleFolders` asks for those of the settings,
- * and gives none when there is no run whose files can be put back.
+ * and gives none when there is no run in the history.
  */
 export async function openFolder(
   value: unknown, platform: string, ruleFolders: () => Promise<unknown[]>, open: (folder: string) => Promise<string>,

@@ -1,8 +1,11 @@
-import { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
+import * as os from 'os';
 import * as path from 'path';
 import { knownFolders } from './folders';
+import { linkAddress } from './links';
+import { isMenuCommand, MENU_COMMANDS, menuTemplate } from './menu';
 import { DEV_URL, UI_URL, isAppPage } from './page';
-import { callBackend, getApiInfo, startPython, stopPython, type ApiInfo } from './python';
+import { callBackend, getApiInfo, restartPython, startPython, stopPython, type ApiInfo } from './python';
 import { openFolder } from './open';
 import { showInFolder } from './show';
 import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
@@ -86,13 +89,13 @@ ipcMain.handle('shell:showInFolder', (event, file: unknown) => {
   return showInFolder(file, process.platform, found => shell.showItemInFolder(found));
 });
 
-// The folders that the rules send files to, as the backend has them, while there is a run it can undo.
+// The folders that the rules send files to, as the backend has them, once there is a run in the history.
 async function ruleFolders(): Promise<unknown[]> {
   const api = getApiInfo();
   if (api === null) return [];
   const read = async <T>(route: string) => (await callBackend(api, route)).json() as Promise<T>;
-  const { run } = await read<{ run?: unknown }>('/api/undo');
-  if (!run) return [];
+  const { runs } = await read<{ runs?: unknown[] }>('/api/history?limit=1');
+  if (!runs?.length) return [];
   const { config, categories } = await read<{ config: Record<string, unknown>; categories: string[] }>('/api/config');
   return categories.map(name => config[`${name}_location`]);
 }
@@ -106,6 +109,8 @@ ipcMain.handle('shell:openFolder', (event, folder: unknown) => {
 // How far files are, on the taskbar button. When they are done while the window is in the background,
 // the button flashes, until the person comes back.
 let barShown = false;
+// The secret of the backend that moved files when it was last heard, until it says that it is done.
+let movedBy: string | null = null;
 ipcMain.handle('window:progress', (event, fraction: unknown) => {
   if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
   if (fraction !== null && !(typeof fraction === 'number' && fraction >= 0 && fraction <= 1)) {
@@ -115,11 +120,17 @@ ipcMain.handle('window:progress', (event, fraction: unknown) => {
   if (!win || win.isDestroyed()) return;
   if (fraction !== null) {
     barShown = true;
+    movedBy = getApiInfo()?.token ?? null;
     win.setProgressBar(fraction);
     return;
   }
   if (!barShown) return;
   barShown = false;
+  // The page gives up on a backend that does not answer, so only the backend itself can say this
+  const api = getApiInfo();
+  if (api !== null && movedBy === api.token) {
+    movingJob(api).then(job => { if (job === null && movedBy === api.token) movedBy = null; }, () => {});
+  }
   win.setProgressBar(-1); // takes the bar away
   if (!win.isFocused()) {
     win.flashFrame(true);
@@ -127,27 +138,126 @@ ipcMain.handle('window:progress', (event, fraction: unknown) => {
   }
 });
 
-function failAndQuit(title: string, err: unknown, hint = '') {
+// The version and the system, for About. Nothing here says who or where the person is.
+ipcMain.handle('app:info', (event, ...args: unknown[]) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  if (args.length > 0) throw new Error('app:info takes no arguments.');
+  const system = process.platform === 'win32' ? `${os.version()} ${os.release()}`
+    : process.platform === 'darwin' ? `macOS ${process.getSystemVersion()}` : `${os.type()} ${os.release()}`;
+  return { version: app.getVersion(), system: `${system} (${process.arch})` };
+});
+
+async function openLink(name: unknown): Promise<boolean> {
+  const address = linkAddress(name);
+  if (address === null) return false;
+  try {
+    await shell.openExternal(address);
+    return true;
+  } catch (err) {
+    console.error(`FrostSweep: could not open the browser. ${err instanceof Error ? err.message : err}`);
+    return false;
+  }
+}
+
+// Opens one of the two pages of the project, by its name. The page never gives an address.
+ipcMain.handle('shell:openLink', (event, name: unknown) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  if (name !== 'source' && name !== 'problems') throw new Error('There is no link with this name.');
+  return openLink(name);
+});
+
+// The folder with the rules and the history. With a slash at the end it can only be a folder.
+const openSettingsFolder = async () => await shell.openPath(path.join(app.getPath('userData'), path.sep)) === '';
+
+ipcMain.handle('shell:openSettingsFolder', (event, ...args: unknown[]) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  if (args.length > 0) throw new Error('shell:openSettingsFolder takes no arguments.');
+  return openSettingsFolder();
+});
+
+function enableMenu(commands: readonly unknown[]) {
+  const menu = Menu.getApplicationMenu();
+  for (const id of MENU_COMMANDS) {
+    const item = menu?.getMenuItemById(id);
+    if (item) item.enabled = commands.includes(id);
+  }
+}
+
+// The page says which items it can do something with now, such as none while files move.
+ipcMain.handle('menu:enable', (event, commands: unknown) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  if (!Array.isArray(commands) || !commands.every(isMenuCommand)) throw new Error('These are not items of the menu.');
+  enableMenu(commands);
+});
+
+/** What came of asking for a new file service. 'running': it answers after all. 'moving': files may be on their way. */
+type Restarted = 'restarted' | 'running' | 'moving' | 'failed';
+
+let restarting: Promise<Restarted> | null = null;
+
+/** Start the file service again, but only once it has stopped, or no longer answers and moves no files. */
+function restartService(): Promise<Restarted> {
+  restarting ??= restart().finally(() => { restarting = null; });
+  return restarting;
+}
+
+async function restart(): Promise<Restarted> {
+  const api = getApiInfo();
+  if (api !== null) {
+    // One answer that is late says nothing: a busy computer or a drive that wakes up takes a while
+    for (let i = 0; i < 3; i += 1) {
+      try {
+        movedBy = await movingJob(api) === null ? null : api.token;
+        return 'running';
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+    }
+    // Still in memory and silent. It may be in the middle of a file, on a drive that hangs.
+    if (getApiInfo()?.token === api.token && movedBy === api.token) return 'moving';
+  }
+  try {
+    await restartPython(onBackendCrash);
+    return 'restarted';
+  } catch (err) {
+    console.error(`FrostSweep: the backend did not start again. ${err instanceof Error ? err.message : err}`);
+    return 'failed';
+  }
+}
+
+ipcMain.handle('service:restart', (event, ...args: unknown[]) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  if (args.length > 0) throw new Error('service:restart takes no arguments.');
+  return restartService();
+});
+
+/** The technical reason goes to the console, and in development into the message too. */
+function failAndQuit(message: string, err: unknown, hint: string) {
   const reason = err instanceof Error ? err.message : String(err);
-  console.error(`FrostSweep: ${title}. ${reason}`);
-  dialog.showErrorBox(`FrostSweep: ${title}`, hint ? `${reason}\n\n${hint}` : reason);
+  console.error(`FrostSweep: ${message} ${reason}`);
+  dialog.showErrorBox('FrostSweep could not start', [message, ...(app.isPackaged ? [] : [reason]), hint].filter(Boolean).join('\n\n'));
   app.quit();
 }
 
+const NO_SERVICE = 'FrostSweep could not start its file service.';
+
 function backendHint(): string {
   return app.isPackaged
-    ? 'Reinstall FrostSweep. If this continues, check that your antivirus did not remove the backend.'
+    ? 'Reinstall FrostSweep. If this continues, check that your antivirus did not remove a part of it.'
     : 'Check that Python 3.10+ and backend/requirements.txt are installed. Set FROSTSWEEP_PYTHON to use a specific interpreter.';
 }
 
 async function onBackendCrash(detail: string) {
+  console.error(`FrostSweep: the backend stopped. ${detail}`);
   if (!mainWindow) return;
+  // The page may be waiting for nothing, and would find out only with its next request
+  mainWindow.webContents.send('service:stopped');
   const { response } = await dialog.showMessageBox(mainWindow, {
     type: 'error',
     title: 'FrostSweep',
-    message: 'The FrostSweep backend stopped unexpectedly.',
-    detail: `${detail}\n\nIf files were being moved, check the folder before you run it again.\n\nRestarting loads the page again. Unsaved settings are lost. Undo still works.`,
-    buttons: ['Restart backend', 'Quit'],
+    message: "FrostSweep's file service stopped.",
+    detail: 'Your files are safe. If files were moving, the rest stay where they are, and you can put the moved ones back from History.',
+    buttons: ['Restart file service', 'Quit'],
     defaultId: 0,
     cancelId: 1,
     noLink: true,
@@ -156,17 +266,12 @@ async function onBackendCrash(detail: string) {
     app.quit();
     return;
   }
-  const win = mainWindow;
-  if (!win) return;
-  try {
-    await startPython(onBackendCrash);
-  } catch (err) {
-    if (!win.isDestroyed()) failAndQuit('backend failed', err, backendHint());
-    return;
+  if (!mainWindow) return;
+  // The page asks for the new address and secret by itself, reads its rules if it had none yet, and
+  // makes its plan again. So it is not loaded again, which would drop changes that are not saved.
+  if (await restartService() === 'failed' && mainWindow) {
+    failAndQuit(NO_SERVICE, 'The backend did not start again.', backendHint());
   }
-  // Load the page again: if the backend died before the page read its settings, the list is
-  // empty, and saving it would delete every other category.
-  if (!win.isDestroyed()) await showUi(win);
 }
 
 async function loadUi(win: BrowserWindow) {
@@ -188,7 +293,7 @@ async function showUi(win: BrowserWindow) {
   try {
     await loadUi(win);
   } catch (err) {
-    if (!win.isDestroyed()) failAndQuit('UI failed', err);
+    if (!win.isDestroyed()) failAndQuit('FrostSweep could not open its window.', err, app.isPackaged ? 'Reinstall FrostSweep.' : '');
   }
 }
 
@@ -242,7 +347,7 @@ async function createWindow() {
   const win = new BrowserWindow({
     width: 1100,
     height: 800,
-    // The page has a layout for a narrow window down to this size (section 10 of the design)
+    // The page has a layout for a narrow window down to this size
     minWidth: 400,
     minHeight: 500,
     // Hidden until Alt is pressed, so the page has the room
@@ -254,9 +359,14 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
     },
   });
   mainWindow = win;
+  // A page that loads says anew what it can do
+  win.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) enableMenu([]);
+  });
   // The window shows the app's page and nothing else: no link, dropped file or script can take it to
   // another page, which would then have the preload bridge. Loads that main starts do not come here.
   win.webContents.on('will-frame-navigate', event => {
@@ -267,6 +377,7 @@ async function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('closed', () => {
+    if (mainWindow === win) enableMenu([]);
     if (mainWindow === win) mainWindow = null;
   });
   // The window shows the page's title, which says where the person is and what FrostSweep is doing.
@@ -324,7 +435,7 @@ async function createWindow() {
   try {
     await startPython(onBackendCrash);
   } catch (err) {
-    if (!win.isDestroyed()) failAndQuit('backend failed', err, backendHint());
+    if (!win.isDestroyed()) failAndQuit(NO_SERVICE, err, backendHint());
     return;
   }
   if (win.isDestroyed()) return;
@@ -341,6 +452,11 @@ if (app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     // With "system", the window follows when Windows or macOS switches between light and dark.
     nativeTheme.on('updated', paintWindow);
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(process.platform, app.isPackaged, {
+      send: command => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('menu', command); },
+      openSettingsFolder: () => { void openSettingsFolder(); },
+      openLink: name => { void openLink(name); },
+    })));
     return createWindow();
   });
 } else {

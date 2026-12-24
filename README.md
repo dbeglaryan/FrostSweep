@@ -4,21 +4,23 @@ A cross-platform app that tidies a folder: it looks through the folder, shows a 
 
 ## Features
 
-- **One window, five views** — The pane on the left opens **Tidy**, **History**, **Duplicates**, **Rules** and, at its bottom, **Settings**. In a narrow window it becomes a row of tabs at the top. The strip at the bottom of the window says that nothing moves until you approve a plan, and in Duplicates, Rules and Settings it names the last run. The window title says where you are and what FrostSweep is doing, for example "Looking through Downloads – FrostSweep". The window can be made as small as 400 × 500, and its menu bar shows when you press Alt
-- **Keyboard** — Ctrl+1 to Ctrl+4 open Tidy, History, Duplicates and Rules, Ctrl+, opens Settings (Cmd on a Mac), and F6 moves between the pane, the page and the strip. Ctrl+O chooses a folder, F5 looks through it again, Ctrl+Enter reviews the plan, Ctrl+F finds a file in the plan and Ctrl+S saves the rules. No key moves or puts back files on its own. [docs/USAGE.md](docs/USAGE.md#keyboard) lists them
+- **One window, five views** — The pane on the left opens **Tidy**, **History**, **Duplicates**, **Rules** and, at its bottom, **Settings**. In a narrow window it becomes a row of tabs at the top. The strip at the bottom of the window says that nothing moves until you approve a plan, and in Duplicates, Rules and Settings it names the last run. The window title says where you are and what FrostSweep is doing, for example "Looking through Downloads – FrostSweep". The window can be made as small as 400 × 500, and its menu bar shows when you press Alt or F10
+- **Keyboard** — Ctrl+1 to Ctrl+4 open Tidy, History, Duplicates and Rules, Ctrl+, opens Settings (Cmd on a Mac), and F6 moves between the pane, the page and the strip. Ctrl+O chooses a folder, F5 looks through it again, Ctrl+Enter reviews the plan, Ctrl+F finds a moved file, or a file in the plan, Ctrl+S saves the rules, and F1 shows all the keys. No key moves or puts back files on its own. [docs/USAGE.md](docs/USAGE.md#keyboard) lists them
 - **Choose a folder, see the plan** — Tidy asks "Which folder is messy?" and offers Downloads, Desktop, the folders you looked through lately and any other folder. In the desktop app you can also drop a folder on the window. FrostSweep looks through it at once and says how many files can go into how many folders and how many stay where they are, with a row for each folder files go into and the reasons the others stay. The numbers always add up. Looking through never changes anything
 - **Rules** — Each rule names file types and the folder they go to. A new install starts with Images, Documents, Installers, Archives, Music, Video and Other Files. Add, change and delete rules in the Rules view, each in place, with a bar to save or discard the changes. A message under the field says what cannot be saved, and a line beside a rule says when another rule lists the same file type and which one gets the files. Settings from an earlier version keep their rules and folders
 - **Finds the right rule** — `backup.tar.gz` goes by `.tar.gz` before `.gz`, `app.log.1` goes with the `.log` files, and a download saved as `invoice` or `download.php` can go by its first bytes, such as those of a PDF. [docs/USAGE.md](docs/USAGE.md#how-a-file-finds-its-rule) says when
 - **Files kept together** — A Live Photo and its video, a film and its subtitles, a photo and its RAW copy, or a disc image and its cue sheet go to one folder and move together or not at all. The plan lists each set under the file that leads it. [docs/USAGE.md](docs/USAGE.md#files-kept-together) lists them
 - **Review before moving** — **Review the plan** shows a group for each folder files go into, most files first, with every file, its size and, when its name is taken there, the name it will get. It also says which files leave a folder that OneDrive, Dropbox or iCloud Drive keeps in sync, which are copied to another drive, what a file without a type in its name holds, and the site a download came from. A file whose exact copy is already there stays where it is. Find a file with Ctrl+F, open every group with **Expand all**, and see the files of a group 200 at a time. The last group, **Stay where they are**, has a row for each reason a file stays, with a few of the names, and **See why** opens it. Nothing moves until you click **Move**, and the run does exactly what the plan says: a file that changed, or whose new name was taken in the meantime, stays where it is and is reported
 - **Undo** — **Undo all…** puts the files of the last run back, from every view and from the receipt, also after a restart. It asks first, shows how far it is, and can be stopped: the files that are not back yet can go back later. Undo never replaces a newer file: it keeps both. Folders the run created are removed once they are empty
+- **History, and "Where did it go?"** — History lists every run, newest first, with how many files it moved, whether they can still go back, and its receipt. Type any part of a file's old name to see where it is now, open its folder, or put that one file back. Any run can be undone, not only the last one: a file that a later run moved on is followed to where it is now. The records stay on your computer. [docs/USAGE.md](docs/USAGE.md#history) says more
 - **Leaves alone what must not move** — Recognised projects (a folder that holds `.git`, `package.json`, `pyproject.toml` or a similar file), app bundles, and program folders with the `.exe` and `.dll` side by side stay whole, and so does a saved web page with its folder. Links, hidden items, unfinished downloads, cloud-only files and, on Windows, names that Windows reads as another name (such as `invoice.pdf.` or `NUL`) stay where they are. A link is never followed, not even to see where it leads. The plan says what was left alone and why
 - **Protected folders** — System, program and app data folders are refused as a source and as a destination, and left alone inside a subfolder run. A rule's folder must be a full path, and must not go through a link inside the folder being sorted. [docs/USAGE.md](docs/USAGE.md#what-frostsweep-leaves-alone) lists these rules and what they do not cover
 - **Exact copies** — The Duplicates view finds exact copies, files with the same content, in the folder chosen in Tidy. It lists each file with every place a copy is in, the most space first, and says how much the extra copies use. **Show in folder** opens the folder of a copy with the file selected. FrostSweep never deletes a copy
 - **Options** — Include subfolders, the rules to sort by, with the number of files each would move, files changed after or before a date, of a smallest or largest size, only these or never these file types, and what to do with files that fit no rule. The plan updates as you change them
 - **Files that fit no rule stay** — They stay where they are, also in a run on one folder, unless you choose, in Rules or in the options, to move them to a folder called Other. The choice is kept on your computer
-- **Clear words and numbers** — Sizes, counts and times read the same everywhere: 4.2 MB, 1,204 files, today at 14:02. A problem says what happened and what to do, with at most one button, and keeps the technical details for the developer console. [docs/USAGE.md](docs/USAGE.md#when-something-goes-wrong) shows how
+- **Clear words and numbers** — Sizes, counts and times read the same everywhere: 4.2 MB, 1,204 files, today at 14:02. A problem says what happened and what to do, with at most one button, and does not show technical details. If the file service that moves the files stops, **Restart file service** starts it again, and the page goes on where it was. [docs/USAGE.md](docs/USAGE.md#when-something-goes-wrong) shows how
 - **Appearance** — In Settings: Same as Windows (Same as macOS on a Mac, Same as the system on Linux), Light or Dark. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings
+- **Settings and About** — Settings also says how many runs are kept and can clear them, which touches no file, opens the folder with your settings, and opens the project's list of problems in your browser. About shows the version of the app and of its file service, says when they differ, and copies both with the name of your system for a problem report. [docs/USAGE.md](docs/USAGE.md#settings) says more
 - **Cross-Platform** — Windows, macOS, and Linux
 
 ## Quick Start
@@ -130,6 +132,8 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 - **Backend**: Python FastAPI serving a local REST API on localhost
 - **Desktop**: Electron wraps the frontend and spawns the Python backend
 - **Communication**: JSON over HTTP between React and Python, only for a caller that has the secret of this start
+- **Content security policy**: the page runs only its own scripts and talks only to this computer. `frontend/csp.ts` writes the policy into the page when it is built. In development it also allows what Vite needs, and inline scripts only by their hashes
+- **Menu and links**: `electron/menu.ts` holds the menu bar. The packaged app has no Reload and no developer tools in it. The two pages that open in the browser have their addresses in `package.json` (`homepage` and `bugs`), and the page can only name one of them
 
 ## API Reference
 
@@ -143,11 +147,13 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | POST | `/api/origins` | The site each file of the newest plan was downloaded from |
 | POST | `/api/organize` | Carry out a plan by its id, or plan a folder and move in one step |
 | GET | `/api/undo` | What Undo would restore now |
-| POST | `/api/undo` | Undo the latest run that still has moved files |
+| POST | `/api/undo` | Undo the latest run that still has moved files, or any run, or some of its files |
+| GET | `/api/history` | The runs, newest first, the files of one run, or the moved files with a name |
+| DELETE | `/api/history` | Forget every run. No file is touched |
 | POST | `/api/duplicates` | Detect duplicate files |
 | POST | `/api/categories` | Add a category |
 | DELETE | `/api/categories/{name}` | Remove a category |
-| POST | `/api/export-log` | Export operation log to CSV |
+| POST | `/api/export-log` | Export the log of the latest run, or of any run, to CSV |
 | GET | `/api/recent-folders` | Get recently used folders |
 | GET | `/api/job` | The job that is running now, and how far it is |
 | POST | `/api/job/cancel` | Stop that job |
@@ -171,7 +177,7 @@ Without `FROSTSWEEP_TOKEN`, a backend run from the source starts in development 
 
 ### Jobs
 
-Making a plan, moving files, putting them back and looking for copies are jobs, and the backend does one at a time. A second one gets 409 `busy` at once, and `detail` says what is running. A plan is not used up by that. Settings, recent folders, `/api/health`, `/api/job` and `GET /api/undo` answer at once while a job runs. `GET /api/undo` then says `"busy": true` while files move or go back, and the export gives 409 `busy`.
+Making a plan, moving files, putting them back and looking for copies are jobs, and the backend does one at a time. A second one gets 409 `busy` at once, and `detail` says what is running. A plan is not used up by that. Settings, recent folders, `/api/health`, `/api/job` and `GET /api/undo` answer at once while a job runs. `GET /api/undo` then says `"busy": true` while files move or go back, and the export and the history give 409 `busy`.
 
 Only a plan that is being made makes way, because it changes nothing and can be made again. A new `/api/preview` (or a dry run), a run, an Undo and a search for copies each stop it and take its place, which takes a moment, so nobody waits for a large folder to get files back. The older request gets 409 `stopped`, and so does any other plan that waited in between. A plan that does not stop within 5 seconds, for example on a network drive that does not answer, gives the new job 409 `busy`. Another FrostSweep that uses the same settings folder still counts too: when it moves files, a run or an Undo here waits up to 2 seconds and then gives 409 `busy`.
 
@@ -196,7 +202,7 @@ Only a plan that is being made makes way, because it changes nothing and can be 
 - **Putting back** stops the same way. Its reply has `stopped` too, `remaining` is how many files are still to go back, and the next Undo carries on with them.
 - **Making a plan** and **looking for copies** stop at once, in the middle of reading a file too. They have no result then: the request gets 409 `stopped`. The plan made before stays the newest one and can still run. A run in one step that is stopped while it still makes its plan answers the same way, and has moved nothing.
 
-The window asks `GET /api/job` about three times a second while it waits for a job. It shows the counts as they are and never a percentage or a time left, because the size and the drive of each file decide that. When the page loads and files are already on their way, it finds the run through `GET /api/job` and shows it. The reply of the run went to the page before, so the number of files that moved, or that are still to go back, then comes from `GET /api/undo`. Closing the window while files move or go back asks first, then cancels the job and waits for it to end. The desktop shell opens a folder of the receipt only when `GET /api/undo` names a run and the folder is that of a rule in `GET /api/config`, or inside one.
+The window asks `GET /api/job` about three times a second while it waits for a job. It shows the counts as they are and never a percentage or a time left, because the size and the drive of each file decide that. When the page loads and files are already on their way, it finds the run through `GET /api/job` and shows it. The reply of the run went to the page before, so the number of files that moved, or that are still to go back, then comes from the record of the run. Closing the window while files move or go back asks first, then cancels the job and waits for it to end. The desktop shell opens a folder of a receipt only when `GET /api/history` lists a run and the folder is that of a rule in `GET /api/config`, or inside one.
 
 `/api/preview` returns a plan: `plan_id`, `folder`, `total`, `total_size_bytes`, `filtered_out` (files the filters left out, not counting a file that moves with the file it is kept together with), `staying_size`, `leaving_sync`, `sync_warning` and `synced` (see [Synced folders](#synced-folders)), `items` and `skipped`. Each item has `source`, `target`, `category`, `size` and `renamed`, and says how its category was found, for the notes a plan can show: `how`, `suffix`, `subfolder`, `folder_renamed`, `compound`, `detected_type`, `detected_kind` and `name_type` (see [How a file finds its category](#how-a-file-finds-its-category)). Its `cross_drive` names the drive the file goes to when that is another drive than its own, and is `null` otherwise (see [Moves to another drive](#moves-to-another-drive)). Its `unit` names the files it is kept together with, such as a photo and its Live Photo video, and is `null` for a file on its own (see [Files kept together](#files-kept-together)). Its `leaves_sync` names the service, such as `OneDrive`, when the move takes the file out of a folder that service keeps in sync, and is `null` otherwise. Where a file was downloaded from is not in the plan: `/api/origins` gives it for the rows a client asks about (see [Where a download came from](#where-a-download-came-from)). Each skipped row has `source`, `reason`, `match` and `code`: `match` names the identical copy on a row with the code `identical` and is `null` on every other row of the plan, and `code` says why in a word, as listed below. What the scan left alone is in `skipped` too, and a folder kept whole is one row. On Windows, a file or folder whose name Windows reads as another name is a row "Name Windows cannot use" (code `reserved_name`), and `left_alone` counts it as `reserved name`. A file is a row "A folder on its way is now a link" (`link_on_the_way`) when a folder inside the folder being sorted, on the way to the file, was swapped for a link after the scan, and every file is a row "The folder being sorted was replaced" (`folder_replaced`) when that folder itself was. If the categories change while the plan is being made, it gives 409 and no plan is kept. `staying_size` says how big the files are that the plan leaves where they are, in `skipped` or left out by the filters: `bytes`, their size together, `files`, how many files that counts, `folders_not_measured`, the folders that are one row, such as a project kept whole, whose files are not in `bytes`, and `files_not_measured`, files whose size the scan could not read. `total_size_bytes` and `staying_size.bytes` together are the size of the folder's files, apart from those folders and, in a run on one folder, its subfolders. The sizes are the ones the scan saw, so nothing is read for them: a cloud-only file counts with its full size, and a link with its own, not that of what it leads to. Older versions answered with a `preview` list of `current_path`, `destination_path` and `duplicate`, so a script that reads this answer must change.
 
@@ -373,6 +379,50 @@ Only a regular file whose content is on this computer is read, as its own lstat 
 
 The record goes with the file when it moves within a drive. A move to another drive copies the file: on Windows, Python 3.12 and later copy the stream too, and the installers CI builds use 3.12. A backend run on Python 3.10 or 3.11 leaves such a copy without it.
 
+### Undo and the history
+
+Every run writes a record before its first file moves, in the `runs` folder beside the settings. Undo and the history read those records and nothing else, so they work after a restart and after a crash. FrostSweep keeps the last 500 runs. No answer is kept in memory. The records of earlier versions work too. They say less, as noted below, and version 2.0.0 kept none.
+
+`GET /api/undo` returns `busy` and `run`, the latest run with files that can go back, or `null`. The run has `id`, `started`, `folder`, `count` (the files Undo would put back now), `moved` (the files the run moved in all), `back` (those that are back already) and `stayed`, the files it was to move and left where they were, or `null` when its record does not say.
+
+`POST /api/undo` puts back the files of that run. With `{"run_id": "..."}` it puts back those of any run, and with `items` too, only those files, by their number in the run: `{"run_id": "...", "items": [3]}`. Whichever run it is:
+
+- No file is ever replaced. When a newer file has the old name, the one put back is called `name (restored).ext`, and `conflicts` lists both paths.
+- A file that a later run moved on is followed through the records and goes back from where it is now. The records must prove that it is the same file: its number on the drive, its size and its time of change are written down with each move. If they do not, as for a file edited in between or in a record of an earlier version, it stays, and the reply names the later run. Undo that run first, then this one.
+- A file that has left its place is never taken for another one there, such as a new file of that name that a later run moved in.
+- Nothing is looked up or moved through a link that took the place of a folder in the folder that was sorted. Elsewhere, such as where a sorted folder was moved to another drive and a link left behind, only the very file the run moved is taken.
+- When a whole run goes back, files kept together go back together, or stay together when one of them was moved on by a later run or is behind such a link. Of files asked for by number, only those go back.
+- Each step is written down before it happens, so a crash in the middle loses nothing, also in the records of the later runs.
+
+The reply has `success`, `failed`, `errors` (a sentence for each file that did not go back), `not_put_back`, `conflicts`, `remaining` (the files of the run that can still go back) and `stopped`. Each row of `not_put_back` has `item`, `original_path`, `path`, `error`, `later_run` (`run_id` and `started`, or `null`) and `code`:
+
+| `code` | Why it did not go back |
+|--------|------------------------|
+| `gone` | It is no longer where the run put it. Undo does not look for it again |
+| `moved_again` | `later_run` moved it, or another file from its place, and nothing proves which |
+| `link_on_the_way` | A folder on its way is now a link |
+| `family` | A file kept together with it cannot go back |
+| `failed` | The move failed, for example because another program has the file open. `error` says why |
+
+`GET /api/history` has three forms. All take `offset` and `limit` (50, and at most 200), and all return `total` and `unreadable`, how many records could not be read. Such a record is left out and never deleted.
+
+- Without anything else: `runs`, newest first. Each has `id`, `started`, `folder`, `moved`, `can_go_back`, `back`, `gone`, `stayed` and `put_back` (when Undo last put a file back, or `null`). These counts are what the record knows. Nothing is looked up on the disk for them, so a file you removed yourself still counts in `can_go_back` until Undo looks for it.
+- With `query`: `files`, the moved files whose old or new name holds it, in any case, newest run first. The folders do not count. `total` stops at 1,000, or further on if the page asked for is, and `more` is then `true`.
+- With `run_id`: `run`, `folders` (each `folder` the run moved files to, with its `categories` and the number of `files`) and `files`, those of that run.
+
+Each of `files` has `run_id`, `item`, `started`, `name`, `was` (its old path), `now`, `category`, `put_back`, `later_run` and `state`. Only the files in the reply are looked up on the disk, and never through a link.
+
+| `state` | Where the file is |
+|---------|-------------------|
+| `moved` | At `now`, and Undo can put it back. `later_run` names the run that moved it on last, if one did |
+| `back` | Put back, at `now` |
+| `moved_again` | `later_run` moved it after that. `now` is `null` when nothing proves where to |
+| `missing` | It should be at `now`, and is not there |
+
+`DELETE /api/history` deletes the records and returns `forgotten` and `kept`. After that, nothing can be put back or found. It is refused with 409 `busy` while any job runs. It keeps a record that cannot be read, and that of a run with a file on its way to a drive that is not connected, because only the record knows where that file is.
+
+`POST /api/export-log` takes `run_id` beside `save_path`, for the log of that run. Without it, the log is that of the latest run.
+
 ### Warnings about the categories
 
 Each row of `warnings` has `code`, `extension`, `categories` and `detail`, a sentence for people. Saving still works when there are warnings, so a settings file from an earlier version can always be saved.
@@ -405,8 +455,9 @@ Every error reply has `detail` and `code`. `detail` is the same text as before: 
 | 409 | `stopped` | A plan, a dry run or a search for copies was stopped, or a plan made way for what was asked next. Nothing was moved |
 | 409 | `plan_out_of_date` | The plan is not the newest, has run already, or the categories changed after it was made |
 | 409 | `categories_changed` | The categories changed while the plan was being made. No plan is kept |
-| 409 | `newer_run` | Undo was asked for a run that is no longer the latest |
-| 500 | `journal_write_failed` | The undo record could not be saved or opened, for example in a settings folder FrostSweep may not write to. Organize then moves nothing, Undo puts nothing back and the export writes no log. `GET /api/undo` gives it too. Has `cause` |
+| 404 | `run_missing` | No run in the history has this `run_id` |
+| 400 | `unknown_items` | `items` has a number that the run does not have, or came without `run_id` |
+| 500 | `journal_write_failed` | The undo record could not be saved or opened, for example in a settings folder FrostSweep may not write to. Organize then moves nothing, Undo puts nothing back and the export writes no log. `GET /api/undo` and the history give it too. Has `cause` |
 | 400 | `nothing_to_export` | No run has a log to export yet |
 | 400 | `export_folder_missing` | The folder to save the log in does not exist |
 | 400 | `export_file_type` | The log cannot be saved as that type of file |
@@ -432,7 +483,7 @@ frostsweep/
 │   │   ├── api/      API client
 │   │   ├── components/  UI components, including the nav pane and the bottom strip
 │   │   ├── views/    Tidy, History, Duplicates, Rules and Settings
-│   │   ├── hooks/    The plan, the progress of a job and the keyboard shortcuts
+│   │   ├── hooks/    The plan, the history, the progress of a job and the keyboard shortcuts
 │   │   ├── lib/      Words, numbers, plans, problems and the shell, without React
 │   │   └── types/    TypeScript types
 │   └── tests/        Frontend unit tests
@@ -449,8 +500,8 @@ python -m pip install -r backend/requirements-build.txt -c backend/constraints.t
 # Build the UI, the desktop shell and the backend, then make the installer
 npm run package
 
-# Check that the packaged app starts, reaches its backend, refuses calls without the secret
-# and keeps settings
+# Check that the packaged app starts, works under its content security policy, reaches its
+# backend, refuses calls without the secret and keeps settings
 npm run smoke
 ```
 

@@ -8,7 +8,7 @@ import { Spinner } from '../components/tidy/PlanSummary';
 interface Props extends FileActions {
   notice: ReactNode;
   status: ReactNode;   // while the page waits for the file service
-  locked: boolean;     // a request is running
+  locked: boolean;     // a request is running, or the file service does not answer
   looking: boolean;    // the request looks for copies
   count: string | null;  // how far it is
   onStop: () => void;
@@ -37,7 +37,7 @@ export default function DuplicatesView(props: Props) {
       </div>
       {props.notice}
       {props.status}
-      {/* Everything a request depends on is locked while it runs */}
+      {/* Everything a request depends on is locked while it runs, and while none can get an answer */}
       <fieldset disabled={props.locked} className="card look-card">
         <div className="min-w-0">
           {folder ? (

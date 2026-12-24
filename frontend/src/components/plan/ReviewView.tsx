@@ -129,6 +129,8 @@ export default function ReviewView({
     return () => watch.disconnect();
   }, []);
 
+  const outOfDate = problem?.kind === 'out-of-date';
+
   // The groups on screen: all of them, or while finding those with a match.
   const visible = found ? keys.filter(k => (k === STAY ? found.stay.length > 0 : found.groups.has(k))) : keys;
   const visibleSet = new Set(visible);
@@ -186,9 +188,7 @@ export default function ReviewView({
             <Notice tone={problem.tone} title={problem.title} text={problem.text}>
               {problem.kind === 'destination' ? (
                 <button type="button" className="btn" onClick={() => onEditRule(null)}>Edit rules</button>
-              ) : used && (
-                <button type="button" className="btn btn-main" onClick={onReviewAgain}>Review a new plan</button>
-              )}
+              ) : undefined}
             </Notice>
           </div>
         )}
@@ -260,10 +260,14 @@ export default function ReviewView({
       </div>
 
       <div className="dlg-foot">
-        <p className="msg">{used ? 'This plan cannot run any more.' : planFooter(counts)}</p>
+        <p className="msg">{used ? (outOfDate ? 'Review a new plan to see what changed.' : 'This plan cannot run any more.') : planFooter(counts)}</p>
         <button data-first type="button" onClick={onCancel} className="btn">
-          {counts.move === 0 || used ? 'Close' : 'Cancel'}
+          {counts.move === 0 || (used && !outOfDate) ? 'Close' : 'Cancel'}
         </button>
+        {/* The place of Move, which this plan no longer has */}
+        {used && problem?.kind !== 'destination' && (
+          <button type="button" onClick={onReviewAgain} className="btn btn-main">Review a new plan</button>
+        )}
         {counts.move > 0 && !used && (
           <button type="button" onClick={onApprove} className="btn btn-main">Move {countFiles(counts.move)}</button>
         )}

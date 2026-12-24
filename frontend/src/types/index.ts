@@ -9,7 +9,7 @@ export interface FilterParams {
 
 export interface LeftAlone {
   counts: Record<string, number>;
-  // code: why, as a word that never changes (E1). An older file service sends none.
+  // code: why, as a word that never changes. An older file service sends none.
   items: { path: string; reason: string; kind: 'file' | 'folder'; detail: string; code?: string }[];
   total: number;
 }
@@ -47,7 +47,7 @@ export interface PlanSkip {
   source: string;
   reason: string;
   match: string | null;  // the identical copy, or the name that was taken
-  code?: string;         // why, as a word that never changes (E1). An older file service sends none.
+  code?: string;         // why, as a word that never changes. An older file service sends none.
 }
 
 export interface Plan {
@@ -103,13 +103,65 @@ export interface UndoResult {
   conflicts: { original_path: string; restored_as: string }[];
   remaining: number;
   stopped?: boolean;  // it was stopped, and remaining files are still to go back
+  // Each file of errors once more, with why as a word that never changes: 'gone', 'moved_again',
+  // 'link_on_the_way', 'family' or 'failed'.
+  not_put_back?: { path: string; code: string; error: string; later_run: LaterRun | null }[];
 }
 
 export interface UndoRun {
   id: string;
   started: string;
   folder: string;
-  count: number;
+  count: number;          // the files that can go back now
+  moved?: number;         // how many the run moved in all
+  back?: number;          // how many of them are back already
+  stayed?: number | null; // how many it was to move and left, or null when its record does not say
+}
+
+/** A run of the history, with its counts as its record knows them. */
+export interface HistoryRun {
+  id: string;
+  started: string;
+  folder: string;
+  moved: number;
+  can_go_back: number;
+  back: number;
+  gone: number;             // Undo did not find them any more
+  stayed: number | null;    // what it was to move and left, or null when its record does not say
+  put_back: string | null;  // when Undo last put a file back
+}
+
+export interface LaterRun {
+  run_id: string;
+  started: string;
+}
+
+/** A file that a run moved, and where it is now. */
+export interface HistoryFile {
+  run_id: string;
+  item: number;         // its number in the run, which Undo takes
+  started: string;      // when the run started
+  name: string;         // its old name
+  was: string;
+  now: string | null;   // null when a later run moved it on and nothing proves where to
+  category: string;
+  // 'moved': it can go back. 'back': it is back. 'moved_again': a later run moved it on.
+  state: 'moved' | 'back' | 'moved_again' | 'missing';
+  put_back: string | null;
+  later_run: LaterRun | null;
+}
+
+/** The files that went to one folder, as a receipt counts them. */
+export interface FolderCount {
+  folder: string;
+  categories: string[];
+  files: number;
+}
+
+/** A run with the folders its files went to. */
+export interface RunRecord {
+  run: HistoryRun;
+  folders: FolderCount[];
 }
 
 /** The report of exact copies. Its lists of files that only share a name are not on the page. */

@@ -172,7 +172,8 @@ test('a plan that cannot run any more has no Move, and a busy file service keeps
   const problem = (kind, title) => ({ kind, tone: 'warn', title, text: 'Text.', action: null, detail: '' });
   const old = draw({ phase: 'out-of-date', problem: problem('out-of-date', 'This plan is out of date.') });
   assert.match(old, /This plan is out of date\./);
-  assert.ok(buttons(old).includes('Review a new plan'));
+  assert.deepEqual(buttons(old).slice(-2), ['Cancel', 'Review a new plan'], 'in the place of Move');
+  assert.match(old, /Review a new plan to see what changed\./);
   assert.ok(!buttons(old).some(b => b.startsWith('Move')));
   const busy = draw({ phase: 'review', problem: problem('busy', 'FrostSweep is putting files back.') });
   assert.ok(buttons(busy).includes('Move 5 files'));

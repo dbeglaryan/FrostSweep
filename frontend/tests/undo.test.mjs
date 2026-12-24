@@ -23,7 +23,7 @@ before(async () => {
   });
   for (const [name, path] of Object.entries({
     UndoDialog: 'components/UndoDialog', LastRunCard: 'components/tidy/LastRunCard',
-    HistoryView: 'views/HistoryView', PromiseStrip: 'components/PromiseStrip',
+    PromiseStrip: 'components/PromiseStrip',
   })) parts[name] = (await vite.ssrLoadModule(`/src/${path}.tsx`)).default;
 });
 after(() => vite?.close());
@@ -156,10 +156,10 @@ test('an Undo that did not start says why in the dialog, and names what really r
     assert.ok(text(busy).includes(`FrostSweep ${doing}. Try again when it has finished.`), doing);
     assert.ok(buttons(busy).includes('Put back 40 files'), 'the question stays open');
   }
-  // A question about an older run can no longer be answered
-  const newer = refused(409, 'Another run is now the latest one. Check it and press Undo again.', 'newer_run');
-  assert.deepEqual(buttons(newer), ['', 'Cancel', 'Open History']);
-  assert.match(newer, /Another run is now the latest one\./);
+  // A question about a run whose record another window cleared can no longer be answered
+  const missing = refused(404, 'This run is not in the history.', 'run_missing');
+  assert.deepEqual(buttons(missing), ['', 'Cancel', 'Open History']);
+  assert.match(missing, /This run is no longer in History\./);
 });
 
 test('after a reload, the record says what is left of the same run, and never of another one', () => {
@@ -199,29 +199,23 @@ test('the last-run card says what moved, what stayed and what is back, and opens
   assert.equal(lastRunLine(RUN, { receipt: { ...receipt, left: 0, missed: [] }, moved: 40, back: 0 }), 'Moved 40 files out of Downloads into 3 folders.');
   assert.equal(lastRunLine({ ...RUN, count: 28 }, { receipt: null, moved: 40, back: 12 }),
     'Moved 40 files out of Downloads. 12 are back, and 28 can still go back.');
-  // After a restart only the files that can still go back are known, which can be fewer than moved
+  // After a restart the record says how many moved in all, and how many stayed
+  assert.equal(lastRunLine({ ...RUN, count: 28, stayed: 1 }, { receipt: null, moved: 40, back: 12 }),
+    'Moved 40 files out of Downloads. 1 file stayed where it was. 12 are back, and 28 can still go back.');
+  // A file service that does not say knows only the files that can still go back
   const unknown = { receipt: null, moved: null, back: 0 };
   assert.equal(lastRunLine({ ...RUN, count: 2 }, unknown), '2 files moved out of Downloads can go back.');
   assert.equal(lastRunLine({ ...RUN, count: 1 }, { ...unknown, back: 1 }), '1 file moved out of Downloads can go back.');
   assert.equal(putBackLine(0), '');
   assert.equal(putBackLine(12), '12 of them are back where they were.');
-  const card = last => buttons(draw('LastRunCard', { run: RUN, last, locked: false, onUndo() {}, onSeeMoved() {}, onSaveReceipt() {} }));
+  const card = last => buttons(draw('LastRunCard', { run: RUN, last, locked: false, onUndo() {}, onSeeMoved() {} }));
   assert.deepEqual(card({ receipt, moved: 40, back: 0 }), ['Undo all…', 'See what moved']);
   assert.deepEqual(card({ receipt, moved: 40, back: 12 }), ['Put back the rest…', 'See what moved']);
-  // After a restart the page has no list to show, but the file service can still save it
-  assert.deepEqual(card({ receipt: null, moved: 40, back: 0 }), ['Undo all…', 'Save receipt…']);
+  // After a restart the receipt comes from the record of the run
+  assert.deepEqual(card({ receipt: null, moved: 40, back: 0 }), ['Undo all…', 'See what moved']);
 });
 
-test('History and the strip ask too, History says when a run is partly put back, and the strip waits for a request', () => {
-  const history = last => draw('HistoryView', {
-    notice: null, status: null, computer: 'this PC', known: true, run: RUN, last, locked: false, onUndo() {}, onChooseFolder() {},
-  });
-  assert.match(text(history({ receipt: null, moved: 40, back: 0 })), /Can be undone Undo all…/);
-  assert.match(text(history({ receipt: null, moved: 52, back: 12 })), /52 moved Partly put back: 12 of 52 Put back the rest…/);
-  const unknown = text(history({ receipt: null, moved: null, back: 0 }));
-  assert.match(unknown, /Downloads · 40 files can go back Can be undone Undo all…/);
-  assert.doesNotMatch(unknown, /40 moved/);
-  assert.match(text(history({ receipt: null, moved: null, back: 12 })), /40 files can go back Partly put back Put back the rest…/);
+test('the strip waits for a request', () => {
   const strip = locked => draw('PromiseStrip', { strip: { kind: 'last-run', long: 'l', short: 's', undo: true }, locked, onUndo() {} });
   assert.match(strip(true), /disabled=""[^>]*>Undo all…/);
   assert.doesNotMatch(strip(false), /disabled=""/);

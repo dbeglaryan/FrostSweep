@@ -127,6 +127,16 @@ async function checkUi(evaluate) {
       "performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/api/')).join(' ')")}`);
   });
   assert.match(await evaluate('location.href'), /^file:.*frontend\/dist\/index\.html$/);
+  // The page works under its content security policy, and the policy stops a script that is put into it.
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.app')).display"), 'grid', 'the styles did not load');
+  assert.deepEqual(await evaluate(`new Promise(resolve => {
+    const stopped = [];
+    document.addEventListener('securitypolicyviolation', e => stopped.push(e.effectiveDirective));
+    const script = document.createElement('script');
+    script.textContent = 'window.smokeRan = true';
+    document.head.append(script);
+    fetch('https://example.invalid/').catch(() => setTimeout(() => resolve([stopped.sort(), window.smokeRan === true]), 200));
+  })`), [['connect-src', 'script-src-elem'], false], 'the content security policy');
   // The address and the secret of this start. Never print the secret, also not in an error.
   const api = await evaluate('window.electronAPI.getApiInfo()');
   assert.ok(typeof api?.url === 'string' && api.token?.length >= 32, 'the page got no address and secret');

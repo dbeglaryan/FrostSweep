@@ -7,12 +7,12 @@ import os
 import re
 import stat
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Literal, NamedTuple
 
-from . import duplicates, families, journal, origin, safety, sniff, syncroots
+from . import duplicates, families, history, journal, origin, safety, sniff, syncroots
 from .config import ConfigDict, destination_problems, link_problem
 from .families import CUE, TWINS, Families, family_kind
 from .jobs import UNWATCHED, Stopped, Watch
@@ -50,6 +50,7 @@ FOLDER_REPLACED = "The folder being sorted was replaced"
 NO_FREE_NAMES = "No free name for all the files kept together with it"
 CUE_NAME_TAKEN = "Its name is taken there, and a cue sheet finds its disc only under its own name"
 TWIN_NAMES = "Two of the files kept together with it differ only in capital letters or accents"
+MOVED_AGAIN = "a later run moved it"
 # A file of a family that moved, while another of its files could not, goes back.
 PUT_BACK = "Moved, then put back, because a file kept together with it could not move"
 
@@ -925,7 +926,8 @@ def execute_plan(
             todo += members
     units = _units(todo)
     entries: list[dict[str, Any]] = [
-        {'src': i.source, 'dst': i.target, 'category': i.category} for i in todo]
+        {'src': i.source, 'dst': i.target, 'category': i.category,
+         'was': journal.file_id(i.source)} for i in todo]
     for unit in units:
         if len(unit) > 1:
             for n in unit:
@@ -977,7 +979,7 @@ def execute_plan(
             # and recovery could take a file at its name for one the run moved.
             run.finish(n, 'failed', item.target, sync=True)
             return False
-        run.finish(n, 'moved', time=now)
+        run.finish(n, 'moved', time=now, **journal.changed_id(run.items[n], item.target))
         return True
 
     def check(item: PlanItem) -> str | None:
@@ -1015,7 +1017,11 @@ def execute_plan(
             return
         # Back at its own name it never moved, as far as the run's record goes. Under another
         # name, because its own was taken meanwhile, it is where Undo would have put it.
-        run.finish(n, 'failed' if back == item.source else 'undone', back, sync=True)
+        if back == item.source:
+            run.finish(n, 'failed', back, sync=True)
+        else:
+            run.finish(n, 'undone', back, sync=True, during=True,
+                       **journal.changed_id(run.items[n], back))
         late.append(PlanSkip(item.source, f"{PUT_BACK} ({os.path.basename(failed.source)})",
                              back if back != item.source else None, code='put_back'))
 
@@ -1055,6 +1061,9 @@ def execute_plan(
                 break
             else:
                 moved += [(item, when) for _, item, when in done]
+        # What was to move and did not. A file that is gone stayed nowhere.
+        gone = sum(1 for row in late if row.code == 'gone')
+        run.note(stayed=len(plan.items) - len(moved) - gone)
     finally:
         run.close()
 
@@ -1197,8 +1206,21 @@ def dry_run_result(plan: Plan) -> dict[str, Any]:
     }
 
 
-def undo_run(run: journal.Run, job: Watch = UNWATCHED) -> dict[str, Any]:
-    """Put back everything from this run that is not back yet. Never replaces a file.
+def undo_run(
+    run: journal.Run,
+    job: Watch = UNWATCHED,
+    runs: Sequence[journal.Run] = (),
+    only: Collection[int] | None = None,
+) -> dict[str, Any]:
+    """Put back everything from this run that is not back yet, or only these items of it. Never
+    replaces a file.
+
+    runs is every run, newest first. A file that later runs moved on is followed through their
+    records, when those prove that it is this one, and goes back from where it is now. Otherwise
+    it stays, and the reply names the run that moved it.
+
+    Files kept together go back together or stay together when one of them is out of reach. Of
+    items that were asked for by number, only those go back: the person named them.
 
     job hears which file goes back, and can stop between two files, but not between two that
     are kept together. The files not reached stay in the run's record as moved, so the next Undo
@@ -1206,51 +1228,104 @@ def undo_run(run: journal.Run, job: Watch = UNWATCHED) -> dict[str, Any]:
     """
     success = 0
     stopped = False
-    errors: list[str] = []
+    failures: list[dict[str, Any]] = []
     conflicts: list[dict[str, str]] = []
+    record = history.History(runs or [run])
+
+    def fail(n: int, code: str, sentence: str, by: journal.Run | None = None) -> None:
+        item = run.items[n]
+        failures.append({'item': n, 'original_path': item['src'], 'path': item['dst'], 'code': code,
+                         'error': sentence, 'later_run': history.name_of(by)})
+
     try:
-        todo = [n for n in sorted(run.items, reverse=True) if run.items[n]['s'] == 'moved']
+        todo = [n for n, item in sorted(run.items.items(), reverse=True)
+                if item['s'] == 'moved' and (only is None or n in only)]
+        places = dict(zip(todo, record.trace([(run, n, run.items[n]) for n in todo])))
+        # The sets with a file that cannot go back, by what keeps it. Not one that is gone: the
+        # rest of its set would wait for it forever.
+        held: dict[Any, int] = {}
+        for n in todo:
+            if only is None and 'set' in run.items[n] and (
+                    places[n].later is not None or record.behind_link(places[n], run.items[n]['src'])):
+                held.setdefault(run.items[n]['set'], n)
         together: Any = None  # the set of the file before, from the run's record
+        run.owed = len(record.runs) > 1
         for done, n in enumerate(todo):
-            item = run.items[n]
+            item, place = run.items[n], places[n]
             if job.stopping() and (together is None or item.get('set') != together):
                 stopped = True
                 break
             together = item.get('set')
             job.at(done + 1, len(todo), item['src'])
-            src, dst = item['src'], item['dst']
-            name = os.path.basename(dst)
-            if not os.path.lexists(dst):
-                errors.append(f"{name} no longer exists")
-                if os.path.isdir(os.path.dirname(dst)):
+            src, name = item['src'], os.path.basename(item['dst'])
+            if place.later is not None:
+                fail(n, 'moved_again', f"{name}: {MOVED_AGAIN} "
+                     f"({place.later.info.get('started', '')}). Undo that run first.", place.later)
+                continue
+            record.look_again()  # an Undo can take minutes, and a link can come at any time
+            if record.behind_link(place, src):
+                fail(n, 'link_on_the_way', f"{name}: {LINK_ON_THE_WAY.lower()}")
+                continue
+            if together is not None and together in held:
+                other = os.path.basename(run.items[held[together]]['dst'])
+                fail(n, 'family', f"{name}: kept with a file that cannot go back: {other}")
+                continue
+            if not record.is_there(place):
+                fail(n, 'gone', f"{name} no longer exists")
+                if os.path.isdir(os.path.dirname(place.path)):
                     run.finish(n, 'gone')  # else its drive may be unplugged: keep it
                 continue
             try:
-                target = _undo_item(run, n, src, dst)
+                target = _undo_item(run, n, src, place.path, place.via)
             except Exception as e:
-                logger.error(f"Error restoring {dst}: {e}")
-                errors.append(f"{name}: {explain(e)}")
+                logger.error(f"Error restoring {place.path}: {e}")
+                fail(n, 'failed', f"{name}: {explain(e)}")
                 run.finish(n, 'moved', run.items[n].get('to'))
                 continue
-            run.finish(n, 'undone')
+            run.finish(n, 'undone', back=journal.now(), **journal.changed_id(item, target))
             success += 1
             if target != src:
                 conflicts.append({'original_path': src, 'restored_as': target})
+        journal.settle(run, record.runs, [n for n in todo if run.items[n]['s'] == 'undone'])
+        run.owed = False
     finally:
         run.close()
     # Only the empty ones go. A folder still in use, or reached through a new link, stays.
     remove_empty_dirs(run.made_dirs(), run.made_at())
+    for other in {id(r): r for place in places.values() for r, _ in place.via}.values():
+        remove_empty_dirs(other.made_dirs(), other.made_at())
+    if any(map(_is_empty, {os.path.dirname(place.path) for place in places.values()})):
+        # Made by a run that was undone while files of this one were still in it.
+        for other in record.runs:
+            if other is not run and not other.tally.moved:
+                remove_empty_dirs(other.made_dirs(), other.made_at())
+    errors = [f['error'] for f in failures]
     return {
-        'success': success, 'failed': len(errors), 'errors': errors,
-        'conflicts': conflicts, 'remaining': len(run.undoable()), 'stopped': stopped,
+        'success': success, 'failed': len(errors), 'errors': errors, 'not_put_back': failures,
+        'conflicts': conflicts, 'remaining': len(record.can_go_back(run)), 'stopped': stopped,
     }
 
 
-def _undo_item(run: journal.Run, n: int, src: str, dst: str) -> str:
+def _is_empty(folder: str) -> bool:
+    try:
+        return not os.listdir(folder)
+    except OSError:
+        return False
+
+
+def _undo_item(run: journal.Run, n: int, src: str, dst: str,
+               via: Sequence[tuple[journal.Run, int]] = ()) -> str:
+    """Move the file of this item from dst, where it is now, back to src. Returns its new path.
+    via names the items of the later runs that brought it to dst, if any did."""
     # An older version may have moved a file out of a folder such as 'photos ', which Windows
     # reads as 'photos'. The move back refuses that name, and makedirs would first make the
     # folder Windows reads it as, so the refusal comes first.
     refuse_reserved(src)
+    # On disk before the move, so that a crash in the middle leaves enough to finish it.
+    way: dict[str, Any] = {'at': dst, 'via': [[r.id, m] for r, m in via]} if via else {}
+    if journal.path_key(src) == journal.path_key(dst):  # a later run brought it back already
+        run.mark(n, 'undoing', to=src, copied=False, **way)
+        return src
     parent = os.path.dirname(src)
     os.makedirs(parent, exist_ok=True)
     root, ext = os.path.splitext(os.path.basename(src))
@@ -1259,7 +1334,7 @@ def _undo_item(run: journal.Run, n: int, src: str, dst: str) -> str:
     for _ in range(MAX_NAME_TRIES):
         if os.path.lexists(target):
             target = _free_path(parent, f"{root} (restored){ext}", taken)
-        run.mark(n, 'undoing', to=target, copied=False)
+        run.mark(n, 'undoing', to=target, copied=False, **way)
         try:
             safe_move(dst, target, run.part(n, target),
                       lambda: run.mark(n, 'undoing', sync=True, copied=True))

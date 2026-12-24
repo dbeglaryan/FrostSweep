@@ -18,7 +18,7 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-wind
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
 // main.js with stand-ins for Electron and for the backend, which never starts here.
-function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST, shell = {} } = {}) {
+function loadMain({ isPackaged = false, python = {}, dialog = {}, menu = {}, dist = DIST, shell = {} } = {}) {
   const windows = [];
   const handlers = {};
   class BrowserWindow {
@@ -30,6 +30,7 @@ function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST, s
         events: {},
         on(event, fn) { (this.events[event] ??= []).push(fn); },
         setWindowOpenHandler(fn) { this.openWindow = fn; },
+        send(...message) { (this.sent ??= []).push(message); },
       };
       windows.push(this);
     }
@@ -48,6 +49,7 @@ function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST, s
   const electron = {
     app: {
       isPackaged,
+      getVersion: () => '2.0.0',
       getPath: name => paths[name],
       setPath: (name, value) => { paths[name] = value; },
       requestSingleInstanceLock: () => true,
@@ -56,6 +58,14 @@ function loadMain({ isPackaged = false, python = {}, dialog = {}, dist = DIST, s
       quit() {},
     },
     BrowserWindow,
+    // The items as main gives them, with their submenus read through by id
+    Menu: {
+      buildFromTemplate: template => ({
+        template, getMenuItemById: id => template.flatMap(m => m.submenu ?? []).find(item => item.id === id) ?? null,
+      }),
+      setApplicationMenu(built) { menu.built = built; },
+      getApplicationMenu: () => menu.built ?? null,
+    },
     dialog,
     shell,
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
@@ -293,7 +303,7 @@ test("only the app's own page can set the progress or open a folder", async () =
   const opened = [];
   const images = path.join(fs.realpathSync.native(root), 'Images');
   fs.mkdirSync(images);
-  const answers = { '/api/undo': { run: { id: 'r1' } }, '/api/config': { categories: ['images'], config: { images_location: images } } };
+  const answers = { '/api/history?limit=1': { runs: [{ id: 'r1' }] }, '/api/config': { categories: ['images'], config: { images_location: images } } };
   const win = await openWindow({
     python: { getApiInfo: () => API, callBackend: async (_api, route) => ({ json: async () => answers[route] }) },
     shell: { openPath: async folder => { opened.push(folder); return ''; } },
@@ -310,6 +320,251 @@ test("only the app's own page can set the progress or open a folder", async () =
   assert.deepEqual(opened, []);
   assert.equal(await win.handlers['shell:openFolder'](from(win), images), 'opened');
   assert.deepEqual(opened, [images + path.sep]);
-  answers['/api/undo'] = { run: null };
+  answers['/api/history?limit=1'] = { runs: [] };
   assert.equal(await win.handlers['shell:openFolder'](from(win), images), 'cannot', 'no run to undo');
+});
+
+// --- The menu bar ---
+
+const MENU = require(path.join(DIST, 'menu.js'));
+const labels = menu => menu.submenu.filter(i => i.visible !== false).map(i => (i.type === 'separator' ? '-' : i.label ?? i.role));
+
+test('the menu bar has its four menus, and the packaged app no Reload and no developer tools', async () => {
+  const menu = {};
+  await openWindow({ isPackaged: true, menu });
+  const shown = MENU.menuTemplate('win32', true, {});
+  assert.deepEqual(shown.map(m => [m.label, labels(m)]), [
+    ['&File', ['Choose folder…', 'Look through again', '-', 'Open settings folder', '-', 'E&xit']],
+    ['&Edit', ['Undo', 'Redo', '-', 'Cut', 'Copy', 'Paste', '-', 'Select all']],
+    ['&View', ['Zoom in', 'Zoom out', 'Actual size', '-', 'Full screen']],
+    ['&Help', ['Keyboard shortcuts', 'About FrostSweep', '-', 'Source code', 'Report a problem']],
+  ]);
+  // Electron's own menu, whose keys reload the page and open the developer tools, is replaced
+  assert.ok(menu.built, 'main sets the menu');
+  const all = JSON.stringify([shown, menu.built.template, MENU.menuTemplate('darwin', true, {}), MENU.menuTemplate('linux', true, {})]);
+  assert.doesNotMatch(all, /reload|devtools|developer/i);
+  assert.match(JSON.stringify(MENU.menuTemplate('win32', false, {})), /"reload".*"toggleDevTools"/, 'development keeps them');
+  assert.equal((await openWindow({ isPackaged: true })).options.webPreferences.devTools, false);
+  assert.equal((await openWindow()).options.webPreferences.devTools, true);
+});
+
+test('on a Mac, About and Quit are in the menu of the app, and nothing says Exit', () => {
+  const [app, file] = MENU.menuTemplate('darwin', true, {});
+  assert.equal(labels(app)[0], 'About FrostSweep');
+  assert.equal(labels(app).at(-1), 'Quit FrostSweep');
+  assert.doesNotMatch(labels(file).join(), /xit/);
+});
+
+test('a menu item tells the page what was chosen, and only while the page can do it', async () => {
+  const menu = {};
+  const win = await openWindow({ menu });
+  const item = id => menu.built.getMenuItemById(id);
+  const on = () => MENU.MENU_COMMANDS.filter(id => item(id).enabled);
+  assert.deepEqual(on(), [], 'nothing until the page says so');
+  win.handlers['menu:enable'](from(win), ['about', 'choose-folder']);
+  assert.deepEqual(on(), ['choose-folder', 'about']);
+  item('choose-folder').click();
+  assert.deepEqual(win.webContents.sent, [['menu', 'choose-folder']]);
+  // The page has these keys itself, so one press never does a thing twice
+  for (const id of MENU.MENU_COMMANDS) assert.equal(item(id).registerAccelerator, false, id);
+  // Another page is on its way: it says anew what it can do
+  const navigate = event => win.webContents.events['did-start-navigation'].forEach(fn => fn(event));
+  navigate({ isMainFrame: true, isSameDocument: true });
+  assert.equal(on().length, 2);
+  navigate({ isMainFrame: true, isSameDocument: false });
+  assert.deepEqual(on(), []);
+  for (const bad of [['quit'], ['about', 1], 'about', null, undefined, {}, [['about']]]) {
+    assert.throws(() => win.handlers['menu:enable'](from(win), bad), /not items of the menu/, JSON.stringify(bad));
+  }
+});
+
+// --- Links, the settings folder and the version ---
+
+test('only the two pages of package.json open, by name and never by address', async () => {
+  const opened = [];
+  const menu = {};
+  const win = await openWindow({ menu, shell: { openExternal: async address => { opened.push(address); } } });
+  const open = name => win.handlers['shell:openLink'](from(win), name);
+  assert.equal(await open('source'), true);
+  assert.equal(await open('problems'), true);
+  const pages = ['https://github.com/dbeglaryan/FrostSweep', 'https://github.com/dbeglaryan/FrostSweep/issues'];
+  assert.deepEqual(opened, pages);
+  const help = menu.built.template.at(-1).submenu;
+  help.find(i => i.label === 'Source code').click();
+  help.find(i => i.label === 'Report a problem').click();
+  await settle();
+  assert.deepEqual(opened, [...pages, ...pages]);
+  for (const bad of ['https://example.com/', pages[0], 'homepage', '__proto__', '', null, undefined, 1, {}, ['source']]) {
+    assert.throws(() => open(bad), /no link with this name/, String(bad));
+  }
+  assert.equal(opened.length, 4);
+});
+
+test('an address in package.json that is not https does not open', () => {
+  const { linkAddress } = require(path.join(DIST, 'links.js'));
+  const file = path.join(root, 'package.json');
+  for (const homepage of ['file:///C:/Windows/System32/calc.exe', 'http://example.com/', 'calc.exe', undefined]) {
+    fs.writeFileSync(file, JSON.stringify({ homepage }));
+    assert.equal(linkAddress('source', file), null, String(homepage));
+    assert.equal(linkAddress('problems', file), null);
+  }
+  assert.equal(linkAddress('source', path.join(root, 'none.json')), null);
+});
+
+test('Open settings folder opens the user data folder, and the page cannot name another', async () => {
+  const opened = [];
+  const win = await openWindow({ isPackaged: true, shell: { openPath: async folder => { opened.push(folder); return opened.length > 1 ? 'no' : ''; } } });
+  const event = { sender: win.webContents, senderFrame: { url: UI, parent: null } };
+  const open = (...args) => win.handlers['shell:openSettingsFolder'](event, ...args);
+  assert.equal(await open(), true);
+  assert.equal(await open(), false, 'the system could not open it');
+  assert.deepEqual(opened, Array(2).fill(path.join(root, 'userData') + path.sep));
+  assert.throws(() => open('C:\\Windows'), /takes no arguments/);
+  assert.equal(opened.length, 2);
+});
+
+test('About gets the version and the system, and nothing that names the person', async () => {
+  const win = await openWindow();
+  const real = Object.getOwnPropertyDescriptor(process, 'getSystemVersion');
+  process.getSystemVersion ??= () => '15.1';
+  try {
+    const info = win.handlers['app:info'](from(win));
+    assert.deepEqual(Object.keys(info), ['version', 'system']);
+    assert.equal(info.version, '2.0.0');
+    assert.match(info.system, new RegExp(`\\d.* \\(${process.arch}\\)$`));
+    assert.ok(!info.system.includes(os.hostname()) && !info.system.includes(os.userInfo().username));
+    assert.throws(() => win.handlers['app:info'](from(win), 'x'), /takes no arguments/);
+  } finally {
+    if (!real) delete process.getSystemVersion;
+  }
+});
+
+test("each of these answers the app's own page only", async () => {
+  const win = await openWindow({ python: { restartPython: () => assert.fail('restarted') } });
+  const strangers = [
+    { ...from(win), senderFrame: { url: 'https://example.com/', parent: null } }, { ...from(win), sender: {} },
+    { ...from(win), senderFrame: null }, { ...from(win), senderFrame: { url: 'http://localhost:5173/', parent: {} } },
+  ];
+  for (const [channel, ...args] of [['app:info'], ['shell:openLink', 'source'], ['shell:openSettingsFolder'], ['service:restart'], ['menu:enable', []]]) {
+    for (const event of strangers) assert.throws(() => win.handlers[channel](event, ...args), /Only the FrostSweep page/, channel);
+  }
+});
+
+// --- Restarting the file service ---
+
+// A backend that answers /api/job with these, one after the other, and then not at all. api is null
+// once it is gone.
+async function withBackend({ api = API, answers = [], start = async () => API } = {}) {
+  const now = { api, restarts: 0, asked: 0, answers };
+  const win = await openWindow({
+    python: {
+      getApiInfo: () => now.api,
+      callBackend: async () => {
+        now.asked += 1;
+        const answer = now.answers.shift();
+        if (!answer) throw new Error('no answer');
+        return { json: async () => answer };
+      },
+      restartPython: async () => { now.restarts += 1; now.api = await start(); return now.api; },
+    },
+  });
+  return { win, now, restart: (...args) => win.handlers['service:restart'](from(win), ...args) };
+}
+const idle = { id: null, kind: null, current: 0, total: null };
+
+test('a file service that stopped starts again, once for two presses', async () => {
+  const { now, restart } = await withBackend({ api: null });
+  assert.deepEqual(await Promise.all([restart(), restart()]), ['restarted', 'restarted']);
+  assert.deepEqual([now.restarts, now.asked], [1, 0]);
+  assert.throws(() => restart('now'), /takes no arguments/);
+});
+
+test('a file service that still answers is left alone, also when its first answer is late', async () => {
+  const { now, restart } = await withBackend({ answers: [null, idle] });
+  assert.equal(await restart(), 'running');
+  assert.equal(now.restarts, 0);
+});
+
+test('one that no longer answers is started again only if it moves no files', async () => {
+  const quiet = await withBackend();
+  assert.equal(await quiet.restart(), 'restarted');
+  assert.equal(quiet.now.asked, 3, 'asked more than once');
+
+  // It moved files when it was last heard. The page gives up on it, and it stays silent.
+  const moving = await withBackend();
+  const progress = value => moving.win.handlers['window:progress'](from(moving.win), value);
+  progress(0);
+  progress(null);
+  await settle();
+  assert.equal(await moving.restart(), 'moving');
+  assert.equal(moving.now.restarts, 0);
+  // Once its process is gone, nothing moves any more
+  moving.now.api = null;
+  assert.equal(await moving.restart(), 'restarted');
+
+  // It said itself that the move is done, and hangs later
+  const done = await withBackend({ answers: [idle] });
+  done.win.handlers['window:progress'](from(done.win), 0.5);
+  done.win.handlers['window:progress'](from(done.win), null);
+  await settle();
+  assert.equal(await done.restart(), 'restarted');
+});
+
+test('a file service that does not start again says so, and can be tried again', async () => {
+  const error = console.error;
+  console.error = () => {};
+  try {
+    let tries = 0;
+    const { restart } = await withBackend({ api: null, start: async () => { tries += 1; if (tries === 1) throw new Error('no'); return API; } });
+    assert.equal(await restart(), 'failed');
+    assert.equal(await restart(), 'restarted');
+  } finally {
+    console.error = error;
+  }
+});
+
+test('when the file service stops, the question says that no file is lost, and Restart does not load the page again', async () => {
+  const asked = [];
+  let crash;
+  let restarts = 0;
+  const error = console.error;
+  console.error = () => {};
+  try {
+    const win = await openWindow({
+      isPackaged: true,
+      python: { startPython: async onCrash => { crash = onCrash; return API; }, restartPython: async () => { restarts += 1; return API; } },
+      dialog: { showMessageBox: async (_win, box) => { asked.push(box); return { response: 0 }; } },
+    });
+    await settle();
+    const loads = win.loaded.length;
+    await crash('Traceback: C:\\Users\\sam');
+    assert.deepEqual([asked[0].message, asked[0].detail, asked[0].buttons, asked[0].defaultId], [
+      "FrostSweep's file service stopped.",
+      'Your files are safe. If files were moving, the rest stay where they are, and you can put the moved ones back from History.',
+      ['Restart file service', 'Quit'], 0,
+    ]);
+    assert.equal(restarts, 1);
+    assert.deepEqual(win.webContents.sent, [['service:stopped']], 'the page is told at once');
+    assert.equal(win.loaded.length, loads, 'changes that are not saved stay on the page');
+  } finally {
+    console.error = error;
+  }
+});
+
+test('an app that cannot start says so in plain words, with what to do', async () => {
+  const boxes = [];
+  const error = console.error;
+  console.error = () => {};
+  try {
+    await openWindow({
+      isPackaged: true, python: { startPython: async () => { throw new Error('exit code 3 at C:\\x.py'); } },
+      dialog: { showErrorBox: (...box) => boxes.push(box) },
+    });
+    await settle();
+  } finally {
+    console.error = error;
+  }
+  assert.deepEqual(boxes.map(([title]) => title), ['FrostSweep could not start']);
+  assert.match(boxes[0][1], /^FrostSweep could not start its file service\.\n\nReinstall FrostSweep\./);
+  assert.doesNotMatch(boxes[0][1], /exit code|backend/);
 });

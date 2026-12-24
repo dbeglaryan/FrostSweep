@@ -47,11 +47,10 @@ interface Props {
   onOptions: (next: TidyOptions) => void;
   onEditRule: (rule: string | null) => void;  // Rules opens, at this rule when it is named
   looked: string | null;             // how many files the look has come to
-  onSaveReceipt: () => void;
 }
 
 /**
- * Tidy (sections 4.6 and 5.1 to 5.7 of the design): Welcome until a folder is chosen, then the
+ * Tidy: Welcome until a folder is chosen, then the
  * folder card and what its plan says. Choosing a folder makes the plan at once. It reads only, and
  * nothing moves until the plan dialog's Move.
  */
@@ -166,7 +165,7 @@ export default function TidyView(p: Props) {
       {p.undoRun && p.lastRun && (
         <LastRunCard
           run={p.undoRun} last={p.lastRun} locked={p.locked || p.serviceDown}
-          onUndo={p.onUndo} onSeeMoved={p.onSeeMoved} onSaveReceipt={p.onSaveReceipt}
+          onUndo={p.onUndo} onSeeMoved={p.onSeeMoved}
         />
       )}
       {p.status}

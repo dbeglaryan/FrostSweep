@@ -3,6 +3,10 @@
   "version": "2.0.0",
   "description": "Cross-platform file organizer with smart categorization, duplicate detection, and undo support",
   "main": "electron/dist/main.js",
+  "homepage": "https://github.com/dbeglaryan/FrostSweep",
+  "bugs": {
+    "url": "https://github.com/dbeglaryan/FrostSweep/issues"
+  },
   "author": "",
   "license": "MIT",
   "private": true,

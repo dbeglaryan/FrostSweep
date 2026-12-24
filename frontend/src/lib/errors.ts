@@ -1,11 +1,11 @@
-// What the page says when something does not work: the notice wording of sections 6.1 and 6.2 of
-// the design. One bold sentence says what happened, one plain sentence what to do, and there is at
+// What the page says when something does not work: the wording of the notices.
+// One bold sentence says what happened, one plain sentence what to do, and there is at
 // most one action. The engine's own text is technical: it goes to the console, never to the page.
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import { ApiError } from '../api/client.ts';
-import type { OrganizeResult, Plan } from '../types';
-import { countFiles, formatCount, joinAnd } from './format.ts';
+import type { OrganizeResult, Plan, UndoResult } from '../types';
+import { countFiles, formatCount, formatWhen, joinAnd } from './format.ts';
 import { categoryLabel } from './plan.ts';
 
 /** What the notice's button does. The page shows a button only for actions it can do yet. */
@@ -19,7 +19,7 @@ export type ProblemAction =
   | 'show-in-folder';  // Show in folder: the one file that did not move
 
 export type ProblemKind =
-  | 'service' | 'refused' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'stopped' | 'out-of-date' | 'journal' | 'newer-run'
+  | 'service' | 'refused' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'stopped' | 'out-of-date' | 'journal' | 'run-missing'
   | 'destination' | 'rule-name' | 'receipt' | 'not-moved' | 'not-put-back' | 'version' | 'other';
 
 export interface Problem {
@@ -33,7 +33,7 @@ export interface Problem {
 
 /** What the person was doing when it went wrong. */
 export type Doing =
-  | 'connect' | 'look' | 'plan' | 'move' | 'undo' | 'check-undo' | 'copies' | 'save-rules' | 'delete-rule' | 'receipt';
+  | 'connect' | 'look' | 'plan' | 'move' | 'undo' | 'check-undo' | 'history' | 'clear-history' | 'copies' | 'save-rules' | 'delete-rule' | 'receipt';
 
 export interface ErrorContext {
   doing: Doing;
@@ -70,7 +70,7 @@ export function driveOf(path: string): string | null {
 const NO_SPACE = /no space left|not enough space|disk is full|errno 28\b|winerror 112\b/i;
 const NO_PERMISSION = /permission denied|access is denied|access denied|errno 13\b|winerror 5\b/i;
 
-/** Why a write failed, as the engine says it with journal_write_failed and export_failed (E10). */
+/** Why a write failed, as the engine says it with journal_write_failed and export_failed. */
 type WriteCause = 'no_space' | 'no_permission' | 'other';
 
 // The cause the engine sent. An older one sends none, so its message decides.
@@ -90,8 +90,7 @@ function noSpaceText(message: string): string {
   return `There may be no free space on ${quotedDrive(message) ?? 'the drive that holds the settings folder'}. Free some space, then try again.`;
 }
 
-// For a reply without a code, the status and the start of the engine's message decide, as section
-// 6.1 of the design says.
+// For a reply without a code, the status and the start of the engine's message decide.
 const PROTECTED = /is a system, program or app data folder|^The root of the disk cannot be organized|' holds (Windows|your home folder)\./;
 // One sentence of the engine for each rule whose folder cannot be used. Several are joined by spaces.
 const DESTINATION = /(?:The|Windows reads the) destination of '(.+?)' (must not be in a system|cannot be checked|goes through a link|as another name|must be a full path|must be text|is not set to a full path)/g;
@@ -159,9 +158,10 @@ function rulesChangedProblem(detail: string): Problem {
     'The rules changed while it was being made. Nothing has moved.', 'review-again', detail);
 }
 
-function newerRunProblem(detail: string): Problem {
-  return problem('newer-run', 'warn', 'Another run is now the latest one.',
-    'Check it in History, then press Undo again.', 'open-history', detail);
+// Another window cleared the history.
+function runMissingProblem(detail: string): Problem {
+  return problem('run-missing', 'warn', 'This run is no longer in History.',
+    'Its files stay where they are now.', 'open-history', detail);
 }
 
 // What did not happen, as every request that needs the undo record can fail on it. 'check-undo' is
@@ -170,6 +170,8 @@ const NO_RECORD: Partial<Record<Doing, string>> = {
   undo: 'Nothing was put back, because the undo record could not be opened.',
   receipt: 'The receipt was not saved, because the undo record could not be opened.',
   'check-undo': 'FrostSweep could not check which files can be put back.',
+  history: 'FrostSweep could not read the history.',
+  'clear-history': 'The history was not cleared, because the undo record could not be opened.',
 };
 
 function journalProblem(cause: WriteCause, message: string, doing: Doing, detail: string): Problem {
@@ -261,7 +263,7 @@ function ruleNameProblem(message: string, detail: string): Problem | null {
   return null;
 }
 
-// The receipt of the latest run (section 5.10). The place to save it is chosen in a dialog, so most
+// The receipt of the latest run. The place to save it is chosen in a dialog, so most
 // problems are fixed by choosing another place.
 function noRunProblem(detail: string): Problem {
   return problem('receipt', 'warn', 'There is no run to save yet.', 'Tidy a folder first. Then its receipt can be saved.', null, detail);
@@ -322,6 +324,8 @@ function otherProblem(ctx: ErrorContext, detail: string, status = 0): Problem {
     move: ['FrostSweep could not finish moving the files.', 'Files that moved can be put back with Undo.'],
     undo: ['FrostSweep could not put the files back.', 'Your files are where they were before Undo. Try again.'],
     'check-undo': ['FrostSweep could not check which files can be put back.', 'Your files are safe. Try again.'],
+    history: ['FrostSweep could not read the history.', 'Your files are safe. Try again.'],
+    'clear-history': ['FrostSweep could not clear the history.', 'Your files are where they were. Try again.'],
     copies: [`FrostSweep could not look for copies in ${name}.`, 'Your files are safe. Try again.'],
     'save-rules': ['FrostSweep could not save the rules.', 'Your changes are still on screen. Try again.'],
     'delete-rule': ['FrostSweep could not delete the rule.', 'It is still in your rules, and no file was touched.'],
@@ -330,11 +334,11 @@ function otherProblem(ctx: ErrorContext, detail: string, status = 0): Problem {
   return problem('other', 'danger', title, text, ctx.doing === 'move' || ctx.doing === 'delete-rule' ? null : 'try-again', detail);
 }
 
-/** The error codes of the engine (E10 in section 12 of the design). */
+/** The error codes of the engine. */
 export type ErrorCode =
   | 'no_folder' | 'folder_missing' | 'not_a_folder' | 'reserved_name' | 'bad_destination' | 'bad_category_name'
   | 'unknown_category' | 'wrong_token' | 'wrong_host' | 'wrong_origin' | 'catch_all_category' | 'plan_with_dry_run' | 'nothing_to_export' | 'export_folder_missing' | 'export_file_type'
-  | 'protected_folder' | 'busy' | 'stopped' | 'plan_out_of_date' | 'categories_changed' | 'newer_run' | 'journal_write_failed'
+  | 'protected_folder' | 'busy' | 'stopped' | 'plan_out_of_date' | 'categories_changed' | 'run_missing' | 'unknown_items' | 'journal_write_failed'
   | 'export_failed' | 'invalid_request' | 'not_found' | 'method_not_allowed' | 'internal_error' | 'http_error';
 
 type Handler = (err: ApiError, ctx: ErrorContext, detail: string) => Problem;
@@ -371,7 +375,8 @@ const BY_CODE: Record<ErrorCode, Handler> = {
   stopped: (_err, _ctx, detail) => stoppedProblem(detail),
   plan_out_of_date: (_err, _ctx, detail) => outOfDateProblem(detail),
   categories_changed: (_err, _ctx, detail) => rulesChangedProblem(detail),
-  newer_run: (_err, _ctx, detail) => newerRunProblem(detail),
+  run_missing: (_err, _ctx, detail) => runMissingProblem(detail),
+  unknown_items: unexplained,
   journal_write_failed: (err, ctx, detail) => journalProblem(writeCauseOf(err), err.message, ctx.doing, detail),
   export_failed: (err, _ctx, detail) => saveFailedProblem(err.status, writeCauseOf(err), err.message, detail),
   invalid_request: unexplained,
@@ -398,10 +403,11 @@ export function rulesChanged(err: unknown): boolean {
 
 /**
  * Whether the file service stopped making a plan, as it does for whatever is asked next, such as
- * Undo. The Tidy page then asks again once that is done, so nobody needs to be told.
+ * Undo, or started again meanwhile, and lost it. The Tidy page then asks again once that is done, so
+ * nobody needs to be told.
  */
 export function planStopped(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 409 && err.code === 'stopped';
+  return err instanceof ApiError && ((err.status === 409 && err.code === 'stopped') || (err.status === 0 && err.code === 'restarted'));
 }
 
 const NO_RECORD_SENTENCE = /^(Nothing was (moved|put back)|No log was exported), because the undo record could not be|^The undo record could not be opened/;
@@ -417,7 +423,6 @@ function byMessage(err: ApiError, ctx: ErrorContext, detail: string): Problem {
   if (status === 409 && /^FrostSweep is already moving files/.test(message)) return busyProblem(message, detail);
   if (status === 409 && /^This plan is out of date/.test(message)) return outOfDateProblem(detail);
   if (rulesChanged(err)) return rulesChangedProblem(detail);
-  if (status === 409 && /^Another run is now the latest one/.test(message)) return newerRunProblem(detail);
   if (status === 500 && NO_RECORD_SENTENCE.test(message)) {
     return journalProblem(writeCauseOf(err), message, ctx.doing, detail);
   }
@@ -431,14 +436,14 @@ function byMessage(err: ApiError, ctx: ErrorContext, detail: string): Problem {
     const found = receiptProblem(err, detail);
     if (found) return found;
   }
-  // A 403 that is not a refused folder comes from the check of the connection itself (FS-T5).
+  // A 403 that is not a refused folder comes from the check of the connection itself.
   if (status === 403) return serviceProblem(detail);
   return otherProblem(ctx, detail, status);
 }
 
 /**
  * The notice for an error from the file service, or from anything else that went wrong. The
- * engine's code decides (E10), and its cause where it gives one. A reply without a known code is
+ * engine's code decides, and its cause where it gives one. A reply without a known code is
  * read by its status and message.
  */
 export function describeError(err: unknown, ctx: ErrorContext): Problem {
@@ -456,8 +461,8 @@ export function describeError(err: unknown, ctx: ErrorContext): Problem {
   return byMessage(err, ctx, detail);
 }
 
-/** Why one file did not move or go back (section 6.2). */
-export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken' | 'together' | 'way' | 'other';
+/** Why one file did not move or go back. */
+export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken' | 'together' | 'way' | 'moved-again' | 'other';
 
 /**
  * The cause in a message from a move or a put back, such as "in use by another program". The code
@@ -467,6 +472,7 @@ export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken
 export function causeOf(message: string, code?: string): Cause {
   if (code === 'family' || code === 'put_back' || /^(Kept with a file it belongs with|Moved, then put back)/.test(message)) return 'together';
   if (code === 'link_on_the_way' || code === 'folder_replaced') return 'way';
+  if (code === 'moved_again') return 'moved-again';
   if (code === 'changed' || code === 'gone') return code;
   if (code === 'name_taken') return 'taken';
   if (/in use by another program|being used by another process|winerror 3[23]\b/i.test(message)) return 'open';
@@ -484,6 +490,7 @@ export interface NotDone {
   cause: Cause;
   drive: string | null;  // where it did not fit, for 'full'
   detail: string;        // the engine's own words, for the console
+  laterRun?: string;     // when the run started that moved it again, for 'moved-again'
 }
 
 // A file that did move, but could not go back after one kept together with it had failed.
@@ -523,8 +530,18 @@ export function notMoved(
   return [...late, ...failed];
 }
 
-/** The files Undo could not put back, from its "{name} no longer exists" and "{name}: {why}" lines. */
-export function undoNotDone(errors: string[]): NotDone[] {
+/**
+ * The files Undo could not put back. The file service lists each with a code. From an older one, only
+ * its lines "{name} no longer exists" and "{name}: {why}" tell.
+ */
+export function undoNotDone(errors: string[], listed?: UndoResult['not_put_back']): NotDone[] {
+  if (listed) {
+    return listed.map(f => ({
+      name: baseName(f.path), path: f.path, drive: null, detail: f.error, laterRun: f.later_run?.started,
+      // 'failed' has its reason in the sentence only
+      cause: causeOf(f.error.slice(f.error.indexOf(': ') + 2), f.code),
+    }));
+  }
   return errors.map(line => {
     const gone = /^(.+) no longer exists$/.exec(line);
     if (gone) return { name: gone[1], path: gone[1], cause: 'gone' as Cause, drive: null, detail: line };
@@ -533,6 +550,8 @@ export function undoNotDone(errors: string[]): NotDone[] {
     return { name, path: name, cause: causeOf(split > 0 ? line.slice(split + 2) : line), drive: null, detail: line };
   });
 }
+
+const laterRun = (d: NotDone) => (d.laterRun ? ` by the run of ${formatWhen(d.laterRun)}` : ' by a later run');
 
 /** One line for a file that did not move, or with `undo`, did not go back. */
 export function describeNotDone(d: NotDone, undo = false): string {
@@ -545,6 +564,7 @@ export function describeNotDone(d: NotDone, undo = false): string {
     case 'taken': return `Another file took the new name of ${d.path} after the plan was made.`;
     case 'together': return `${d.path} stayed, because a file kept together with it could not move.`;
     case 'way': return `${d.path} stayed, because a folder on its way was replaced or is now a link.`;
+    case 'moved-again': return `${d.path} was moved again${laterRun(d)}, or changed before that. Undo that run first.`;
     default: return undo ? `${d.path} could not be put back.` : `${d.path} could not move.`;
   }
 }
@@ -559,6 +579,7 @@ const ONE_FILE: Record<Cause, (name: string, folder: string, drive: string) => s
   taken: (n, f) => `Another file took the new name of ${n} after the plan was made. Tidy ${f} again to move it.`,
   together: (n, f) => `${n} stayed, because a file kept together with it could not move. Tidy ${f} again to try once more.`,
   way: (n, f) => `${n} stayed, because a folder on its way was replaced or is now a link. Tidy ${f} again to try once more.`,
+  'moved-again': n => `${n} was moved again by a later run.`,
   other: (n, f) => `${n} could not move. Tidy ${f} again to try once more.`,
 };
 
@@ -572,9 +593,10 @@ const MANY_FILES: Record<Cause, [string, string]> = {
   taken: ['had its new name taken after the plan was made', 'had their new names taken after the plan was made'],
   together: ['stayed with a file it is kept together with', 'stayed with files they are kept together with'],
   way: ['had a folder on its way replaced', 'had a folder on their way replaced'],
+  'moved-again': ['was moved again by a later run', 'were moved again by later runs'],
   other: ['ran into another problem', 'ran into other problems'],
 };
-const CAUSE_ORDER: Cause[] = ['open', 'permission', 'changed', 'gone', 'full', 'taken', 'together', 'way', 'other'];
+const CAUSE_ORDER: Cause[] = ['open', 'permission', 'changed', 'gone', 'full', 'taken', 'together', 'way', 'moved-again', 'other'];
 
 function driveWords(list: NotDone[]): string {
   const drives = [...new Set(list.map(d => d.drive))];
@@ -583,7 +605,7 @@ function driveWords(list: NotDone[]): string {
 
 /**
  * "2 are open in another program, 1 needs a permission FrostSweep does not have, and 1 changed after
- * the plan was made": largest first, and in the order of section 6.2 when two are as large.
+ * the plan was made": largest first, and in the order of CAUSE_ORDER when two are as large.
  */
 export function causesSentence(list: NotDone[], locale?: string): string {
   const counts = CAUSE_ORDER.map(cause => ({ cause, items: list.filter(d => d.cause === cause) }))
@@ -624,7 +646,9 @@ export function notPutBackProblem(
   const title = `${countFiles(list.length, locale)} could not be put back.`;
   // The file service counts a file that can go back only while it is where FrostSweep moved it.
   // With none left, those that failed for another reason have gone meanwhile too.
-  const stuck = remaining > 0 ? list.filter(d => d.cause !== 'gone') : [];
+  // Not those that something else holds back: they are not counted, and are still there.
+  const held = (d: NotDone) => d.cause === 'moved-again' || d.cause === 'way' || d.cause === 'together';
+  const stuck = list.filter(d => held(d) || (remaining > 0 && d.cause !== 'gone'));
   if (stuck.length === 0) {
     return problem('not-put-back', 'warn', title, list.length === 1
       ? `${list[0].name} is no longer where FrostSweep moved it, so it cannot be put back.`
@@ -633,7 +657,15 @@ export function notPutBackProblem(
   const again = `then press ${button} again.`;
   const permissions = stuck.every(d => d.cause === 'permission');
   let text: string;
-  if (stuck.length < list.length) {
+  if (stuck.some(held)) {
+    // Closing a program does not help these. "Show which" says it for each file.
+    const [one] = stuck;
+    text = list.length > 1 ? `${causesSentence(list, locale)}.`
+      : one.cause === 'moved-again' ? `${one.name} was moved again${laterRun(one)}, or changed before that. Undo that run first, ${again}`
+        : one.cause === 'way' ? `A folder on the way to ${one.name} was replaced or is now a link, so it stays where it is.`
+          : `${one.name} stays with a file it is kept together with, which cannot go back.`;
+    if (list.length > 1 && stuck.every(d => d.cause === 'moved-again')) text += ` Undo the later runs first, ${again}`;
+  } else if (stuck.length < list.length) {
     // Some are gone and some can go back: the sentence says which can.
     const which = stuck.length === 1 ? 'the one that can still go back'
       : `the ${formatCount(stuck.length, locale)} that can still go back`;
@@ -650,13 +682,42 @@ export function notPutBackProblem(
   return problem('not-put-back', 'warn', title, text, 'try-again');
 }
 
-/** The notice when the file service is another version than the app (E7). */
+/** The notice when the file service is another version than the app. */
 export function versionProblem(version: string): Problem {
   return problem('version', 'warn', `The file service is a different version (${version}).`,
     'Reinstall FrostSweep to fix this.', null);
 }
 
-/** The words of the page that replaces the window when it fails (section 5.17). */
+/**
+ * The notice while the file service is down, after "Restart file service" was pressed: 'busy' while it
+ * starts, and why it did not when it did not.
+ */
+export function restartProblem(state: RestartState | null): Problem {
+  const down = serviceProblem();
+  if (state === 'busy') return { ...down, text: 'Your files are safe. The file service is starting again.' };
+  if (state === 'failed') {
+    return { ...down, title: 'The file service did not start.', text: 'Your files are safe. Try again. If it happens again, close FrostSweep and open it again.' };
+  }
+  if (state === 'moving') {
+    return {
+      ...down, title: 'The file service does not answer, and it may still be moving files.',
+      text: 'No file is lost. Wait a moment, then try again. If it goes on, close FrostSweep and open it again.',
+    };
+  }
+  return down;
+}
+export type RestartState = 'busy' | 'failed' | 'moving';
+
+/**
+ * What Copy details takes from a page that failed. The folder of the program goes out of it: it can
+ * hold the name of the person, and problem reports are public.
+ */
+export function windowErrorDetails(error: Error | null, stack: string, agent: string): string {
+  return ['FrostSweep window error', `${error?.name}: ${error?.message}`, error?.stack ?? '', stack, agent]
+    .filter(Boolean).join('\n').replace(/\b(?:file|https?):\/\/\S*\//g, '');
+}
+
+/** The words of the page that replaces the window when it fails. */
 export const WINDOW_PROBLEM = {
   title: 'Something went wrong in this window',
   text: 'Your files are safe. Nothing moves without your approval. Reload the window to continue.',

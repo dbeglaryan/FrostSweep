@@ -1,4 +1,4 @@
-/* Component styles from section 3.9 of the design. They live in Tailwind's components layer, so a
+/* Component styles. They live in Tailwind's components layer, so a
    utility class on the same element still wins over them, and Tailwind's base styles never do.
    The layer order is repeated here so it holds even if this file loads before index.css. */
 @layer theme, base, components, utilities;
@@ -144,8 +144,8 @@
     background: var(--accent);
   }
 
-  /* The shell of section 4.2: the nav pane, then the page over the bottom strip. Only the page
-     scrolls, so the nav pane and the strip stay in view. The shell is the container of section 10,
+  /* The shell: the nav pane, then the page over the bottom strip. Only the page
+     scrolls, so the nav pane and the strip stay in view. The shell is a container,
      so a narrow window and a zoomed one get the same layout. */
   .shell { container: app / inline-size; height: 100vh; }
   .app {
@@ -187,7 +187,13 @@
   .t-title { margin: 0; font-size: 1.25rem; line-height: 1.75rem; font-weight: 600; }
   .t-section { margin: 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
 
-  /* The bottom strip of section 4.4. The width of the window picks the long or the short text. */
+  /* "Where did it go?", with its key at the end. The key goes once there is something in the field. */
+  .nav > .nav-find { flex: none; min-width: 0; margin-bottom: 8px; }
+  .nav-find > kbd { position: absolute; right: 6px; top: 7px; pointer-events: none; }
+  .nav-find > input:placeholder-shown { padding-right: 3.25rem; }
+  .nav-find > input:not(:placeholder-shown) + kbd { display: none; }
+
+  /* The bottom strip. The width of the window picks the long or the short text. */
   .strip {
     flex: none;
     display: flex;
@@ -222,7 +228,19 @@
   .list > li:last-child { border-bottom: 0; }
   .list-icon { margin-top: 2px; color: var(--text-2); }
   .meta { color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  /* Show more puts the focus on the first new row, and Put back on the row itself */
+  .runs > li:focus-visible { outline-offset: -2px; }
+  /* What a search found. With nothing to say it takes no room, and stays for screen readers. */
+  .found { display: flex; flex-direction: column; gap: 8px; }
+  .found:has(> :only-child:empty) { position: absolute; }
+  .find-row { display: flex; gap: 8px; }
+  .find-row > .btn { flex: none; }
+  /* Clear is beside the field, so the browser's own cross is not needed */
+  .find-row input::-webkit-search-cancel-button { display: none; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  /* What came of a button, under it. Empty, it takes no room, and stays for screen readers. */
+  .acts > .note { flex-basis: 100%; }
+  .acts > .note:empty { position: absolute; }
   /* A state is a word with an icon, never a colour alone */
   .state { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; line-height: 1rem; color: var(--text-2); }
   .state-ok { color: var(--ok); }
@@ -256,7 +274,7 @@
   .copies > li:focus-visible { outline-offset: -2px; }
 
   /* Below 44rem the nav pane becomes a top row: the brand with Settings, then the four views as
-     tabs with a 2 px underline on the current one (section 10). */
+     tabs with a 2 px underline on the current one. */
   @container app (max-width: 44rem) {
     .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .nav {
@@ -272,6 +290,7 @@
     .brand { flex: 1; padding: 4px 8px 4px 4px; }
     .nav-narrow { display: inline-flex; }
     .nav-end { display: none; }
+    .nav-find { display: none; }
     .nav-list { flex-direction: row; width: 100%; gap: 0; overflow-x: auto; }
     .nav-item { width: auto; min-height: 2.5rem; padding: 0 12px; gap: 8px; border-radius: 0; }
     /* The row of tabs can scroll sideways, which would cut off a ring drawn outside a tab */
@@ -299,7 +318,7 @@
     .scroll { flex: none; overflow: visible; }
   }
 
-  /* The 2 px line of section 3.9, accent on the line colour: the share of a row, or how far work
+  /* The 2 px line, accent on the line colour: the share of a row, or how far work
      has got. Its width follows without easing. The track keeps the line colour with more contrast
      too (see index.css). */
   .line { position: relative; display: block; height: 2px; background: var(--track); }
@@ -327,7 +346,7 @@
   .sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
   .sec-head > .btn-link { margin-left: auto; }
 
-  /* Welcome (section 5.1): the folders are one list of choices in a card, the chosen one filled. */
+  /* Welcome: the folders are one list of choices in a card, the chosen one filled. */
   .welcome { display: flex; flex-direction: column; gap: 16px; }
   .choices { margin: 0; padding: 0; list-style: none; }
   .choice {
@@ -437,7 +456,7 @@
   .switch:disabled { border-style: dashed; cursor: not-allowed; }
   .switch-state { min-width: 1.75rem; }
 
-  /* The Change folder menu (section 5.5), under its button. */
+  /* The Change folder menu, under its button. */
   .menu-anchor { position: relative; flex: none; }
   .folder-menu {
     position: absolute;
@@ -492,7 +511,7 @@
   .spin-wait { visibility: hidden; }
   @keyframes turn { to { transform: rotate(360deg); } }
 
-  /* Where files will go (section 5.3): a row per folder, most files first, with the 2 px line under
+  /* Where files will go: a row per folder, most files first, with the 2 px line under
      it showing its share of the largest row. */
   .wfg { margin: 0; padding: 0; list-style: none; }
   .wfg > li {
@@ -514,7 +533,7 @@
   .wfg .dest > .det > svg { margin-top: 0; }
   .together { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; }
 
-  /* The last-run card (section 5.11), over the folder card while the run can be undone. */
+  /* The last-run card, over the folder card while the run can be undone. */
   .lastrun { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; }
   .lastrun > .lastrun-icon { grid-row: span 3; margin-top: 2px; color: var(--ok); }
   .lastrun > .acts { justify-content: flex-start; margin-top: 4px; }
@@ -573,7 +592,7 @@
   }
   .menu-item:hover { background: var(--raised); }
 
-  /* The plan (section 5.8): 60rem wide at most and 16 px from the edges of the window. Only its
+  /* The plan: 60rem wide at most and 16 px from the edges of the window. Only its
      body scrolls, so the title and the buttons stay in view. Display is set only while it is open:
      a closed dialog stays hidden. */
   .plan-dlg {
@@ -653,7 +672,7 @@
   .grp-h > button[aria-expanded=false] .chev { transform: rotate(-90deg); }
   .grp-h .gi { grid-area: icon; }
   .grp-h .name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
-  /* With the space before it, 4 px more make the 8 px gap of the design. */
+  /* With the space before it, 4 px more make an 8 px gap. */
   .grp-h .name > small { margin-left: 4px; color: var(--text-2); font-size: 0.875rem; font-weight: 400; }
   .grp-h .num { grid-area: num; color: var(--text-2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .grp-h .dest { grid-area: dest; display: none; }
@@ -862,6 +881,26 @@
     .savebar { position: static; }
   }
 
+  /* Settings: what each one is about, with its button at the end of the row. */
+  .settings-list > li { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 16px; }
+  .settings-list > li > .btn { justify-self: end; }
+  .settings-list > li > .note { grid-column: 1 / -1; }
+  @container app (max-width: 44rem) {
+    .settings-list > li { grid-template-columns: minmax(0, 1fr); }
+    .settings-list > li > .btn { justify-self: start; }
+  }
+  /* About: two versions and a promise, each after its name. */
+  .about-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 12px 0 0; }
+  .about-facts > dt { color: var(--text-2); }
+  .about-facts > dd { margin: 0; overflow-wrap: anywhere; }
+  .about-facts + p { min-height: 1rem; margin-top: 8px; }
+  .dlg-foot > .dlg-end { margin-left: auto; }
+  /* The keys, each in a row of its own */
+  .keys { width: 100%; border-collapse: collapse; }
+  .keys th, .keys td { padding: 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .keys thead th { color: var(--text-2); font-size: 0.75rem; line-height: 1rem; font-weight: 600; }
+  .keys tbody th { font-weight: 400; }
+
   /* A small question, such as before a rule is deleted. */
   .small-dlg {
     width: min(30rem, calc(100vw - 2rem));
@@ -879,8 +918,11 @@
      title and the buttons stay in view. */
   .mid-dlg { width: min(40rem, calc(100vw - 2rem)); overflow: hidden; }
   .mid-dlg[open] { display: flex; flex-direction: column; }
+  .about-dlg { width: min(30rem, calc(100vw - 2rem)); }
   .mid-dlg > .dlg-head, .mid-dlg > .dlg-foot { flex: none; }
   .mid-dlg > .small-dlg-text { position: relative; flex: 0 1 auto; min-height: 0; overflow: auto; }
+  /* As wide as the dialog, which would cut off a ring outside it */
+  .mid-dlg > .small-dlg-text:focus-visible { outline-offset: -2px; }
   .small-dlg > .dlg-foot { justify-content: flex-end; }
   @container app (max-width: 36rem) {
     .small-dlg-text { padding: 0 16px 16px; }

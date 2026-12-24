@@ -19,7 +19,7 @@ export function useJob(kind: JobStatus['kind']): JobStatus | null {
         const next = await getJob();
         if (!stopped && next.kind === kind) setJob(next);
       } catch {
-        // No answer: the page finds that out from the request it waits for. The last count stays.
+        // No answer. The client told the page, also when the file service only hangs. The last count stays.
       }
       if (!stopped) timer = window.setTimeout(ask, POLL_MS);
     };

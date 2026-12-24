@@ -6,6 +6,8 @@ import { app } from 'electron';
 // Compiled code runs from <root>/electron/dist, so the project root is two folders up.
 const APP_ROOT = path.join(__dirname, '..', '..');
 const START_TIMEOUT_MS = 60000;
+// How long a backend that was stopped may take to end. On macOS and Linux it is killed after 3 seconds.
+const END_TIMEOUT_MS = 10000;
 
 /** The header that carries the backend's secret. The backend refuses every call without it. */
 export const TOKEN_HEADER = 'X-FrostSweep-Token';
@@ -19,6 +21,7 @@ export interface ApiInfo {
 let pythonProcess: ChildProcess | null = null;
 let starting: Promise<ApiInfo> | null = null;
 let api: ApiInfo | null = null; // set only while a healthy backend is running
+let leaving: ChildProcess | null = null; // stopped, and perhaps not out of memory yet
 let stops = 0; // raised by stopPython(), so a start that has not spawned yet can see it
 
 // The line the backend prints once it has its port. backend/main.py writes it.
@@ -128,6 +131,10 @@ export function stopPython() {
   console.log('Stopping Python backend...');
   pythonProcess = null;
   api = null;
+  if (proc.exitCode === null && proc.signalCode === null) {
+    leaving = proc;
+    proc.once('exit', () => { if (leaving === proc) leaving = null; });
+  }
 
   if (process.platform === 'win32') {
     // On Windows, kill() always terminates immediately
@@ -145,6 +152,20 @@ export function stopPython() {
       }
     }, 3000);
   }
+}
+
+/**
+ * End the backend if one runs, wait until it is out of memory, and start a new one with a new secret.
+ * Two backends never work on the same files. The caller makes sure that the old one moves none.
+ */
+export async function restartPython(onCrash: (detail: string) => void): Promise<ApiInfo> {
+  if (api !== null) stopPython();
+  const deadline = Date.now() + END_TIMEOUT_MS;
+  while (leaving !== null) {
+    if (Date.now() > deadline) throw new Error('The backend that was stopped does not end.');
+    await new Promise(r => setTimeout(r, 50));
+  }
+  return startPython(onCrash);
 }
 
 /** Address and secret of the running backend, or null when there is none. */

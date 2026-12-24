@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,7 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from core import config as cfg
-from core import duplicates, families, journal, safety, scanner, syncroots
+from core import duplicates, families, history, journal, safety, scanner, syncroots
 from core.config import ConfigDict
 from core.families import Families
 from core.filters import apply_filters
@@ -179,6 +179,8 @@ STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron
 # The most files /api/origins reads in one call. Each is read, and the plan shows its rows 200
 # at a time, so the UI asks for the rows on screen.
 MAX_ORIGINS = 200
+# The most rows /api/history returns in one call. Each file among them is looked at on the disk.
+MAX_HISTORY = 200
 
 
 def _categories() -> list[str]:
@@ -311,10 +313,12 @@ _NOT_MOVED = "Nothing was moved, because the undo record could not be saved"
 _NOT_PUT_BACK = "Nothing was put back, because the undo record could not be opened"
 _NOT_EXPORTED = "No log was exported, because the undo record could not be opened"
 _NOT_CHECKED = "The undo record could not be opened"
+_NOT_FORGOTTEN = "The history was not cleared, because the undo record could not be opened"
 
 
 @contextlib.contextmanager
-def _undo_record(wait: float, refusal: str) -> Iterator[list[journal.Run]]:
+def _undo_record(wait: float, refusal: str,
+                 broken: list[str] | None = None) -> Iterator[list[journal.Run]]:
     """The undo record to ourselves, also from another FrostSweep that uses the same settings
     folder, with every run in it, settled (journal.load_all).
 
@@ -322,12 +326,13 @@ def _undo_record(wait: float, refusal: str) -> Iterator[list[journal.Run]]:
     write there, the folder cannot be made or the lock file opened, and loading the runs
     can fail the same way. That is a 500 journal_write_failed with its cause, beginning with
     refusal, as a failed save of the record is. Nothing has started then. A record in use is still
-    journal.Busy, and an error inside the with block is not relabelled.
+    journal.Busy, and an error inside the with block is not relabelled. broken gets the names of
+    the records that cannot be read.
     """
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(journal.job_lock(_runs_dir(), wait))
-            runs = journal.load_all(_runs_dir())
+            runs = journal.load_all(_runs_dir(), broken)
         except OSError as e:
             raise ApiError(500, 'journal_write_failed', f"{refusal}: {e}",
                            cause=_write_cause(e)) from e
@@ -401,7 +406,8 @@ class CancelRequest(BaseModel):
     id: str  # the job as /api/job names it
 
 class UndoRequest(BaseModel):
-    run_id: str | None = None
+    run_id: str | None = None  # the run to undo, or None for the latest with files to put back
+    items: list[int] | None = None  # only these files of that run, by their number in it
 
 class PreviewRequest(BaseModel):
     folder: str
@@ -425,6 +431,7 @@ class AddCategoryRequest(BaseModel):
 
 class ExportLogRequest(BaseModel):
     save_path: str
+    run_id: str | None = None  # None: the latest run with a log
 
 class CategoryIn(BaseModel):
     # Typed, so a string sent as the extension list is refused instead of read letter by letter.
@@ -784,29 +791,92 @@ def undo_status() -> dict[str, Any]:
         return {"busy": True, "run": None}  # that job has the undo record until it ends
     try:
         with _undo_record(STATUS_WAIT_SECONDS, _NOT_CHECKED) as runs:
-            run = journal.newest_undoable(runs)
+            found = history.History(runs).newest()
     except journal.Busy:
         return {"busy": True, "run": None}
-    if run is None:
+    if found is None:
         return {"busy": False, "run": None}
+    run, count = found
+    known = history.summary(run)
     return {"busy": False, "run": {
-        "id": run.id, "started": run.info.get('started', ''),
-        "folder": run.info.get('folder', ''), "count": len(run.undoable()),
+        "id": run.id, "started": known['started'], "folder": known['folder'],
+        # count is what Undo would put back now, moved what the run moved in all, back what is
+        # back already, and stayed what it was to move and left, or None if it is not recorded.
+        "count": count, "moved": known['moved'], "back": known['back'], "stayed": known['stayed'],
     }}
+
+
+def _run_named(runs: list[journal.Run], run_id: str) -> journal.Run:
+    run = next((r for r in runs if r.id == run_id), None)
+    if run is None:
+        raise ApiError(404, 'run_missing', "This run is not in the history.")
+    return run
 
 
 @app.post("/api/undo")
 def undo(req: UndoRequest | None = None) -> dict[str, Any]:
+    """Put back the files of a run, or some of them. Without a run, those of the latest one."""
+    run_id, items = (req.run_id, req.items) if req else (None, None)
+    if items is not None and run_id is None:
+        raise ApiError(400, 'unknown_items', "Items are numbers within a run. Send run_id too.")
     with (_jobs.run('undo', PLAN_WAIT_SECONDS) as job,
           _undo_record(JOB_WAIT_SECONDS, _NOT_PUT_BACK) as runs):
-        run = journal.newest_undoable(runs)
-        if run is None:
-            return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "conflicts": [],
-                    "remaining": 0, "stopped": False}
-        if req and req.run_id and req.run_id != run.id:
-            raise ApiError(409, 'newer_run',
-                           "Another run is now the latest one. Check it and press Undo again.")
-        return undo_run(run, job)
+        if run_id is not None:
+            run = _run_named(runs, run_id)
+            unknown = sorted(set(items or ()).difference(run.items))
+            if unknown:
+                raise ApiError(400, 'unknown_items',
+                               f"This run has no item {', '.join(map(str, unknown[:5]))}.")
+        elif found := history.History(runs).newest():
+            run = found[0]
+        else:
+            run = None
+        if run is None or not run.tally.moved:
+            return {"success": 0, "failed": 0, "errors": ["Nothing to undo"], "not_put_back": [],
+                    "conflicts": [], "remaining": 0, "stopped": False}
+        return undo_run(run, job, runs, items)
+
+
+@app.get("/api/history")
+def get_history(
+    query: str = Query("", max_length=500),
+    run_id: str | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=MAX_HISTORY),
+) -> dict[str, Any]:
+    """The runs, newest first. With query, the moved files whose old or new name holds it, and
+    with run_id, the files of that run and the folders they went to.
+
+    Read from the records for each call, and nothing of it is kept.
+    """
+    if (running := _jobs.kind()) in ('organize', 'undo'):
+        raise JobBusy(running)  # that job has the undo record until it ends
+    broken: list[str] = []
+    with _undo_record(JOB_WAIT_SECONDS, _NOT_CHECKED, broken) as runs:
+        record = history.History(runs)
+        reply: dict[str, Any] = {"unreadable": len(broken)}
+        if run_id is not None:
+            run = _run_named(runs, run_id)
+            numbers = history.moved_files(run)
+            page = [(run, n, run.items[n]) for n in numbers[offset:offset + limit]]
+            return {**reply, "run": history.summary(run), "folders": history.folders_of(run),
+                    "files": record.describe(page), "total": len(numbers), "more": False}
+        if query.strip():
+            page, total, more = record.search(query.strip(), offset, limit)
+            return {**reply, "files": record.describe(page), "total": total, "more": more}
+        return {**reply, "runs": [history.summary(run) for run in runs[offset:offset + limit]],
+                "total": len(runs)}
+
+
+@app.delete("/api/history")
+def clear_history() -> dict[str, int]:
+    """Forget every run. No file is touched: they stay where they are now."""
+    if (running := _jobs.kind()) is not None:
+        raise JobBusy(running)
+    broken: list[str] = []
+    with _undo_record(JOB_WAIT_SECONDS, _NOT_FORGOTTEN, broken) as runs:
+        forgotten = history.forget(runs)
+        return {"forgotten": forgotten, "kept": len(runs) - forgotten + len(broken)}
 
 
 @app.post("/api/duplicates")
@@ -859,6 +929,8 @@ def export_log(req: ExportLogRequest) -> dict[str, str]:
     if running in ('organize', 'undo'):
         raise JobBusy(running)  # that job has the undo record until it ends
     with _undo_record(JOB_WAIT_SECONDS, _NOT_EXPORTED) as runs:
+        if req.run_id is not None:
+            runs = [_run_named(runs, req.run_id)]
         log_data = next((rows for rows in map(journal.log_rows, runs) if rows), None)
     if not log_data:
         raise ApiError(400, 'nothing_to_export', "No log data to export")

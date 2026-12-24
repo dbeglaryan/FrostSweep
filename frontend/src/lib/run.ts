@@ -4,7 +4,7 @@
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { JobStatus } from '../api/client.ts';
-import type { OrganizeResult, Plan, PlanItem, UndoResult, UndoRun } from '../types';
+import type { FolderCount, OrganizeResult, Plan, PlanItem, UndoResult, UndoRun } from '../types';
 import { baseName, describeNotDone, movedApart, notMoved, undoNotDone, type NotDone, type Problem } from './errors.ts';
 import { countFiles, countFolders, formatCount, formatWhen } from './format.ts';
 import { folderOf, moveGroups, planCounts, reasonsLine, type MoveGroup, type PlanCounts } from './plan.ts';
@@ -137,8 +137,9 @@ export interface Receipt {
   started: string | Date;     // when the run started
   stopped: boolean;           // Stop left files behind
   moved: number | null;       // null when the page cannot know: another window started the run
-  groups: MoveGroup[] | null; // the files that moved, by folder, or null when the page lost the plan
-  left: number;               // the files the run did not come to
+  // the files that moved, by folder. Of a run from its record, how many. null when the page lost the plan
+  groups: MoveGroup[] | FolderCount[] | null;
+  left: number;               // the files the run did not come to, or that its record says stayed
   missed: NotDone[];          // the files that could not move, each with why
   apart: string[];            // moved, though the files they are kept together with did not
   stay: PlanCounts | null;    // what the plan left where it was
@@ -169,7 +170,7 @@ export interface RunMark {
 export function receiptFromRecord(run: UndoRun | null, mark: RunMark | null, total: number | null, stopped: boolean): Receipt {
   const known = mark !== null;
   const mine = known && run !== null && run.id !== mark.before ? run : null;
-  const moved = !known ? null : mine ? mine.count : 0;
+  const moved = !known ? null : mine ? mine.moved ?? mine.count : 0;
   return {
     folder: mark?.folder ?? '', started: mine?.started ?? new Date(),
     stopped: stopped && moved !== null && total !== null && moved < total,
@@ -237,8 +238,8 @@ export function receiptText(r: Receipt, now: Date = new Date(), locale?: string)
   if (r.moved === null) return 'Another window started this run, so this one cannot say how each file went.';
   const from = `${formatWhen(r.started, now, { start: true, locale })}${r.folder ? `, from ${r.folder}` : ''}.`;
   if (!r.stopped) {
-    // Without the reply of the run, only the number of the files that stayed is known
-    const lost = r.groups === null && r.left > 0 ? ` ${countFiles(r.left, locale)} did not move.` : '';
+    // From the record of the run, only the number of the files that stayed is known
+    const lost = r.left > 0 ? ` ${countFiles(r.left, locale)} did not move.` : '';
     return `${from}${lost} Nothing was replaced or deleted.`;
   }
   const moved = r.moved === 0 ? '' : ` ${countFiles(r.moved, locale)} moved before you pressed Stop.`;
@@ -270,6 +271,11 @@ export function putBackLine(back: number, locale?: string): string {
   return back === 0 ? '' : back === 1 ? '1 of them is back where it was.' : `${formatCount(back, locale)} of them are back where they were.`;
 }
 
+/** How many files went to this folder of the receipt. */
+export function filesIn(group: MoveGroup | FolderCount): number {
+  return 'files' in group ? group.files : group.items.length;
+}
+
 /** What a screen reader hears when the run ends. */
 export function receiptWords(r: Receipt): string {
   return `${receiptTitle(r)}. ${receiptText(r)}`;
@@ -279,11 +285,9 @@ export function receiptWords(r: Receipt): string {
 
 /** What the page knows of the last run beyond what can still go back: its receipt, and the files Undo put back. */
 export interface LastRun {
-  receipt: Receipt | null;  // null after a restart, as the file service only counts
-  // How many files the run moved, or null after a restart: the file service only counts those that
-  // can still go back, and Undo can have put some back before.
-  moved: number | null;
-  back: number;             // how many of them Undo put back since the page was opened
+  receipt: Receipt | null;  // null after a restart, until it is read from the record
+  moved: number | null;     // how many files the run moved, or null when the file service does not say
+  back: number;             // how many of them Undo put back
 }
 
 /** "Moved 211 files out of Downloads into 6 folders. 1 file stayed where it was.", on the last-run card. */
@@ -291,7 +295,7 @@ export function lastRunLine(run: UndoRun, { receipt, moved, back }: LastRun, loc
   if (moved === null) return `${countFiles(run.count, locale)} moved out of ${baseName(run.folder)} can go back.`;
   const folders = receipt?.groups ? ` into ${countFolders(receipt.groups.length, locale)}` : '';
   // Of the files the plan was to move. One that is gone did not stay.
-  const stayed = receipt ? receipt.left + receipt.missed.filter(d => d.cause !== 'gone').length : 0;
+  const stayed = receipt ? receipt.left + receipt.missed.filter(d => d.cause !== 'gone').length : run.stayed ?? 0;
   return [
     `Moved ${countFiles(moved, locale)} out of ${baseName(run.folder)}${folders}.`,
     stayed > 0 && `${countFiles(stayed, locale)} stayed where ${stayed === 1 ? 'it was' : 'they were'}.`,
@@ -385,7 +389,7 @@ export function undoReport(result: UndoResult, folder: string, locale?: string):
       : success === 0 ? 'No file was put back' : `Put back ${countFiles(success, locale)}`,
     text: [back, stopped && remaining > 0 && stillLeft(remaining, locale)].filter(Boolean).join(' '),
     all, changed: success > 0, left: remaining,
-    notBack: undoNotDone(result.errors),
+    notBack: undoNotDone(result.errors, result.not_put_back),
     kept: !first ? null : {
       title: `${conflicts.length === 1 ? '1 newer file was' : `${formatCount(conflicts.length, locale)} newer files were`} kept.`,
       text: conflicts.length === 1

@@ -1,6 +1,6 @@
 // Run with: npm test
 // The shell of the window: the views and their keys, F6, the window title, the bottom strip and the
-// narrow layout (sections 4.2 to 4.5, 8.1, 8.2 and 10 of the design).
+// narrow layout.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatWhen } from '../src/lib/format.ts';
 import {
-  keyShortcut, nextRegion, shortcutActions, shortcutOf, statusFor, stripFor, thisComputer, viewLabel, VIEWS, windowTitle,
+  keyShortcut, menuActions, nextRegion, shortcutActions, shortcutOf, shortcutRows, statusFor, stripFor, thisComputer, viewLabel, VIEWS, windowTitle,
 } from '../src/lib/shell.ts';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,14 +52,16 @@ test('on a Mac, Cmd takes the place of Ctrl', () => {
   assert.equal(keyShortcut(',', true), 'Meta+,');
 });
 
-test('the other keys of section 8.1 that have something to do', () => {
+test('the other keys that have something to do', () => {
   assert.equal(shortcutOf(press('o', ctrl), false), 'choose-folder');
   assert.equal(shortcutOf(press('O', ctrl), false), 'choose-folder', 'with Caps Lock on');
   // A layout without Latin letters: the key in the place of O
   assert.equal(shortcutOf(press('щ', ctrl, 'KeyO'), false), 'choose-folder');
   assert.equal(shortcutOf(press('Enter', ctrl), false), 'review');
   assert.equal(shortcutOf(press('s', ctrl), false), 'save');
+  assert.equal(shortcutOf(press('f', ctrl), false), 'find');
   assert.equal(shortcutOf(press('F5'), false), 'look-again');
+  assert.equal(shortcutOf(press('F1'), false), 'shortcuts');
   assert.equal(shortcutOf(press('F6'), false), 'next-region');
   assert.equal(shortcutOf(press('F6', { shiftKey: true }), false), 'previous-region');
 });
@@ -70,8 +72,7 @@ test('keys with another meaning are left alone', () => {
     press('1', { altKey: true }), press('1', { ctrlKey: true, altKey: true }),  // Alt is the menu, AltGr is Ctrl+Alt
     press('o', { ctrlKey: true, shiftKey: true }), press('1', { ctrlKey: true, shiftKey: true }),
     press('F5', ctrl), press('F5', { shiftKey: true }), press('F6', ctrl), press('F6', { altKey: true }),
-    press('f', ctrl),   // Where did it go? comes with the history search
-    press('F1'),        // the shortcuts dialog comes with Settings
+    press('F1', ctrl), press('F1', { shiftKey: true }), press('F1', { altKey: true }),
     press('z', ctrl), press('Escape'), press('Tab'), press('Delete'),
   ];
   for (const p of none) assert.equal(shortcutOf(p, false), null, JSON.stringify(p));
@@ -94,8 +95,8 @@ test('no key can move or put back files on its own', () => {
     }
   }
   assert.deepEqual([...seen].sort(), [
-    'choose-folder', 'duplicates', 'history', 'look-again', 'next-region', 'previous-region', 'review', 'rules',
-    'save', 'settings', 'tidy',
+    'choose-folder', 'duplicates', 'find', 'history', 'look-again', 'next-region', 'previous-region', 'review', 'rules',
+    'save', 'settings', 'shortcuts', 'tidy',
   ]);
 });
 
@@ -105,8 +106,9 @@ function recorder() {
   const ran = [];
   const record = name => (...args) => ran.push([name, ...args]);
   const actions = {
-    chooseView: record('view'), chooseFolder: record('choose-folder'), lookAgain: record('look'),
+    chooseView: record('view'), chooseFolder: record('choose-folder'), lookAgain: record('look'), find: record('find'),
     review: record('review'), save: record('save'), focusRegion: record('region'),
+    showShortcuts: record('shortcuts'),
     approve: record('MOVE'), undo: record('UNDO'), runPlan: record('MOVE'), undoOrganize: record('UNDO'),
   };
   return { ran, actions };
@@ -125,6 +127,8 @@ test('each key does what its button does, and only while the button can be press
   assert.deepEqual(run({}, 'choose-folder'), [['choose-folder']]);
   assert.deepEqual(run({}, 'history'), [['view', 'history']]);
   assert.deepEqual(run({}, 'settings'), [['view', 'settings']]);
+  assert.deepEqual(run({ view: 'rules', ready: false }, 'find'), [['find']]);
+  assert.equal(run({ locked: true }, 'find'), null);
   assert.deepEqual(run({}, 'previous-region'), [['region', true]]);
   assert.deepEqual(run({ view: 'rules' }, 'save'), [['save']]);
   // Where the button is not, or cannot be pressed, the key has nothing to do
@@ -147,16 +151,41 @@ test('no key can move or put back files, in any state of the page', () => {
       for (const handler of Object.values(shortcutActions(state, actions))) handler?.();
       const names = new Set(ran.map(([name]) => name));
       assert.ok(!names.has('MOVE') && !names.has('UNDO'), JSON.stringify(state));
-      for (const name of names) assert.ok(['view', 'choose-folder', 'look', 'review', 'save', 'region'].includes(name), name);
+      for (const name of names) assert.ok(['view', 'choose-folder', 'look', 'find', 'review', 'save', 'region', 'shortcuts'].includes(name), name);
     }
   }
 });
 
+// These need a browser to be seen working, so here only that App.tsx still does them.
+test('a file service that stops by itself is read out, and what needs it is locked in every view', () => {
+  const app = read('src', 'App.tsx');
+  assert.match(app, /if \(!serviceDown\) return;\s*setAlertWords\(SERVICE_WORDS\[0\]\);/);
+  for (const name of ['HistoryView', 'DuplicatesView', 'SettingsView']) {
+    const start = app.indexOf(`<${name}\n`);
+    assert.match(app.slice(start, app.indexOf('/>\n', start)), /locked=\{loading \|\| serviceDown\}/, name);
+  }
+});
+
+test('a history that cannot be read is read out, and its words go with it', () => {
+  const app = read('src', 'App.tsx');
+  assert.match(app, /const words = spokenWords\(historyProblem\);\s*setAlertWords\(words\);/);
+  assert.match(app, /<p role="alert"[^>]*>\{[^}]*historyProblem !== null[^}]*\? alertWords/);
+});
+
+test('a page that failed leaves no menu item that does nothing', () => {
+  const app = read('src', 'App.tsx');
+  const cleared = app.indexOf('useEffect(() => () => { window.electronAPI?.setMenu?.([])');
+  assert.ok(cleared >= 0 && cleared < app.indexOf("setMenu?.(enabled ? enabled.split(',') : [])"), 'before the effect that sets them');
+});
+
 test('the page gives the keys the handlers that make a plan, never the ones that move or put back', () => {
   const app = read('src', 'App.tsx');
-  const start = app.indexOf('useShortcuts(shortcutActions(');
-  assert.ok(start >= 0, 'App.tsx passes the table of shortcutActions to useShortcuts');
-  const call = app.slice(start, app.indexOf('), mac);', start));
+  const start = app.indexOf('const keys = shortcutActions(');
+  assert.ok(start >= 0, 'App.tsx makes the table with shortcutActions');
+  const call = app.slice(start, app.indexOf('\n  );', start));
+  assert.match(app, /useShortcuts\(keys, mac\);/);
+  // The menu bar has nothing but these and About
+  assert.match(app, /menuActions\(keys, \(\) => setPanel\('about'\), dialogOpen \|\| /);
   assert.match(call, /lookAgain: handleScan,/);
   assert.match(call, /review: handleReview,/);
   assert.match(call, /save: handleSaveConfig,/);
@@ -167,30 +196,66 @@ test('the page gives the keys the handlers that make a plan, never the ones that
   assert.deepEqual(app.match(/handleApprove\b.*/g), [
     'handleApprove = async (approved: Plan) => {', 'handleApprove(plan)} onCancel={closePlan}',
   ]);
-  assert.equal(app.match(/api\.undoOrganize\(/g)?.length, 1);
+  // Put back in History takes one file, the one whose button it is
+  assert.equal(app.match(/api\.undoOrganize\(/g)?.length, 2);
+  assert.match(app, /const putBackOne = async \(file: HistoryFile, [^]*?api\.undoOrganize\(file\.run_id, \[file\.item\]\)/);
+  assert.deepEqual(app.match(/putBackOne\b.*/g), [
+    'putBackOne = async (file: HistoryFile, row: HTMLElement | null) => {', 'putBackOne(file, row); }} onTryAgain={() => { clearProblem(); refreshHistory(); }}',
+  ]);
   assert.match(app, /const undo = async \(run: UndoRun\) => \{[^]*?api\.undoOrganize\(run\.id\)/);
   // A reload finds a run that is going on, and never starts one. The mark is read before it is removed.
   const load = app.slice(app.indexOf('const load = async'), app.indexOf('load(true);'));
   assert.match(load, /api\.getJob\(\)/);
-  assert.match(load, /const came = undoFromRecord\(readUndoMark\(\), latest\);[^]*saveUndoMark\(null\)/);
+  assert.match(load, /const mark = readUndoMark\(\);[^]*const came = undoFromRecord\(mark, [^]*saveUndoMark\(null\)/);
   assert.doesNotMatch(load, /runPlan|undoOrganize|handleApprove|undo\(/);
   // Every Undo all… asks first: Tidy, History, the strip and the receipt only open the question
   assert.equal(app.match(/onUndo(All)?=\{/g).length, 4);
-  assert.equal(app.match(/onUndo(All)?=\{askUndo\}/g).length, 4);
+  assert.equal(app.match(/onUndo(All)?=\{(r|\(\)) => askUndo\(/g).length, 4);
   const ask = app.slice(app.indexOf('const askUndo = '), app.indexOf('\n  };', app.indexOf('const askUndo = ')));
-  assert.match(ask, /setUndoing\(undoAsked\(undoRun\)\)/);
+  assert.match(ask, /setUndoing\(undoAsked\(asked\)\)/);
   assert.doesNotMatch(ask, /undo\(|undoOrganize/);
   // over the page alone: the plan dialog shows for a plan or a run only
   assert.match(app, /const planOpen = plan !== null \|\| run !== null;/);
   assert.match(app, /\{planOpen && \(\s*<PlanDialog/);
   // and only the button of the question, or of what came of it, puts files back
   assert.deepEqual(app.match(/\bundo\(.*/g), ['undo(next);']);
-  assert.match(app, /onPutBack=\{\(\) => \{[^}]*if \(next && next\.id === undoing\.run\?\.id\) undo\(next\);/);
+  assert.match(app, /onPutBack=\{\(\) => \{[^;]*const next = undoing\.run && [^;]*\{ \.\.\.undoing\.run, count: [^;]*: undoing\.run;\s*if \(next\) undo\(next\);/);
   // The plan-making handlers themselves never move a file
   const body = name => app.slice(app.indexOf(`const ${name} = async`), app.indexOf('\n  };', app.indexOf(`const ${name} = async`)));
   for (const name of ['handleScan', 'handleReview', 'handleSaveConfig']) {
     assert.doesNotMatch(body(name), /runPlan|undoOrganize|handleApprove|undo\(/, name);
   }
+});
+
+test('the menu bar does what the keys do, only while they can, and nothing over a dialog', () => {
+  const state = { view: 'tidy', locked: false, ready: true, folder: 'C:\\in', canReview: true };
+  const menu = (over = {}, covered = false) => {
+    const { ran, actions } = recorder();
+    const items = menuActions(shortcutActions({ ...state, ...over }, actions), () => ran.push(['about']), covered);
+    Object.values(items).forEach(run => run());
+    return [Object.keys(items), ran.map(([name]) => name)];
+  };
+  assert.deepEqual(menu(), [['choose-folder', 'look-again', 'shortcuts', 'about'], ['choose-folder', 'look', 'shortcuts', 'about']]);
+  assert.deepEqual(menu({ locked: true })[0], ['shortcuts', 'about']);
+  assert.deepEqual(menu({ folder: '' })[0], ['choose-folder', 'shortcuts', 'about']);
+  assert.deepEqual(menu({}, true), [[], []]);
+});
+
+test('the shortcuts dialog names every key that works, with Cmd on a Mac', () => {
+  const rows = shortcutRows(false, true);
+  // Each row's first key does something, but for those the browser and the window have themselves
+  const own = ['Esc', 'Alt or F10', 'Ctrl+Z'];
+  const does = new Set(rows.filter(r => !own.includes(r.keys)).map(({ keys }) => {
+    const [key] = keys.split(' ');
+    const found = shortcutOf(press(key.replace('Ctrl+', ''), key.startsWith('Ctrl+') ? ctrl : {}), false);
+    assert.ok(found, keys);
+    return found;
+  }));
+  for (const id of ['choose-folder', 'look-again', 'review', 'find', 'tidy', 'settings', 'save', 'shortcuts', 'next-region']) assert.ok(does.has(id), id);
+  assert.deepEqual(rows.map(r => r.keys).slice(-3), ['F6', 'Alt or F10', 'Ctrl+Z']);
+  const mac = shortcutRows(true, true).map(r => r.keys);
+  assert.ok(mac.includes('Cmd+1 to Cmd+4') && !mac.some(k => /Ctrl|Alt/.test(k)), 'the menu bar of a Mac is always there');
+  assert.ok(!shortcutRows(false, false).some(r => /Alt/.test(r.keys)), 'a browser tab has no menu bar of ours');
 });
 
 test('F6 goes round the nav pane, the page and the strip, and Shift+F6 the other way', () => {
@@ -296,7 +361,7 @@ test('a result is read out wherever the person is, and shown in the view that ma
 });
 
 test('a result that another region reads out is shown, but the status region does not say it again', () => {
-  // The end of a look on Tidy: the summary card reads it (section 8.2: the summary is read once)
+  // The end of a look on Tidy: the summary card reads it, and once is enough
   const looked = { ...line(10, 'Looked through C:\\in.', 'tidy'), quiet: true };
   assert.deepEqual(statusFor({ view: 'tidy', last: looked, noticeLine: null, connecting: false }),
     { visible: looked.message, spoken: '' });

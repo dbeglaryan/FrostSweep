@@ -1,6 +1,6 @@
 // Run with: npm test
-// What the page says for each reply of the file service: the rows of section 6.1 of the design,
-// and the reasons of section 6.2. The engine's error code decides (E10), and its cause where it
+// What the page says for each reply of the file service, and the
+// reasons why a file stayed. The engine's error code decides, and its cause where it
 // gives one. A reply without a code, from an older engine, is read by its status and the start of
 // its message, so most tests here use the engine's own words without a code, and the tests at the
 // end give each row with its code as well.
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { ApiError, runPlan } from '../src/api/client.ts';
 import {
   causeOf, causesSentence, describeError, describeNotDone, movedApart, notMoved, notMovedProblem, notPutBackProblem,
-  undoNotDone, versionProblem, WINDOW_PROBLEM,
+  restartProblem, serviceProblem, undoNotDone, versionProblem, windowErrorDetails, WINDOW_PROBLEM,
 } from '../src/lib/errors.ts';
 
 const PLAN = { doing: 'plan', folder: 'C:\\Users\\me\\Downloads' };
@@ -35,7 +35,6 @@ test('no answer: the file service is not running', () => {
 });
 
 test('the token check: 401 and a 403 that is not about a folder show the service row', () => {
-  // FS-T5 will reconnect once quietly first. Until then the row above is the fallback.
   assert.equal(reply(401, 'Not authenticated').kind, 'service');
   assert.equal(reply(403, 'Not allowed').kind, 'service');
 });
@@ -154,10 +153,9 @@ test('a file kept together with one that could not move says so', () => {
   assert.equal(causeOf('Kept with a file it belongs with (No longer there.mkv)'), 'together');
 });
 
-test('another run is now the latest one', () => {
-  assert.deepEqual(shown(reply(409, 'Another run is now the latest one. Check it and press Undo again.', { doing: 'undo' })), [
-    'Another run is now the latest one.', 'Check it in History, then press Undo again.', 'Open History',
-  ]);
+test('a run that is no longer in the history', () => {
+  assert.deepEqual(shown(coded(404, 'run_missing', 'This run is not in the history.', { doing: 'undo' })), [
+    'This run is no longer in History.', 'Its files stay where they are now.', 'Open History']);
 });
 
 test('files that could not move: the reasons, largest first', () => {
@@ -213,7 +211,7 @@ test('a run result gives each file its cause', () => {
     'C:\\in\\a.pdf is open in another program.',
     'C:\\in\\b.mp4 did not fit on D:.',
   ]);
-  // As large as each other, so in the order of the table in section 6.2
+  // As large as each other, so in the order of CAUSE_ORDER
   assert.equal(notMovedProblem(missed, 'C:\\in', 'en-US').text,
     '1 is open in another program, 1 changed after the plan was made, and 1 did not fit on D:. They are still where they were.');
 });
@@ -276,6 +274,24 @@ test('a different version of the file service', () => {
   assert.deepEqual(shown(versionProblem('2.1.0')), [
     'The file service is a different version (2.1.0).', 'Reinstall FrostSweep to fix this.', null,
   ]);
+});
+
+test('restarting the file service: while it starts, and why it did not', () => {
+  assert.deepEqual(shown(restartProblem(null)), shown(serviceProblem()));
+  assert.equal(restartProblem(null).action.label, 'Restart file service');
+  assert.deepEqual(shown(restartProblem('failed')).slice(0, 2), [
+    'The file service did not start.', 'Your files are safe. Try again. If it happens again, close FrostSweep and open it again.',
+  ]);
+  assert.match(restartProblem('moving').title, /may still be moving files/);
+  assert.doesNotMatch(restartProblem('moving').text, /Your files are safe/, 'nobody knows yet');
+});
+
+test('the details of a window that failed do not say where the program is', () => {
+  const error = new TypeError('x is not a function');
+  error.stack = 'TypeError: x is not a function\n    at Rl (file:///C:/Users/sam/AppData/Local/Programs/FrostSweep/resources/app.asar/frontend/dist/assets/index-a1.js:9:1204)';
+  const text = windowErrorDetails(error, '\n    at App (http://localhost:5173/src/App.tsx:3:1)', 'Agent/1');
+  assert.doesNotMatch(text, /sam|Users|localhost/);
+  for (const kept of ['x is not a function', 'index-a1.js:9:1204', 'App.tsx:3:1', 'Agent/1']) assert.ok(text.includes(kept), kept);
 });
 
 test('the window failed', () => {
@@ -374,11 +390,11 @@ test('saving a receipt', () => {
   assert.equal(reply(400, 'Parent directory does not exist: E:\\gone', ctx).title, 'E:\\gone is no longer there.');
 });
 
-// --- By code (E10) ---
+// --- By code ---
 
 const RECORD = "'C:\\Users\\me\\AppData\\Roaming\\FrostSweep\\runs\\run-1.json'";
 const JOURNAL = 'Nothing was moved, because the undo record could not be saved: ';
-// Each row of section 6.1 that is an engine reply: its status, code, the engine's words, what the
+// Each reply of the engine that has a notice: its status, code, the engine's words, what the
 // person was doing, the cause, and what the notice shows. The words are the engine's own, so the
 // same reply without its code shows the same notice.
 const ROWS = [
@@ -402,11 +418,9 @@ const ROWS = [
   ['another problem with the undo record', 500, 'journal_write_failed', `${JOURNAL}[Errno 5] Input/output error`, { doing: 'move' }, 'other',
     ['Nothing was moved, because the undo record could not be saved.',
       'Try again. If it happens again, copy the details from About and report a problem.', 'Try again']],
-  ['another run is now the latest one', 409, 'newer_run', 'Another run is now the latest one. Check it and press Undo again.', { doing: 'undo' }, null,
-    ['Another run is now the latest one.', 'Check it in History, then press Undo again.', 'Open History']],
 ];
 
-test('each row of section 6.1 by its code, and by its words alone', () => {
+test('each reply by its code, and by its words alone', () => {
   for (const [name, status, code, message, ctx, cause, words] of ROWS) {
     assert.deepEqual(shown(coded(status, code, message, ctx, cause)), words, name);
     assert.deepEqual(shown(reply(status, message, ctx)), words, `${name}, without a code`);
@@ -441,7 +455,7 @@ test('every code of the engine has its words, and none shows the engine\'s own t
     [400, 'catch_all_category', 'rule-name'], [400, 'plan_with_dry_run', 'other'], [400, 'nothing_to_export', 'receipt'],
     [400, 'export_folder_missing', 'receipt'], [400, 'export_file_type', 'receipt'], [403, 'protected_folder', 'protected'],
     [409, 'busy', 'busy'], [409, 'stopped', 'stopped'], [409, 'plan_out_of_date', 'out-of-date'], [409, 'categories_changed', 'out-of-date'],
-    [409, 'newer_run', 'newer-run'], [500, 'journal_write_failed', 'journal'], [403, 'export_failed', 'receipt'],
+    [404, 'run_missing', 'run-missing'], [400, 'unknown_items', 'other'], [500, 'journal_write_failed', 'journal'], [403, 'export_failed', 'receipt'],
     [500, 'export_failed', 'receipt'], [422, 'invalid_request', 'other'], [404, 'not_found', 'other'],
     [405, 'method_not_allowed', 'other'], [500, 'internal_error', 'other'], [418, 'http_error', 'other'],
     [401, 'wrong_token', 'refused'], [403, 'wrong_host', 'refused'], [403, 'wrong_origin', 'refused'], [400, 'unknown_category', 'other'],
@@ -464,6 +478,21 @@ test('a page the file service does not accept is told so, not that nothing runs'
   }
   assert.deepEqual(shown(coded(400, 'unknown_category', "There is no category named 'x'.")), [
     'A rule that is not ticked no longer exists.', 'Choose Reset options under the folder, then look through it again.', null]);
+});
+
+test('a file that did not go back says why by its code, and names the run that has it now', () => {
+  const file = (code, over = {}) => ({ path: 'C:\\in\\Documents\\a.pdf', code, error: 'a.pdf: in use by another program. It was left where it is.', later_run: null, ...over });
+  const list = (...listed) => undoNotDone(listed.map(f => f.error), listed);
+  assert.deepEqual(['gone', 'moved_again', 'link_on_the_way', 'family', 'failed'].map(c => list(file(c))[0].cause),
+    ['gone', 'moved-again', 'way', 'together', 'open']);
+  const again = list(file('moved_again', { later_run: { run_id: 'r2', started: '2026-12-18T09:15:00' } }));
+  const { text } = notPutBackProblem(again, { remaining: 0, locale: 'en-US' });
+  assert.match(text, /^a\.pdf was moved again by the run of 18 Dec 2026, .*, or changed before that\. Undo that run first, then press Put back again\.$/);
+  assert.match(describeNotDone(again[0], true), /^C:\\in\\Documents\\a\.pdf was moved again by the run of 18 Dec 2026/);
+  // Closing a program helps none of these, and they are not gone
+  const mixed = notPutBackProblem([...again, ...list(file('family'))], { remaining: 0, locale: 'en-US' }).text;
+  assert.equal(mixed, '1 stayed with a file it is kept together with and 1 was moved again by a later run.');
+  assert.doesNotMatch(notPutBackProblem(list(file('link_on_the_way')), { remaining: 0 }).text, /no longer|Close/);
 });
 
 test('the files a stopped run did not come to have no problem', () => {

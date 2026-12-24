@@ -554,7 +554,8 @@ def test_a_stopped_undo_is_finished_by_the_next_one(box, monkeypatch):
     stop(job()['id'])
     gate.open()
     result = call.result()
-    assert result == {'success': 2, 'failed': 0, 'errors': [], 'conflicts': [], 'remaining': 3,
+    assert result == {'success': 2, 'failed': 0, 'errors': [], 'not_put_back': [],
+                      'conflicts': [], 'remaining': 3,
                       'stopped': True}
     assert len(tree(src)) == 2 and len(tree(out)) == 3
     assert ok(api_client().get('/api/undo'))['run']['count'] == 3

@@ -141,6 +141,38 @@ test('a start right after a stop gets its own backend', async () => {
   await assert.rejects(first);
 });
 
+test('a restart ends a backend that hangs before the new one starts, and is not a crash', async () => {
+  setup(HEALTHY.replace("if (q.url === '/crash')", "if (q.url === '/hang') while (true);\n    if (q.url === '/crash')"));
+  const cp = require('node:child_process');
+  const { spawn } = cp;
+  const started = [];
+  let together = false;
+  cp.spawn = (...args) => {
+    together ||= started.some(proc => proc.exitCode === null && proc.signalCode === null);
+    started.push(spawn(...args));
+    return started.at(-1);
+  };
+  try {
+    const first = await backend.startPython(noCrash);
+    fetch(`${first.url}/hang`).catch(() => {});
+    await new Promise(r => setTimeout(r, 200));
+    const second = await backend.restartPython(noCrash);
+    assert.deepEqual(backend.getApiInfo(), second);
+    assert.notEqual(second.token, first.token, 'a new secret');
+    await get(second);
+    assert.equal(started.length, 2);
+    assert.equal(together, false, 'the first was gone');
+  } finally {
+    cp.spawn = spawn;
+  }
+});
+
+test('a restart joins a start that is going on', async () => {
+  setup(HEALTHY);
+  const [a, b] = await Promise.all([backend.startPython(noCrash), backend.restartPython(noCrash)]);
+  assert.equal(a, b);
+});
+
 test('each start has a new secret, passed in the environment and never in the arguments or the log', async () => {
   setup(HEALTHY);
   process.env.FROSTSWEEP_TOKEN = 'left over in the environment';

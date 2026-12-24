@@ -35,7 +35,7 @@ ERROR_CODES = {
     'bad_destination', 'bad_category_name', 'unknown_category', 'catch_all_category',
     'plan_with_dry_run',
     'wrong_host', 'wrong_origin', 'wrong_token', 'busy', 'stopped',
-    'plan_out_of_date', 'categories_changed', 'newer_run', 'journal_write_failed',
+    'plan_out_of_date', 'categories_changed', 'run_missing', 'unknown_items', 'journal_write_failed',
     'nothing_to_export', 'export_folder_missing', 'export_file_type', 'export_failed',
     'invalid_request', 'not_found', 'method_not_allowed', 'internal_error', 'http_error',
 }
@@ -580,16 +580,18 @@ def test_a_plan_made_while_the_categories_change_is_refused_with_its_code(app, m
         'The categories changed while the plan was being made. Review a new plan.')
 
 
-def test_undo_of_a_run_that_is_no_longer_the_latest_is_refused(app):
+def test_undo_of_a_run_puts_back_that_run_and_no_other(app):
     src, out, client = app
     put(src, {'a.pdf': '1'})
     assert approve(client, make_plan(client, src)).json()['total_moved'] == 1
     first = client.get('/api/undo').json()['run']['id']
     put(src, {'b.pdf': '2'})
     assert approve(client, make_plan(client, src)).json()['total_moved'] == 1
-    body = refused(client.post('/api/undo', json={'run_id': first}), 409, 'newer_run')
-    assert body['detail'] == 'Another run is now the latest one. Check it and press Undo again.'
+    refused(client.post('/api/undo', json={'run_id': 'no such run'}), 404, 'run_missing')
     assert (out / 'docs' / 'a.pdf').exists() and (out / 'docs' / 'b.pdf').exists()
+    # It was refused before, when only the latest run could be undone.
+    assert client.post('/api/undo', json={'run_id': first}).json()['success'] == 1
+    assert (src / 'a.pdf').exists() and (out / 'docs' / 'b.pdf').exists()
 
 
 @pytest.mark.parametrize('kind, number, cause', [
@@ -612,7 +614,7 @@ def test_an_undo_record_that_cannot_be_saved_says_why(app, monkeypatch, kind, nu
     assert (src / 'a.pdf').read_text() == '1' and not out.exists()
 
 
-# A settings folder FrostSweep may not write to (E10). The job slot's lock file is in its runs
+# A settings folder FrostSweep may not write to. The job slot's lock file is in its runs
 # folder, so no job can take the slot. Each says so with its code and cause.
 CANNOT_OPEN = {
     'run': 'Nothing was moved, because the undo record could not be saved: ',
