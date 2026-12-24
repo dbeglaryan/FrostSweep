@@ -31,7 +31,7 @@
 
 - **Stats bar:**
   - `4,800+` Lines of Code
-  - `12` API Endpoints
+  - `14` API Endpoints
   - `62` Tests Passing
   - `25` UI Components
   - `3` Platforms Supported
@@ -193,7 +193,7 @@ cd frontend && npm run build
 **Icon:** Layers
 
 ### Phase 3: FastAPI Backend
-**Description:** 12 REST endpoints handling scan, preview, organize, undo, duplicates, categories, config, and log export. Thread-safe global state with mutex lock. Path validation and CORS security on every request.
+**Description:** 14 REST endpoints handling scan, preview, download origins, organize, undo, duplicates, categories, config, and log export. Thread-safe global state with mutex lock. Path validation and CORS security on every request.
 **Icon:** Cpu
 
 ### Phase 4: Core Engine

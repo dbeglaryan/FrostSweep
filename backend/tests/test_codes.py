@@ -9,11 +9,13 @@ import contextlib
 import errno
 import json
 import os
+import re
 import stat
 import threading
 from types import SimpleNamespace
 
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -849,6 +851,19 @@ def test_the_readme_lists_every_code():
     with open(os.path.join(REPO, 'README.md'), encoding='utf-8') as f:
         readme = f.read()
     assert sorted(c for c in all_codes() if f'`{c}`' not in readme) == []
+
+
+def test_the_docs_name_every_endpoint():
+    """The README's table lists each one, and the website's page data counts them, so a new
+    endpoint is not left out of either."""
+    endpoints = {(method, route.path) for route in app_module.app.routes
+                 if isinstance(route, APIRoute) for method in route.methods}
+    with open(os.path.join(REPO, 'README.md'), encoding='utf-8') as f:
+        table = set(re.findall(r'^\| (GET|PUT|POST|DELETE) \| `(/api/[^`]*)` \|', f.read(), re.M))
+    assert table == endpoints
+    with open(os.path.join(REPO, 'WEBSITE_PAGE_DATA.md'), encoding='utf-8') as f:
+        page = f.read()
+    assert f'`{len(endpoints)}` API Endpoints' in page and f'{len(endpoints)} REST endpoints' in page
 
 
 # --- One version ---
