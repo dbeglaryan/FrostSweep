@@ -227,6 +227,33 @@
   .state-ok { color: var(--ok); }
   .empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px; }
 
+  /* The folder to look for copies in, with its options and the main button in one row. */
+  .look-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 16px; }
+  .look-card > .btn, .look-card > .check { flex: none; }
+  /* Exact copies: under each name, a line per place a copy is in. */
+  .copies-said { display: flex; flex-direction: column; gap: 12px; }
+  /* The heading is closer to its list than two cards are to each other */
+  .copies-said + div { margin-top: -8px; }
+  .locs { margin: 6px 0 0; padding: 0; list-style: none; }
+  .locs > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    padding: 4px 0;
+    border-top: 1px solid var(--line);
+    color: var(--text-2);
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .where-file { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .locs .note { flex-basis: 100%; margin: 0 0 4px; color: var(--text); overflow-wrap: anywhere; }
+  .locs-card { padding: 0 16px 4px; }
+  .locs-card > .locs { margin: 0; }
+  .locs-card > .locs > li:first-child { border-top: 0; }
+  /* Show more puts the focus on the first new row. In the card the ring is drawn inside it. */
+  .copies > li:focus-visible { outline-offset: -2px; }
+
   /* Below 44rem the nav pane becomes a top row: the brand with Settings, then the four views as
      tabs with a 2 px underline on the current one (section 10). */
   @container app (max-width: 44rem) {
@@ -481,6 +508,10 @@
   .wfg .cnt { grid-column: 3; grid-row: 1 / span 2; color: var(--text-2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .wfg > li > .line { position: absolute; left: 16px; right: 16px; bottom: 0; }
   .wfg > li.stay { border-top: 1px solid var(--line); }
+  /* That a row's files leave a synced folder or this drive, beside where they go, or under it. */
+  .wfg .dest > .det { display: inline-flex; margin-left: 4px; vertical-align: top; }
+  .wfg .dest > .det > svg { margin-top: 0; }
+  .together { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; }
 
   /* The last-run card (section 5.11), over the folder card while the run can be undone. */
   .lastrun { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; }
@@ -495,6 +526,7 @@
     .typegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @container app (max-width: 36rem) {
+    .look-card { flex-wrap: wrap; }
     .grid2 { grid-template-columns: minmax(0, 1fr); }
     .summary > .acts > .again { margin-left: 0; }
     .wfg > li { grid-template-columns: auto minmax(0, 1fr); }
@@ -557,6 +589,8 @@
      below them: the dialog keeps their height in --tools-h, as they wrap and as the find status
      shows. */
   .dlg-body {
+    /* So that words for screen readers only scroll with the rows, and never make the dialog itself scroll. */
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -635,6 +669,18 @@
   }
   .rows td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
   .rows td:first-child { width: 38%; }
+  /* A file kept together with the one above it, indented under it with a line that joins them. */
+  .rows tr.child td:first-child { position: relative; padding-left: 28px; color: var(--text-2); }
+  .rows tr.child td:first-child::before {
+    content: "";
+    position: absolute;
+    left: 14px;
+    top: 0;
+    width: 9px;
+    height: 1rem;
+    border-bottom: 1px solid var(--edge);
+    border-left: 1px solid var(--edge);
+  }
   .rows .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* "Show more" puts the focus on the first new row. The ring is drawn inside it. */
   .rows tr:focus-visible { outline-offset: -2px; }
@@ -665,6 +711,7 @@
     .rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "n s" "d d"; padding: 6px 0; border-bottom: 1px solid var(--line); }
     .rows td { width: auto; padding: 0 8px; border: 0; }
     .rows td:first-child { width: auto; grid-area: n; }
+    .rows tr.child td:first-child::before { display: none; }
     .rows td:nth-child(2) { grid-area: d; }
     .rows td:nth-child(3) { grid-area: s; }
   }
@@ -675,6 +722,112 @@
     .plan-dlg[open] { display: block; overflow: auto; }
     .dlg-body { overflow: visible; }
     .dlg-tools { position: static; }
+  }
+
+  /* Rules: a row per rule, and its fields under it while it is edited in place. */
+  .page-fields { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .rules > li { gap: 4px 12px; padding: 16px; }
+  .rules > li.editing { background: var(--accent-soft); }
+  .rules > li:first-child { border-radius: 5px 5px 0 0; }
+  .rules > li:last-child { border-radius: 0 0 5px 5px; }
+  .rule-name { margin: 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
+  .rule-warning { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; color: var(--warn); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .rule-warning > svg { flex: none; }
+  .editor { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 12px; min-width: 0; margin-top: 8px; }
+  .folder-pick { display: flex; gap: 8px; }
+  .folder-pick > .input { flex: 1; min-width: 0; }
+  .field-problem { color: var(--danger); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .input[aria-invalid=true], .tagfield:has(> input[aria-invalid=true]) { border-color: var(--danger); }
+  /* The file types of a rule and the input for more look like one field */
+  .tagfield {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 2rem;
+    padding: 3px 6px;
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding-left: 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--raised);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    overflow-wrap: anywhere;
+  }
+  .tag > button {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .tag > button:hover { background: var(--surface); }
+  .tag > button:focus-visible { outline-offset: -2px; }
+  .tag > button:disabled { color: var(--text-2); cursor: not-allowed; }
+  /* The ring goes round the whole field, as round any other, and the input's own is not seen */
+  .tagfield:has(> input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .tagfield > input:focus-visible { outline-color: transparent; outline-offset: -2px; }
+  .tagfield > input { flex: 1; min-width: 7rem; height: 1.5rem; padding: 0 4px; border: 0; background: none; color: var(--text); }
+  .settings-card { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+  .always { gap: 4px; }
+  .always > .reasons { margin: 4px 0 0; }
+  .always > .reasons > li:last-child { border-bottom: 0; }
+  .savebar {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .savebar > .grow { font-weight: 600; }
+  /* What Tab brings into view stops above the save bar, which would cover it */
+  .scroll:has(.savebar) { scroll-padding-bottom: 6rem; }
+  @container app (max-width: 44rem) {
+    .rules > li > .editor { grid-column: 1 / -1; }
+  }
+  @container app (max-width: 30rem) {
+    .folder-pick { flex-wrap: wrap; }
+    .folder-pick > .input { flex: 1 1 100%; }
+    .savebar > .grow { flex-basis: 100%; }
+    .savebar > .btn { flex: 1; }
+  }
+  @media (max-height: 20rem) {
+    .savebar { position: static; }
+  }
+
+  /* A small question, such as before a rule is deleted. */
+  .small-dlg {
+    width: min(30rem, calc(100vw - 2rem));
+    max-width: none;
+    max-height: calc(100vh - 2rem);
+    margin: auto;
+    overflow: auto;
+  }
+  .small-dlg .dlg-icon { flex: none; margin-top: 6px; color: var(--danger); }
+  .small-dlg-text { margin: 0; padding: 0 24px 16px; overflow-wrap: anywhere; }
+  .small-dlg > .dlg-foot { justify-content: flex-end; }
+  @container app (max-width: 36rem) {
+    .small-dlg-text { padding: 0 16px 16px; }
   }
 
   /* A notice: a 3 px bar on the left, a soft fill and an icon in the colour of its kind, one bold
@@ -694,6 +847,8 @@
   .notice > b { font-weight: 600; overflow-wrap: anywhere; }
   .notice > p { margin: 0; overflow-wrap: anywhere; }
   .notice-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .notices { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+  .summary > .notices { margin: 12px 0 0; }
   .notice-acts > .btn { max-width: 100%; white-space: normal; }
   .notice-ok { border-left-color: var(--ok); background: var(--ok-soft); }
   .notice-ok > .notice-icon { color: var(--ok); }
@@ -705,7 +860,8 @@
   /* Forced colours: controls keep a visible border, the main and final delete buttons a heavier
      one, and the current nav item and a switch that is on use the system highlight. */
   @media (forced-colors: active) {
-    .btn, .input { border: 1px solid ButtonText; }
+    .btn, .input, .tagfield { border: 1px solid ButtonText; }
+    .tagfield:has(> input:focus-visible) { outline-color: Highlight; }
     .btn-main, .btn-del-final { border: 2px solid ButtonText; }
     .btn:disabled, .btn:disabled:hover, .input:disabled { border: 1px dashed GrayText; color: GrayText; }
     .nav-item[aria-current=page]::before, .nav-narrow[aria-current=page]::before { background: Highlight; }

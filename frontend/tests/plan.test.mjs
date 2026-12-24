@@ -1,13 +1,15 @@
 // Run with: npm test
 // The plan dialog (section 5.8 of the design): its title, its groups and how they open, what stays
-// and why for each code of the engine (E1), the Details of a file, find and "Show more". It must
-// stay quick with 20,000 files, so the last test makes a plan that large, without any file on disk.
+// and why for each code of the engine, find and "Show more". It must stay quick with 20,000 files, so
+// the last test makes a plan that large, without any file on disk. The Details of a file and the
+// notices are in details.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   exampleLine, findIndex, findInPlan, findStatus, moveGroups, OPEN_ALL_UP_TO, PAGE, planCounts, planDescription,
-  planDialogTitle, rowDetails, showingLine, showMoreLabel, STAY_KINDS, stayKindOf, stayReasonOf, stayRows, startOpen,
+  planDialogTitle, reasonsLine, showingLine, showMoreLabel, STAY_KINDS, stayKindOf, stayReasonOf, stayRows, startOpen, stayLine,
 } from '../src/lib/plan.ts';
+import { childRows, driveNotice, rowDetails, syncNotices, togetherLine } from '../src/lib/details.ts';
 import { destinations } from '../src/lib/summary.ts';
 
 const IN = 'C:\\Users\\me\\Downloads';
@@ -73,12 +75,6 @@ test('a group shows its first 200 files, and each "Show more" adds up to 200', (
   assert.equal(showMoreLabel(200, 201, 'en-US'), 'Show 1 more');
 });
 
-test('the details of a file: only "Name taken" until the engine sends more (E4)', () => {
-  assert.deepEqual(rowDetails(moves('report.pdf', 'Documents', 'documents', 1, true)),
-    [{ kind: 'renamed', text: 'Name taken. It will be called report_1.pdf' }]);
-  assert.deepEqual(rowDetails(moves('report.pdf', 'Documents')), []);
-});
-
 // Every code the engine gives a row that stays (E1), with the row it lands in.
 const CODES = {
   project: 'project', app: 'app', unfinished: 'unfinished', shortcut: 'shortcut', hidden: 'hidden',
@@ -86,7 +82,8 @@ const CODES = {
   in_place: 'in_place', identical: 'identical', no_rule: 'no_rule', no_destination: 'no_destination',
   unreadable: 'unreadable', reserved_name: 'reserved_name', destination_unusable: 'destination_unusable',
   not_planned: 'not_planned', link_on_the_way: 'link_on_the_way', folder_replaced: 'folder_replaced',
-  changed: 'changed', gone: 'gone', name_taken: 'name_taken',
+  changed: 'changed', gone: 'gone', name_taken: 'name_taken', family: 'family', family_no_name: 'family_no_name',
+  saved_page: 'saved_page', saved_page_folder: 'saved_page_folder', put_back: 'put_back',
 };
 
 test('every code of the engine has a row of its own words', () => {
@@ -100,6 +97,7 @@ test('every code of the engine has a row of its own words', () => {
       assert.match(row.label, new RegExp(`^${n} \\S`), code);
       assert.match(row.why, /^[A-Z].*\.$/, code);
       assert.doesNotMatch(`${row.label} ${row.why}`, /Reworded later|\{|_/, code);
+      assert.doesNotMatch(row.label, /another reason/, code);
     }
   }
   assert.ok(STAY_KINDS.every(k => k === 'other' || k === 'filtered' || Object.values(CODES).includes(k)));
@@ -118,6 +116,13 @@ test('a row without a code, or with one the page does not know, is read by its s
     ['Could not be planned: Invalid argument', 'not_planned'], ['A folder on its way is now a link', 'link_on_the_way'],
     ['The folder being sorted was replaced', 'folder_replaced'], ['Changed after the plan was made', 'changed'],
     ['No longer there', 'gone'], ['Its new name was taken after the plan was made', 'name_taken'],
+    ['Kept with a file it belongs with (movie.mkv)', 'family'],
+    ['No free name for all the files kept together with it', 'family_no_name'],
+    ['Its name is taken there, and a cue sheet finds its disc only under its own name', 'family_no_name'],
+    ['Two of the files kept together with it differ only in capital letters or accents', 'family_no_name'],
+    ['Moved, then put back, because a file kept together with it could not move (a.mov)', 'put_back'],
+    ['Saved web page, kept together with its folder (page_files)', 'saved_page'],
+    ['Part of a saved web page, kept together with it (page.html)', 'saved_page_folder'],
     ['A sentence nobody knows yet', 'other'],
   ];
   for (const [reason, kind] of sentences) {
@@ -157,6 +162,42 @@ test('what stays, in the words and order of the design, with real names', () => 
   assert.equal(rows([stays('Images\\cat.jpg', 'x', 'in_place'), stays('Documents\\lease.pdf', 'x', 'in_place'),
     stays('a', 'x', 'in_place'), stays('b', 'x', 'in_place')])[0].examples, 'Images\\cat.jpg, Documents\\lease.pdf and 2 more');
   assert.equal(exampleLine([], 4), '');
+});
+
+test('files kept together that stay say with which file, and a saved web page why it needs its folder', () => {
+  const kept = (name, other) => stays(name, `Kept with a file it belongs with (${other})`, 'family');
+  const words = skipped => rows(skipped).map(r => [r.label, r.why, r.examples]);
+  assert.deepEqual(words([kept('movie.srt', 'movie.mkv')]), [
+    ['1 kept with a file that stays', 'It is kept together with movie.mkv, which stays, so it stays too.', 'movie.srt'],
+  ]);
+  assert.deepEqual(words([kept('movie.srt', 'movie.mkv'), kept('movie.en.srt', 'movie.mkv')]), [
+    ['2 kept with files that stay', 'They are kept together with movie.mkv, which stays, so they stay too.', 'movie.srt, movie.en.srt'],
+  ]);
+  // Few names, however many files keep others where they are. A name is shown as it is, also "$&"
+  assert.equal(words([kept('1', 'a (1).mkv'), kept('2', '$&.mkv'), kept('3', 'c.mkv'), kept('4', 'd.mkv')])[0][1],
+    'They are kept together with a (1).mkv, $&.mkv and 2 more, which stay, so they stay too.');
+  assert.equal(words([stays('1', 'Reworded', 'family')])[0][1], 'It is kept together with a file that stays, so it stays too.');
+  assert.deepEqual(words([
+    stays('recipe.html', 'Saved web page, kept together with its folder (recipe_files)', 'saved_page'),
+    stays('recipe_files', 'Part of a saved web page, kept together with it (recipe.html)', 'saved_page_folder'),
+  ]), [
+    ['1 saved web page', 'It needs the folder beside it, so both stay where they are.', 'recipe.html'],
+    ['1 kept with a saved web page', 'The page cannot show without it, so it stays where it is.', 'recipe_files'],
+  ]);
+  // The reasons line has words for them too, and still adds up
+  const c = planCounts({ items: [], filtered_out: 0, skipped: [
+    kept('a.srt', 'a.mkv'), stays('b.cue', 'x', 'family_no_name'), stays('c.html', 'x', 'saved_page'), stays('c_files', 'x', 'saved_page_folder'),
+  ] });
+  assert.equal(reasonsLine(c.reasons, 'en-US'), '2 kept together with other files, 1 saved web page and 1 kept with a saved web page');
+});
+
+test('files only in the cloud name the service that syncs the folder, when it is known', () => {
+  const skipped = [stays('a', 'Cloud-only file', 'cloud_only'), stays('b', 'Cloud-only file', 'cloud_only'), stays('c', 'Link', 'shortcut')];
+  const plan = { items: [], skipped, filtered_out: 0, synced: { service: 'OneDrive', folder: 'C:\\Users\\me\\OneDrive' } };
+  assert.equal(stayLine(planCounts(plan), 'en-US'), '3 stay where they are: 1 shortcut and 2 only in OneDrive.');
+  assert.equal(stayLine(planCounts({ ...plan, synced: null }), 'en-US'), '3 stay where they are: 1 shortcut and 2 only in the cloud.');
+  const row = stayRows(IN, skipped, 0, 'this PC', 'en-US', 'OneDrive').find(r => r.kind === 'cloud');
+  assert.deepEqual([row.label, row.why], ['2 only in OneDrive', 'They are not on this PC, so they stay in the cloud.']);
 });
 
 test('what stays adds up to s, with the files the filters left out and the reasons nobody knows yet', () => {
@@ -206,9 +247,14 @@ test('a plan of 20,000 files stays quick', () => {
   const N = 20_000;
   const folders = ['Images', 'Documents', 'Videos', 'Music', 'Archives', 'Setup Files'];
   const items = Array.from({ length: N }, (_, i) => moves(`sub${i % 50}\\file-${i}.dat`, folders[i % 7 % 6],
-    folders[i % 7 % 6].toLowerCase(), 1000 + i, i % 97 === 0));
+    folders[i % 7 % 6].toLowerCase(), 1000 + i, i % 97 === 0)).map((item, i) => ({
+    ...item,
+    leaves_sync: i % 2 ? 'OneDrive' : null,
+    cross_drive: i % 3 ? 'D:' : null,
+    unit: { family: `${IN}\\sub${(i - i % 2) % 50}\\file-${i - i % 2}.dat`, role: i % 2 ? 'follower' : 'leader', kind: 'live_photo' },
+  }));
   const reasons = [['Hidden', 'hidden'], ['Link', 'shortcut'], ['Already in the right folder', 'in_place'],
-    ['Type in no category', 'no_rule'], ['A sentence nobody knows yet', undefined]];
+    ['Type in no category', 'no_rule'], ['Kept with a file it belongs with (a.mkv)', 'family'], ['A sentence nobody knows yet', undefined]];
   const skipped = Array.from({ length: 5000 }, (_, i) => stays(`left-${i}`, ...reasons[i % reasons.length]));
   const plan = { items, skipped, filtered_out: 12 };
 
@@ -217,6 +263,11 @@ test('a plan of 20,000 files stays quick', () => {
   const groups = moveGroups(items);
   const index = findIndex(IN, groups, skipped);
   const stay = stayRows(IN, skipped, plan.filtered_out, 'this PC', 'en-US');
+  // The Tidy page and the dialog each make these once for a plan
+  const together = togetherLine(items, 'en-US');
+  const notices = [...syncNotices({ ...plan, folder: IN }, 'plan', 'en-US'), driveNotice(IN, groups, 'en-US')];
+  // A group makes the rows it shows only
+  const shown = groups.map(g => g.items.slice(0, PAGE)).map(page => [childRows(page), page.map(i => rowDetails(i))]);
   const ready = performance.now() - started;
   let typing = 0;
   for (const query of ['f', 'fi', 'fil', 'file-1', 'file-19', 'file-1999', 'nothing like it']) {
@@ -229,6 +280,9 @@ test('a plan of 20,000 files stays quick', () => {
   assert.ok(ready < 1500, `opening took ${ready} ms`);
   assert.ok(typing < 250, `one search took ${typing} ms`);
 
+  assert.equal(together, 'Kept together: 10,000 Live Photos.');
+  assert.deepEqual(notices.map(n => n.title), ['10,000 files would leave OneDrive.', '13,333 files go to another drive.']);
+  assert.ok(shown.every(([child, details]) => child.length === PAGE && details.every(d => d.length <= 2)));
   assert.equal(counts.move, N);
   assert.equal(counts.total, N + 5000 + 12);
   assert.equal(groups.reduce((n, g) => n + g.items.length, 0), N);

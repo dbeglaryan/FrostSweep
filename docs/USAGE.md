@@ -74,8 +74,15 @@ Then the page sums up the plan, for example "Downloads has 265 items." and "212 
 folders. 53 will stay where they are." The numbers always add up: every item either moves or stays.
 **Where files will go** has a row for each folder that files go into, most files first, with the
 number of files and their size, and a last row, **Stay where they are**, that says why the others
-stay. When nothing needs to move, the page says "Nothing needs to move." and why each item stays.
+stay. A line under them says what is kept together, for example "Kept together: 12 Live Photos and 1
+film with its subtitles." When nothing needs to move, the page says "Nothing needs to move." and why each item stays.
 **Look through again** (F5) looks again, for example after new downloads.
+
+When files would leave a folder that OneDrive, Dropbox or iCloud Drive keeps in sync, the page says
+so before you open the plan, for example "Desktop is synced with OneDrive. 9 files would leave
+OneDrive, because Images go to C:\Users\you\Pictures." **Change where Images go** opens **Rules** at
+the folder of that rule. The rows of those files say "Leaves OneDrive", and rows of files that go to
+another drive say "Another drive".
 
 The **Options** line under the folder's name sums up the options, for example "with subfolders, all
 file types, no filters". Click it to change them. There is nothing to apply: the plan updates a
@@ -94,13 +101,15 @@ moment after your last change.
   by names only: a PDF named just `invoice` has no type here. A file kept together with another one, such as a film's subtitles, can still go with
   it (see "Files kept together" below).
 - **Files that fit no rule**: **Leave them where they are**, the first choice, or **Move them to a
-  folder called Other**. See section 3.
+  folder called Other**. It is the same choice as in **Rules**, and it is kept on this computer. See
+  section 3.
 
 **Reset options** brings back the first choices.
 
 ## 3) Check the rules
-Open **Rules** (Ctrl+4), or click **Edit rules** beside **Where files will go**. Each rule has a
-list of file types and the folder they go to.
+Open **Rules** (Ctrl+4), or click **Edit rules** beside **Where files will go**. Each rule has a row
+with its name, the folder its files go to and its file types. Under the rules are what to do with
+**Files that fit no rule**, what happens when a name is taken, and what is **Always left alone**.
 
 A new install starts with Images, Documents, Installers, Archives, Music and Video, each moving
 files into a folder of the same name in Downloads, such as `Downloads/Images`, and Other Files for
@@ -109,10 +118,26 @@ such as Documents in `Downloads/PDF`. An earlier install that never saved settin
 rules too, if its recent folders or the record of a run are where it keeps its settings (see the
 README).
 
-Click **Add a rule** to make a new one. Changes you have not saved are marked. They are saved when
-you click **Save rules**, and also when you click **Review the plan**, so a plan always uses the
-rules on screen. **Discard** brings back the saved ones. A rule you delete stays deleted.
-File types are saved the way FrostSweep reads them: `*.PDF` and `pdf` become `.pdf`.
+Click **Edit** to change a rule in place, or **Add a rule** to make a new one:
+- **Name** is what the rule is called. **Other Files** keeps its name and cannot be deleted.
+- **Folder** is where its files go. Type it, or click **Choose folder…**.
+- **File types** shows each type with a button that removes it. Type another, such as `.opus`, and
+  press Enter. Several can be pasted at once. In the empty field, Backspace removes the last one. A
+  type starts with a dot, and `*.PDF` becomes `.pdf`. One that another rule has already is not
+  added: remove it there first.
+
+While there are changes that are not saved, a bar at the bottom of the page says so. **Save rules**
+(Ctrl+S) saves them all, also a file type that is typed and not added yet, and **Discard** brings back
+the saved rules. **Close** only closes the fields. When something cannot be saved, nothing is, and the
+reason is under the field to change. Opening another view asks first whether to keep editing, discard
+the changes or save them. A plan always uses the saved rules.
+
+**Delete rule** asks first. The rule is then gone at once and stays gone. Its files stay where they
+are the next time you tidy, or go to the folder of **Other Files** if you chose to move files that fit
+no rule.
+
+Settings from an earlier version, or changed by hand, can hold a file type in two rules, or one that
+no file can match, such as `.js.map.gz`. A line beside the rule says so, and which rule gets the files.
 
 A rule's folder must be a full path, such as `D:\Sorted\Models` or `~/Sorted/Models` (`~` is your
 home folder). Leave it blank to get the default folder in Downloads, such as `Downloads/Images` for
@@ -122,12 +147,13 @@ beside the files it already put there, not a second folder. Older versions did n
 for a blank folder, so after an upgrade, use **Review the plan** to see where those files go now.
 
 A path that is not full, or that lies in a system, program or app data folder, is refused when you
-save. So is one that Windows reads as another name, such as `D:\Sorted\docs.`, which Windows opens
+save, under the folder. So is one that Windows reads as another name, such as `D:\Sorted\docs.`, which Windows opens
 as `D:\Sorted\docs`. Saving checks a rule's folder as it is written and never opens a link in it,
 so a folder that reaches a system folder through a link is refused by **Review the plan** instead.
 If an older settings file has a folder like these, **Review the plan** stops, names the rule to fix
 and moves nothing. A rule name cannot hold `/`, `\` or `:`, or be only dots, because the default
-folder is named after it. If an older version saved such a name, saving names it: delete that rule.
+folder is named after it. If an older version saved such a name, saving says so under it: rename or
+delete that rule.
 
 A rule's folder inside the folder you tidy must not go through a link or junction in that folder.
 An archive can leave a link named like a rule's folder, such as `Downloads/Documents`, that leads
@@ -138,13 +164,14 @@ as one you made to another drive, is fine.
 
 Files that fit no rule stay where they are, also in a run on one folder, because they often belong
 to something. The plan counts them among the files that stay. To move them, choose **Move them to a
-folder called Other** under **Files that fit no rule** in the options: they then go to **Other
+folder called Other** under **Files that fit no rule**, in **Rules** or in the options: they then go to **Other
 Files**, into a folder named after their type, or `UNKNOWN` when they have none. If you untick
 **Other Files** in **File types to sort**, they stay all the same. Text after the last dot counts
 as a type only if it has no spaces and is not all digits, so `Invoice No. 45` has none, unless a
 rule lists that ending. A type that would make a poor folder name gets a safer one: `.aux` files go
 in `AUX_`, because Windows reads `AUX` as a device, and characters that Windows refuses become `_`.
-Older versions moved these files in a run on one folder.
+Older versions moved these files in a run on one folder. If you give **Other Files** another folder,
+the choice names that folder instead.
 
 A new install's Other Files lists no file types of its own. The one in older settings lists `.psd`,
 `.ai` and `.eps`, so there those files do fit a rule. They go to Other Files even when files that fit no rule stay.
@@ -179,7 +206,7 @@ files stay and why, for example
 Under them is a group for each folder files go into, most files first, for example
 **Documents** `to Downloads\Documents` and `54 files · 86 MB`. A group lists its files with their
 size. When a file's name is already taken there, it says so and gives the new name, for example
-`Name taken. It will be called report_1.pdf`. The first group is open. Click a group, or press Enter
+`Name taken. It will be called report_1.pdf`. See "What the plan says about a file" below. The first group is open. Click a group, or press Enter
 or Space on it, to open or close it, and **Expand all** opens every group (**Collapse all** closes
 them). When the plan has 100 files or fewer, every group starts open. A group shows 200 files at
 first: `Showing 200 of 456 files.` and **Show 200 more** adds the next ones.
@@ -193,9 +220,27 @@ and the groups are back as they were.
 **See why** opens the last group, **Stay where they are**. It has a row for each reason, with the
 number of items, why in plain words, and up to three of the names, for example **3 that fit no
 rule.** "No rule says where they go, so they stay." `data.zzq, book.m4b, save-game.sav`.
-**Add a rule** under that row opens **Rules**, and so does **Edit rules** under files whose rule
-has no folder.
+**Add a rule** under that row opens **Rules** with a new empty rule, and **Edit rules** under files
+whose rule has no folder opens **Rules**.
 
+### What the plan says about a file
+Beside its name, a file can have up to two details, the first of these that apply:
+
+- `Leaves OneDrive`: it leaves a folder that the service keeps in sync.
+- `Copied to drive D:, checked, then removed here`: it goes to another drive.
+- `Name taken. It will be called report_1.pdf`.
+- `Live Photo, kept together`, `Film with its subtitles, kept together` and the like. The other files
+  of the set are listed under it, indented, and go where it goes.
+- `No file type in its name. Its content is a PDF.`, or `Its name says .php. Its content is a PDF.`:
+  its first bytes decided its rule.
+- `Recognised as one archive (.tar.gz)`: a file type in two parts, read as one.
+- `from example.com`: the site it was downloaded from, when the browser recorded it. FrostSweep looks
+  this up only for files you have on screen, shows only the name of the site, and keeps it nowhere.
+
+When files leave a synced folder, or go to another drive, a notice at the top of the plan says how
+many and where they go. A line there also counts what is kept together.
+
+### Move
 Nothing moves yet. Click **Move**, for example **Move 40 files**, to carry out the plan. **Cancel**
 or Escape closes the window. Cancel has the focus when the window opens, so pressing Enter twice
 moves nothing. When nothing would move, the window says "Nothing needs to move." and has only
@@ -234,7 +279,8 @@ longer.
 
 A folder that OneDrive, Dropbox or iCloud Drive keeps in sync is also in the cloud and on your other
 devices. When a file moves out of it, the service removes it from the cloud and from those devices.
-FrostSweep does not stop such a move. If those files should stay in the cloud, choose a folder
+FrostSweep says so before anything moves, on **Tidy** and in the plan, for example "9 files would
+leave OneDrive.", but does not stop such a move. If those files should stay in the cloud, choose a folder
 inside the synced one for their rule. Undo brings them back, and the service uploads them again. A
 move within the synced folder, or into it, takes nothing out of the cloud.
 
@@ -261,7 +307,8 @@ names, and when one name is taken they all get the same number, so `movie_1.mkv`
 inside it: when one name is taken, both stay.
 
 A set moves whole or not at all. When one of its files stays, for example because it is still
-downloading, all of them stay, and the plan names the file that kept them. The options judge a set
+downloading, all of them stay, and the plan names the file that kept them, for example **1 kept with
+a file that stays.** "It is kept together with movie.mkv, which stays, so it stays too." The options judge a set
 by its first file: subtitles smaller than the size you set, or missing from **Only these file
 types**, still go with their film, and when the film is left out, its subtitles stay too. So do
 files that fit no rule of their own, such as the `.aae` file of a photo's edits: they go with their
@@ -305,7 +352,7 @@ no subtitles. A bigger one is a film, and goes to Video on its own.
   Office lock files that start with `~$`, and a file whose unfinished twin sits beside it, such as
   the empty `x.zip` that Firefox keeps beside `x.zip.part`.
 - **Cloud-only files.** OneDrive, iCloud and similar files whose content is not on this computer.
-  FrostSweep does not open them.
+  FrostSweep does not open them. The plan names the service when it knows it: "4 only in OneDrive".
 - **System, program and app data folders** inside the folder you chose.
 - **Folders that cannot be read.**
 - **Saved web pages.** A page saved with its folder, such as `page.html` beside `page_files`,
@@ -364,8 +411,6 @@ These rules do not cover everything:
   `.gz` files, if a rule lists them, and most Windows installers saved without `.msi` are not recognised.
   A copy with a type no rule lists, such as `report.pdf.bak`, goes with what it holds: here, with
   the PDFs.
-- The plan in the window does not point out files that leave a synced folder, or that are copied to
-  another drive. See section 4.
 
 ## 5) Undo
 **Undo** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
@@ -381,21 +426,39 @@ place or above it. A folder made for a move that failed is removed at once if it
 When a file cannot go back, for example because another program has it open, FrostSweep says how
 many could not be put back: close that program, then press **Undo** again, or **Try again** in the
 notice.
+When FrostSweep cannot open its record of the runs, for example because it may not write to its
+settings folder, it says "FrostSweep could not check which files can be put back." and what to do.
+No file has moved because of that, and **Try again** checks once more.
 
 ## 6) The receipt
 The download button of the Activity log, **Save receipt…**, saves the moves of the latest run as a
 CSV file. It offers a name such as `FrostSweep receipt 2026-12-24 14-02.csv`.
 
 ## Duplicates
-Open **Duplicates** (Ctrl+3) and click **Look for copies** to list exact copies (files with the same
-content) and files with the same name. It looks in the folder chosen in Tidy. When none is chosen
-yet, **Choose folder…** in Duplicates chooses one. On Windows and macOS, names that differ only in
-capital letters are the same name, as they are to the system, and on macOS so are the two ways an
-accented letter can be stored. The sets whose extra copies use the most space come first, and
-empty files, or two names of one file such as a hard link, are never listed as copies. Only files
-that have the same size as another file are read, and of a large one at first only its start and
-end, so even a folder of large videos is checked quickly. It only reports. It does not delete
-anything.
+Open **Duplicates** (Ctrl+3) and click **Look for copies** to list exact copies: files with the same
+content, whatever their names. It looks in the folder chosen in Tidy, and in its subfolders while
+**Include subfolders** is ticked. When no folder is chosen yet, **Choose folder…** in Duplicates
+chooses one.
+
+The report starts with the total, such as "4 files have exact copies. The extra copies use 296 MB."
+Under it is one row per file, the one whose extra copies use the most space first, with every place
+a copy is in. A long list shows 200 at a time, and **Show 200 more** adds the next ones.
+
+FrostSweep only shows copies. It never deletes anything. To remove a copy, click **Show in folder**
+(**Show in Finder** on a Mac). It opens the folder with the file selected and never opens the file,
+and you delete it there. If the file is gone, or is on a network drive, a line under it says that it
+cannot be shown. When FrostSweep runs in a browser, **Copy path** copies the full path instead.
+
+- The size is the most that removing the extra copies can free. Some drives let copies share their
+  space, so there it can be less.
+- Empty files, or two names of one file such as a hard link, are never listed as copies.
+- Files that could not be read are counted, and **Show which files** lists them.
+  They may be open in another program, need a permission, or have changed meanwhile.
+- Only files that have the same size as another file are read, and of a large one at first only its
+  start and end, so even a folder of large videos is checked quickly.
+
+Choosing another folder, moving files or putting them back clears the report, because it may no
+longer be true.
 
 ## When something goes wrong
 A notice at the top of the page says what happened and what to do, with at most one button, such

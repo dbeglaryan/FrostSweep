@@ -58,6 +58,11 @@ const PAIRS = [
   ['Notice bar, info', 'accent', 'accent-soft', 3],
   ['Mark bars on mark tile', '#FFFFFF', 'mark', 3],
 ];
+// Pairs a page adds to those: the messages beside and under the fields of a rule being edited.
+const PAGE_PAIRS = [
+  ['Needs-you text on the rule being edited', 'warn', 'accent-soft', 4.5],
+  ['Error text on the rule being edited', 'danger', 'accent-soft', 4.5],
+];
 
 /** The custom properties set in the declarations `text`. */
 function props(text) {
@@ -141,7 +146,7 @@ for (const theme of Object.keys(THEMES)) {
   });
 
   test(`every pair meets its minimum in the ${theme} theme`, () => {
-    const low = PAIRS
+    const low = [...PAIRS, ...PAGE_PAIRS]
       .map(([what, fg, bg, min]) => ({ what, min, got: ratio(colour(theme, fg), colour(theme, bg)) }))
       .filter(p => p.got < p.min)
       .map(p => `${p.what}: ${p.got.toFixed(2)} < ${p.min}`);
@@ -225,6 +230,15 @@ test('nothing removes the focus ring', () => {
     return NO_RING.filter(re => re.test(text)).map(re => `${relative(FRONTEND, f)}: ${re}`);
   });
   assert.deepEqual(found, []);
+});
+
+test('the one ring that is not seen is of the input in the File types field, which has the ring itself', () => {
+  const app = readFileSync(join(FRONTEND, 'src', 'App.css'), 'utf8');
+  const unseen = sources(join(FRONTEND, 'src')).flatMap(f => readFileSync(f, 'utf8').match(/.*outline-color:\s*(?:transparent|Canvas)\b.*/g) ?? []);
+  assert.equal(unseen.length, 2, unseen.join('\n'));
+  for (const rule of unseen) assert.match(rule, /^\s*\.tagfield > input:focus-visible \{/);
+  assert.match(app, /\.tagfield:has\(> input:focus-visible\) \{ outline: 2px solid var\(--focus\); outline-offset: 2px; \}/);
+  assert.match(app, /\.tagfield:has\(> input:focus-visible\) \{ outline-color: Highlight; \}/);
 });
 
 test('the check for a removed focus ring finds each way of writing it', () => {

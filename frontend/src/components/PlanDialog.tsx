@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Search, Shield, ShieldCheck, X } from 'lucide-react';
+import { Link, Search, Shield, ShieldCheck, X } from 'lucide-react';
+import { getOrigins } from '../api/client';
 import type { Plan } from '../types';
+import { driveNotice, syncNotices, togetherLine } from '../lib/details';
 import { countFiles, joinAnd } from '../lib/format';
+import { createOrigins } from '../lib/origins';
 import {
   categoryLabel, findIndex, findInPlan, findStatus, moveGroups, PAGE, planCounts, planDescription, planDialogTitle,
   planFooter, startOpen, stayLine, stayRows,
@@ -11,6 +14,7 @@ import { keyShortcut } from '../lib/shell';
 import { destinationText } from '../lib/summary';
 import { ruleIcon } from './ruleIcons';
 import PlanGroup from './plan/PlanGroup';
+import PlanNotices from './plan/PlanNotices';
 import StayGroup from './plan/StayGroup';
 
 // Find filters the groups this long after the last key, so a long plan is not filtered at every key.
@@ -32,7 +36,8 @@ interface Props {
   mac: boolean;             // Ctrl is Cmd on a Mac
   onApprove: () => void;
   onCancel: () => void;
-  onEditRules: () => void;  // "Add a rule" and "Edit rules": the plan closes and Rules opens
+  onEditRule: (rule: string | null) => void;  // the plan closes and Rules opens, at this rule when it is named
+  onAddRule: () => void;    // the same, with a new empty rule
 }
 
 /**
@@ -40,7 +45,7 @@ interface Props {
  * Nothing moves until Move is pressed, and Move carries out the whole plan: find and the groups
  * only change what is shown.
  */
-export default function PlanDialog({ plan, recursive, filterText, computer, mac, onApprove, onCancel, onEditRules }: Props) {
+export default function PlanDialog({ plan, recursive, filterText, computer, mac, onApprove, onCancel, onEditRule, onAddRule }: Props) {
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -54,7 +59,14 @@ export default function PlanDialog({ plan, recursive, filterText, computer, mac,
   const counts = useMemo(() => planCounts(plan), [plan]);
   const groups = useMemo(() => moveGroups(plan.items), [plan]);
   const index = useMemo(() => findIndex(plan.folder, groups, plan.skipped), [plan, groups]);
-  const stay = useMemo(() => stayRows(plan.folder, plan.skipped, plan.filtered_out, computer), [plan, computer]);
+  const service = plan.synced?.service;
+  const stay = useMemo(
+    () => stayRows(plan.folder, plan.skipped, plan.filtered_out, computer, undefined, service), [plan, computer, service]);
+  const together = useMemo(() => togetherLine(plan.items), [plan]);
+  const notices = useMemo(() => {
+    const drive = driveNotice(plan.folder, groups);
+    return [...syncNotices(plan, 'plan'), ...(drive ? [drive] : [])];
+  }, [plan, groups]);
   const keys = useMemo(() => [...groups.map(g => g.folder), ...(counts.stay > 0 ? [STAY] : [])], [groups, counts]);
 
   // The groups the person has open, and how many rows each one shows.
@@ -85,8 +97,17 @@ export default function PlanDialog({ plan, recursive, filterText, computer, mac,
   };
 
   const found = useMemo(() => (applied ? findInPlan(index, applied) : null), [index, applied]);
-  const foundStay = useMemo(() => (found ? stayRows(plan.folder, found.stay, 0, computer) : null), [found, plan, computer]);
+  const foundStay = useMemo(() => (found ? stayRows(plan.folder, found.stay, 0, computer, undefined, service) : null),
+    [found, plan, computer, service]);
   const finding = found !== null;
+
+  // Where the files on screen were downloaded from. Nothing is asked once the plan closes, and
+  // what came goes with it. The dialog has a new key for each plan, so this is for this plan only.
+  const [origins] = useState(() => createOrigins(sources => getOrigins(plan.plan_id, sources)));
+  useEffect(() => {
+    origins.start();
+    return () => origins.stop();
+  }, [origins]);
 
   // React runs effects twice in development, and showModal throws on an open dialog.
   // autoFocus does not work inside a dialog, so Cancel gets focus here.
@@ -162,7 +183,7 @@ export default function PlanDialog({ plan, recursive, filterText, computer, mac,
       onClose={onCancel}
       onKeyDown={onKeyDown}
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-desc`}
+      aria-describedby={notices.length > 0 ? `${id}-desc ${id}-notices` : `${id}-desc`}
       className="dialog plan-dlg"
     >
       {/* Plain blocks, not header and footer, so the dialog adds no landmarks to the page. */}
@@ -179,8 +200,8 @@ export default function PlanDialog({ plan, recursive, filterText, computer, mac,
       </div>
 
       <div ref={bodyRef} className="dlg-body">
-        {/* Notices that need the person come first (5.8.4). Those of a synced folder and another
-            drive wait for the sorting details (E4), as does the line of what is kept together. */}
+        {/* What needs the person comes first */}
+        <PlanNotices id={`${id}-notices`} notices={notices} asked onEditRule={onEditRule} />
         <div className="facts">
           {/* A plan that moves nothing makes no run, so there is nothing to undo either. */}
           {counts.move > 0 && (
@@ -196,6 +217,12 @@ export default function PlanDialog({ plan, recursive, filterText, computer, mac,
                 {stayLine(counts)}{' '}
                 <button type="button" className="btn-link" onClick={seeWhy}>See why</button>
               </span>
+            </p>
+          )}
+          {together && (
+            <p>
+              <Link size={16} aria-hidden="true" />
+              <span>{together}</span>
             </p>
           )}
         </div>
@@ -226,14 +253,15 @@ export default function PlanDialog({ plan, recursive, filterText, computer, mac,
               destination={destinationText(plan.folder, g.folder)}
               items={match?.items ?? g.items} size={match?.size ?? g.size}
               open={isOpen(g.folder)} shown={(finding ? shownInFind : shown)[g.folder] ?? PAGE}
-              onToggle={toggle} onShowMore={showMore}
+              onToggle={toggle} onShowMore={showMore} origins={origins}
             />
           );
         })}
         {visibleSet.has(STAY) && (
           <StayGroup
             id={`${id}-stay`} rows={foundStay ?? stay} count={found ? found.stay.length : counts.stay}
-            open={isOpen(STAY)} onToggle={() => toggle(STAY)} buttonRef={stayRef} onEditRules={onEditRules}
+            open={isOpen(STAY)} onToggle={() => toggle(STAY)} buttonRef={stayRef}
+            onAddRule={onAddRule} onEditRules={() => onEditRule(null)}
           />
         )}
       </div>

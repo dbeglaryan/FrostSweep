@@ -13,6 +13,8 @@ interface ElectronAPI {
   setTheme: (choice: 'system' | 'light' | 'dark') => Promise<void>;
   /** Downloads and Desktop on this computer, each with the service that syncs it. */
   getKnownFolders: () => Promise<{ downloads: KnownFolderInfo | null; desktop: KnownFolderInfo | null }>;
+  /** Opens the folder of a file with the file selected. The answer says if it could: 'gone' when nothing is there. */
+  showInFolder: (path: string) => Promise<'shown' | 'gone' | 'cannot'>;
   /** The full path of a file or folder dropped on the window, or null. */
   getPathForFile: (file: File) => string | null;
 }

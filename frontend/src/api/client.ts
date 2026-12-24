@@ -1,5 +1,5 @@
 import type {
-  Plan, OrganizeResult, UndoResult, UndoRun,
+  Plan, OrganizeResult, OriginsReply, UndoResult, UndoRun,
   DuplicateReport, ConfigResponse, FilterParams,
 } from '../types';
 
@@ -85,6 +85,10 @@ export async function updateConfig(categories: { name: string; extensions: strin
   });
 }
 
+export async function deleteRule(name: string) {
+  return request<ConfigResponse>(`/api/categories/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}
+
 export async function getRecentFolders() {
   return request<{ folders: string[] }>('/api/recent-folders');
 }
@@ -106,6 +110,14 @@ export async function makePlan(folder: string, recursive: boolean, filters: Filt
   return request<Plan>('/api/preview', {
     method: 'POST',
     body: JSON.stringify({ folder, recursive, filters, dup_strategy: NAME_TAKEN, move_unknown }),
+  });
+}
+
+/** The site each of these files of the newest plan was downloaded from: at most 200 in one call. */
+export async function getOrigins(plan_id: string, sources: string[]) {
+  return request<OriginsReply>('/api/origins', {
+    method: 'POST',
+    body: JSON.stringify({ plan_id, sources }),
   });
 }
 

@@ -3,22 +3,25 @@ import type { CategoryData, FilterParams } from '../../types';
 import { DEFAULT_OPTIONS, type TidyOptions } from '../../lib/filters';
 import { formatCount } from '../../lib/format';
 import { categoryLabel } from '../../lib/plan';
+import { unmatchedFolder } from '../../lib/rules';
 import ExtensionListInput from '../ExtensionListInput';
+import UnmatchedChoice from '../rules/UnmatchedChoice';
 
 interface Props {
   options: TidyOptions;
   onChange: (next: TidyOptions) => void;
   rules: CategoryData[];
+  folder: string;
   counts: Record<string, number> | null;  // the files each rule would move in this folder
   locked: boolean;
 }
 
 /**
- * The options of section 5.4 of the design. Each change makes the plan again, 300 ms after the
- * last one, so there is nothing to apply. What to do with files that fit no rule (E9) is here as
- * well until the Rules view has it (step 9). A name that is taken is no choice at all (5.15).
+ * The options of Tidy. Each change makes the plan again, 300 ms after the last one, so there is
+ * nothing to apply. What to do with files that fit no rule is the same choice as on Rules. A name
+ * that is taken is no choice at all.
  */
-export default function OptionsPanel({ options, onChange, rules, counts, locked }: Props) {
+export default function OptionsPanel({ options, onChange, rules, folder, counts, locked }: Props) {
   const id = useId();
   const filters = options.filters;
   const set = (patch: Partial<TidyOptions>) => onChange({ ...options, ...patch });
@@ -53,7 +56,8 @@ export default function OptionsPanel({ options, onChange, rules, counts, locked 
         <legend className="field-label">File types to sort</legend>
         <div className="typegrid">
           {rules.map(rule => {
-            const n = counts?.[rule.name];
+            // A rule can have the name of something every object has, such as Constructor
+            const n = counts && Object.hasOwn(counts, rule.name) ? counts[rule.name] : undefined;
             return (
               <label key={rule.name} className="check">
                 <input type="checkbox" checked={ticked(rule.name)} onChange={e => tick(rule.name, e.target.checked)} />
@@ -101,20 +105,7 @@ export default function OptionsPanel({ options, onChange, rules, counts, locked 
         </div>
       </div>
 
-      <fieldset className="min-w-0">
-        <legend className="field-label">Files that fit no rule</legend>
-        <label className="check">
-          <input type="radio" name={`${id}-unmatched`} checked={!options.moveUnknown} onChange={() => set({ moveUnknown: false })} />
-          <span>
-            Leave them where they are
-            <span className="meta block">Recommended. You can add a rule for them later.</span>
-          </span>
-        </label>
-        <label className="check">
-          <input type="radio" name={`${id}-unmatched`} checked={options.moveUnknown} onChange={() => set({ moveUnknown: true })} />
-          <span>Move them to a folder called Other</span>
-        </label>
-      </fieldset>
+      <UnmatchedChoice move={options.moveUnknown} to={unmatchedFolder(rules, folder)} onChange={moveUnknown => set({ moveUnknown })} />
 
       <p className="meta">
         The plan updates as you change these.{' '}

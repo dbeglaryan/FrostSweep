@@ -309,7 +309,7 @@ test('looking through a folder is making its plan: the page never asks the old w
   for (const file of files) assert.doesNotMatch(readFileSync(file, 'utf8'), /\/api\/scan\b/, file);
   // The options rebuild the plan 300 ms after the last change (section 4.6).
   assert.match(readFileSync(join(SRC, 'hooks', 'usePlan.ts'), 'utf8'), /export const UPDATE_DELAY_MS = 300;/);
-  for (const old of ['SourcePicker', 'FilterPanel', 'FileTypeGrid', 'StatsPanel', 'ActionBar', 'ProgressBar']) {
+  for (const old of ['SourcePicker', 'FilterPanel', 'FileTypeGrid', 'StatsPanel', 'ActionBar', 'ProgressBar', 'CategoryManager']) {
     assert.equal(existsSync(join(SRC, 'components', `${old}.tsx`)), false, old);
   }
 });
@@ -423,6 +423,14 @@ test('where files will go: a row per folder, most files first, the largest with 
     { folder: 'D:\\Music', categories: ['music'], files: 1, size: 5, share: 1 / 3 },
   ]);
   assert.deepEqual(destinations([]), []);
+  // A row whose files leave a synced folder or this drive says so, and how many when not all do
+  const away = (over, target = 'C:\\in\\Image\\a.jpg') => ({ ...item('image', target), ...over });
+  const said = items => destinations(items).map(d => d.details?.map(x => x.text));
+  assert.deepEqual(said([away({ leaves_sync: 'OneDrive' }), away({ leaves_sync: 'OneDrive' })]), [['Leaves OneDrive']]);
+  assert.deepEqual(said([away({ leaves_sync: 'OneDrive', cross_drive: 'D:' }), away({ leaves_sync: null })]),
+    [['1 leaves OneDrive', '1 to another drive']]);
+  assert.deepEqual(said([away({ cross_drive: 'D:' })]), [['Another drive']]);
+  assert.deepEqual(said([away({ leaves_sync: null, cross_drive: null })]), [undefined]);
   assert.equal(destinationText('C:\\Users\\me\\Downloads', 'C:\\Users\\me\\Downloads\\Image'), 'Downloads\\Image');
   assert.equal(destinationText('/home/me/Downloads', '/home/me/Downloads/Image'), 'Downloads/Image');
   assert.equal(destinationText('C:\\Users\\me\\Downloads', 'D:\\Sorted\\Image'), 'D:\\Sorted\\Image');

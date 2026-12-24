@@ -3,6 +3,7 @@
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { PlanItem } from '../types';
+import type { RowDetail } from './details.ts';
 import { baseName } from './errors.ts';
 import { countFiles, countItems, formatCount, formatSize } from './format.ts';
 import { moveGroups, reasonsLine, relativeTo, type PlanCounts } from './plan.ts';
@@ -14,6 +15,25 @@ export interface Destination {
   files: number;
   size: number;
   share: number;         // the row's files as a part of the largest row's, from 0 to 1
+  details?: RowDetail[]; // that its files leave a synced folder or this drive, when some do
+}
+
+/** What a row of "Where files will go" says of its files: that they leave a synced folder or this drive. */
+function groupDetails(items: PlanItem[], locale?: string): RowDetail[] {
+  const services = new Map<string, number>();
+  let away = 0;
+  for (const item of items) {
+    if (item.leaves_sync) services.set(item.leaves_sync, (services.get(item.leaves_sync) ?? 0) + 1);
+    if (item.cross_drive) away += 1;
+  }
+  const details = [...services].map(([service, n]): RowDetail => ({
+    kind: 'sync',
+    text: n === items.length ? `Leaves ${service}` : `${formatCount(n, locale)} ${n === 1 ? 'leaves' : 'leave'} ${service}`,
+  }));
+  if (away > 0) {
+    details.push({ kind: 'drive', text: away === items.length ? 'Another drive' : `${formatCount(away, locale)} to another drive` });
+  }
+  return details;
 }
 
 /**
@@ -23,13 +43,17 @@ export interface Destination {
 export function destinations(items: PlanItem[]): Destination[] {
   const groups = moveGroups(items);
   const most = groups[0]?.items.length ?? 0;
-  return groups.map(g => ({
-    folder: g.folder,
-    categories: g.categories,
-    files: g.items.length,
-    size: g.size,
-    share: most > 0 ? g.items.length / most : 0,
-  }));
+  return groups.map(g => {
+    const details = groupDetails(g.items);
+    return {
+      folder: g.folder,
+      categories: g.categories,
+      files: g.items.length,
+      size: g.size,
+      share: most > 0 ? g.items.length / most : 0,
+      ...(details.length > 0 ? { details } : {}),
+    };
+  });
 }
 
 /**
@@ -89,7 +113,7 @@ export function lookingThrough(s: { serviceDown: boolean; waiting: 'look' | 'upd
 export function nothingLine(folder: string, c: PlanCounts, locale?: string): string {
   const name = baseName(folder);
   if (c.total === 0) return `There are no files in ${name}.`;
-  const reasons = reasonsLine(c.reasons, locale);
+  const reasons = reasonsLine(c.reasons, locale, c.service);
   if (c.total === 1) return `The only item in ${name} is in place or stays for a reason: ${reasons}.`;
   return `All ${formatCount(c.total, locale)} items are in place or stay for a reason: ${reasons}.`;
 }

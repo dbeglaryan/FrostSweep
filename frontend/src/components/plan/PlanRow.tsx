@@ -1,39 +1,45 @@
-import { Info, type LucideIcon } from 'lucide-react';
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PlanItem } from '../../types';
+import { MOST_DETAILS, rowDetails } from '../../lib/details';
 import { formatSize } from '../../lib/format';
-import { relativeTo, rowDetails, type DetailKind } from '../../lib/plan';
-
-// The icon of each kind of detail, and whether it is said in the warn colour. A file that leaves
-// a synced folder or this drive will be (E4).
-const LOOKS: Record<DetailKind, { icon: LucideIcon; warn: boolean }> = {
-  renamed: { icon: Info, warn: false },
-};
+import type { Origins } from '../../lib/origins';
+import { nameOf, relativeTo } from '../../lib/plan';
+import Detail from './Detail';
 
 interface Props {
-  folder: string;  // the folder being tidied: names are shown below it
+  folder: string;    // the folder being tidied: names are shown below it
   item: PlanItem;
+  child: boolean;    // it is kept together with the file above it, so it shows under that file
+  origins: Origins;
 }
 
 /**
- * One file of a group (section 5.8): its name, at most two lines of details, and its size. The row
- * can take the focus, so the focus can go to the first of the rows that "Show more" adds.
+ * One file of a group: its name, at most two lines of details, and its size. A file kept together
+ * with the one above it is indented under it and has no details of its own: it goes where that file
+ * goes. The row can take the focus, so the focus can go to the first of the rows that "Show more" adds.
  */
-export default function PlanRow({ folder, item }: Props) {
+function PlanRow({ folder, item, child, origins }: Props) {
+  const row = useRef<HTMLTableRowElement>(null);
+  const { source } = item;
+  const read = useCallback(() => origins.siteOf(source), [origins, source]);
+  const site = useSyncExternalStore(origins.subscribe, read, read);
+  // Where it came from is the last detail, so nobody asks for it when there is no room to show it.
+  const room = !child && rowDetails(item).length < MOST_DETAILS;
+  useEffect(() => {
+    if (room && row.current) return origins.watch(row.current, source);
+  }, [origins, room, source]);
+
   return (
-    <tr tabIndex={-1}>
-      <td>{relativeTo(folder, item.source)}</td>
+    <tr ref={row} tabIndex={-1} className={child ? 'child' : undefined}>
       <td>
-        {rowDetails(item).map(d => {
-          const { icon: Icon, warn } = LOOKS[d.kind];
-          return (
-            <span key={d.kind} className={warn ? 'det warn' : 'det'}>
-              <Icon size={16} aria-hidden="true" />
-              {d.text}
-            </span>
-          );
-        })}
+        {child ? nameOf(source) : relativeTo(folder, source)}
+        {child && <span className="sr-only">, kept together with the file above</span>}
       </td>
+      <td>{!child && rowDetails(item, site).map(d => <Detail key={d.kind} detail={d} />)}</td>
       <td className="r">{formatSize(item.size)}</td>
     </tr>
   );
 }
+
+// The rows on screen stay as they are when "Show more" adds others under them.
+export default memo(PlanRow);

@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
 import type { ActivityEntry, CategoryData, UndoRun } from '../types';
 import type { Planner } from '../hooks/usePlan';
+import { syncNotices, togetherLine } from '../lib/details';
 import { baseName, describeError } from '../lib/errors';
-import { optionsLine } from '../lib/filters';
+import { optionsLine, type TidyOptions } from '../lib/filters';
 import type { FolderChoice } from '../lib/folders';
 import { planCounts, planTitle } from '../lib/plan';
 import { keyLabel, keyShortcut } from '../lib/shell';
@@ -11,6 +12,7 @@ import { destinations, itemsLine, nothingLine, summaryState } from '../lib/summa
 import ActivityLog from '../components/ActivityLog';
 import Notice from '../components/Notice';
 import ChangeFolderMenu from '../components/tidy/ChangeFolderMenu';
+import PlanNotices from '../components/plan/PlanNotices';
 import FolderCard from '../components/tidy/FolderCard';
 import LastRunCard from '../components/tidy/LastRunCard';
 import OptionsPanel from '../components/tidy/OptionsPanel';
@@ -39,7 +41,8 @@ interface Props {
   onLookAgain: () => void;
   onStop: () => void;                // stop looking through, back to what was on screen before
   onReview: () => void;
-  onEditRules: () => void;
+  onOptions: (next: TidyOptions) => void;
+  onEditRule: (rule: string | null) => void;  // Rules opens, at this rule when it is named
   log: ActivityEntry[];
   onClearLog: () => void;
   onSaveReceipt: () => void;
@@ -61,7 +64,14 @@ export default function TidyView(p: Props) {
   const cardLocked = p.locked || p.serviceDown || looking;
   const problem = planner.failure && !p.serviceDown ? describeError(planner.failure.error, { doing: 'look', folder }) : null;
   const shown = planner.shown;
-  const counts = shown ? planCounts(shown.plan) : null;
+  const plan = shown?.plan;
+  const noticeId = useId();
+  // Once for each plan: with 20,000 files, not again when only the page around them changes.
+  const facts = useMemo(() => plan && {
+    counts: planCounts(plan), rows: destinations(plan.items), together: togetherLine(plan.items),
+    sync: syncNotices(plan, 'summary'),
+  }, [plan]);
+  const counts = facts?.counts ?? null;
   const ready = planner.plan !== null && !p.locked && !p.serviceDown;
   // One state at a time decides the summary, the line under it and the rows of where files go.
   const state = summaryState({
@@ -72,6 +82,8 @@ export default function TidyView(p: Props) {
   const reviewButton = (
     <button
       id="review-plan" type="button" className="btn btn-main" aria-keyshortcuts={keyShortcut('Enter', p.mac)}
+      // The focus comes here when looking through ends, so what would leave a synced folder is heard too
+      aria-describedby={state === 'plan' && facts?.sync.length ? noticeId : undefined}
       disabled={!ready || counts === null || counts.move === 0} onClick={p.onReview}
     >
       Review the plan
@@ -126,7 +138,10 @@ export default function TidyView(p: Props) {
     );
   } else if (state === 'plan' && counts) {
     summary = (
-      <PlanSummary small={itemsLine(folder, counts)} title={updating ? 'Updating the plan…' : planTitle(counts)} busy={updating}>
+      <PlanSummary
+        small={itemsLine(folder, counts)} title={updating ? 'Updating the plan…' : planTitle(counts)} busy={updating}
+        notice={facts && <PlanNotices id={noticeId} notices={facts.sync} asked={false} onEditRule={p.onEditRule} />}
+      >
         {reviewButton}
         <LockLine />
         {lookAgain}
@@ -153,7 +168,7 @@ export default function TidyView(p: Props) {
       ) : (
         <>
           <FolderCard
-            folder={folder} isProtected={problem?.kind === 'protected'}
+            folder={folder} isProtected={problem?.kind === 'protected'} service={plan?.synced?.service}
             optionsLine={optionsLine(planner.options, p.rules)} open={optionsOpen}
             onToggle={() => setOptionsOpen(!optionsOpen)} locked={cardLocked}
             menu={(
@@ -164,7 +179,7 @@ export default function TidyView(p: Props) {
             )}
           >
             <OptionsPanel
-              options={planner.options} onChange={planner.setOptions} rules={p.rules} counts={planner.counts}
+              options={planner.options} onChange={p.onOptions} rules={p.rules} folder={folder} counts={planner.counts}
               locked={cardLocked}
             />
           </FolderCard>
@@ -186,10 +201,10 @@ export default function TidyView(p: Props) {
           {/* The summary's words are read out when it appears, and again when the plan changes. */}
           {summary}
           {state === 'looking' && <p className="meta">Looking through never changes anything.</p>}
-          {state === 'plan' && shown && counts && (
+          {state === 'plan' && facts && (
             <WhereFilesGo
-              folder={folder} rows={destinations(shown.plan.items)} counts={counts} updating={updating}
-              onEditRules={p.onEditRules}
+              folder={folder} rows={facts.rows} counts={facts.counts} together={facts.together} updating={updating}
+              onEditRules={() => p.onEditRule(null)}
             />
           )}
         </>

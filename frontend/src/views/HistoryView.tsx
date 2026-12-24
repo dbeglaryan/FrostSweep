@@ -29,7 +29,7 @@ export default function HistoryView({ notice, status, computer, known, run, lock
       {notice}
       {status}
       {!known ? (
-        <p className="text-text-2">The runs appear when the file service answers.</p>
+        <p className="text-text-2">The runs show here once FrostSweep can read them.</p>
       ) : run ? (
         <section aria-labelledby="runs-title" className="flex flex-col gap-2">
           <h2 id="runs-title" className="t-section">Runs</h2>

@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, dialog, nativeTheme, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
 import { knownFolders } from './folders';
 import { DEV_URL, UI_URL, isAppPage } from './page';
 import { callBackend, getApiInfo, startPython, stopPython } from './python';
+import { showInFolder } from './show';
 import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
 
 // Must match the application-name meta tag in frontend/index.html
@@ -76,6 +77,12 @@ ipcMain.handle('get-api-info', event => {
 ipcMain.handle('folders:known', (_event, ...args: unknown[]) => {
   if (args.length > 0) throw new Error('folders:known takes no arguments.');
   return knownFolders(name => app.getPath(name), process.env, process.platform);
+});
+
+// Shows a file of the Duplicates page in its folder. It never opens the file.
+ipcMain.handle('shell:showInFolder', (event, file: unknown) => {
+  if (!isFromAppPage(event)) throw new Error('Only the FrostSweep page may ask for this.');
+  return showInFolder(file, process.platform, found => shell.showItemInFolder(found));
 });
 
 function failAndQuit(title: string, err: unknown, hint = '') {

@@ -11,6 +11,7 @@ interface Props {
   // waiting for the answer.
   looking?: boolean;
   onStop?: () => void;
+  notice?: ReactNode;    // between the words and the buttons, such as files that would leave a synced folder
   children?: ReactNode;  // under the words: the main button, the lock line and the link on the right
 }
 
@@ -20,7 +21,7 @@ interface Props {
  * buttons. Every state is this one card, so the region stays on the page from looking through to
  * the summary: a screen reader reads the new words of a region, not a region that is new.
  */
-export default function PlanSummary({ small, title, text, busy, looking = false, onStop, children }: Props) {
+export default function PlanSummary({ small, title, text, busy, looking = false, onStop, notice, children }: Props) {
   return (
     <div className={looking ? 'card summary looking' : 'card summary'}>
       <div role="status" aria-busy={busy || undefined} className="words">
@@ -36,6 +37,7 @@ export default function PlanSummary({ small, title, text, busy, looking = false,
           <Square size={16} aria-hidden="true" /> Stop
         </button>
       )}
+      {notice}
       {children && <div className="acts">{children}</div>}
     </div>
   );
@@ -62,7 +64,7 @@ export function LookAgainLink({ onClick, disabled }: { onClick: () => void; disa
 }
 
 /** The spinner turns only after 400 ms of waiting, so a quick answer shows no motion (section 3.6). */
-function Spinner() {
+export function Spinner() {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setShown(true), 400);

@@ -20,6 +20,26 @@ export interface PlanItem {
   category: string;
   size: number;
   renamed: boolean;
+  // The rest say how the file was sorted, for the Details of its row. An older file service sends
+  // none of them, and a newer one null for what does not apply.
+  how?: string;                   // how its rule was found: 'extension', 'content', 'family' and so on
+  suffix?: string;                // the type that decided, or '' for none
+  subfolder?: string;             // for Other Files, the folder for its type
+  folder_renamed?: boolean;       // that folder has a safer name than the type
+  compound?: string | null;       // a two-part type read as one: '.tar.gz'
+  detected_type?: string | null;  // the type its first bytes show, when they decided
+  detected_kind?: string | null;  // that type in words, with an article: 'a PDF'
+  name_type?: string | null;      // the type its own name gives then: '.php', or '' for none
+  cross_drive?: string | null;    // the drive it goes to, when that is another one: 'D:'
+  leaves_sync?: string | null;    // the service whose synced folder it leaves: 'OneDrive'
+  unit?: PlanUnit | null;         // the files it is kept together with
+}
+
+/** Files kept together: they move together or not at all. The one that leads comes first in the plan. */
+export interface PlanUnit {
+  family: string;  // the source of the file that leads, the same on every file of the set
+  role: 'leader' | 'follower';
+  kind: string;    // what the set is: 'live_photo' and so on. A later service may send a new one.
 }
 
 /** A file, or a folder kept whole, that stays where it is. */
@@ -39,6 +59,17 @@ export interface Plan {
   items: PlanItem[];
   skipped: PlanSkip[];
   left_alone: LeftAlone;
+  // About synced folders. An older file service sends none of these.
+  leaving_sync?: Record<string, number>;  // how many files leave each service, most first
+  sync_warning?: string | null;           // the same as a sentence. The page has words of its own.
+  synced?: { service: string; folder: string } | null;  // what syncs the folder being tidied
+}
+
+/** The site each file asked about was downloaded from: a name such as 'example.com', or null. */
+export interface OriginsReply {
+  plan_id: string;
+  items: { source: string; origin_domain: string | null }[];
+  not_in_plan: string[];
 }
 
 export interface OrganizeResult {
@@ -77,21 +108,36 @@ export interface UndoRun {
   count: number;
 }
 
+/** The report of exact copies. Its lists of files that only share a name are not on the page. */
 export interface DuplicateReport {
   left_alone: LeftAlone;
-  name_duplicates: Record<string, string[]>;
-  content_duplicates: Record<string, string[]>;
+  content_duplicates: Record<string, string[]>;           // the paths of each set of copies
+  // An older file service sends none of the optional fields.
+  files?: Record<string, { size: number; modified: number }>;  // of every path in a set
+  unreadable?: string[];                                  // the paths that could not be compared
   summary: {
-    name_dupe_files: number;
-    name_dupe_groups: number;
     content_dupe_files: number;
     content_dupe_groups: number;
+    files_checked?: number;
+    wasted_bytes?: number;  // the size of the copies after the first: the most that removing them frees
+    empty_files?: number;   // all alike, so in no set
+    linked_files?: number;  // other names of a file already counted, which use no space
   };
 }
 
 export interface ConfigResponse {
   config: Record<string, unknown>;
   categories: string[];
+  // What to point out about the saved rules. An older file service sends none.
+  warnings?: RuleWarning[];
+}
+
+/** A file type that more than one rule lists ('overlap'), or that no file can match ('never_matches'). */
+export interface RuleWarning {
+  code: string;
+  extension: string;
+  categories: string[];  // the rules that list it, the one that gets its files first
+  detail: string;        // the same as a sentence. The page has words of its own.
 }
 
 export interface CategoryData {

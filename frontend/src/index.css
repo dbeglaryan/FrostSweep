@@ -172,4 +172,8 @@
   :focus-visible {
     outline-color: Highlight;
   }
+
+  /* The File types field has the ring itself. Forced colours would paint a transparent one on its
+     input too, but not one in the window colour. */
+  .tagfield > input:focus-visible { outline-color: Canvas; }
 }

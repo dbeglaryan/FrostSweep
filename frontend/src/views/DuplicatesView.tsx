@@ -1,24 +1,32 @@
-import type { ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { FolderOpen, Search } from 'lucide-react';
-import type { DuplicateReport as Report } from '../types';
 import { baseName } from '../lib/errors';
-import DuplicateReport from '../components/DuplicateReport';
+import { CopiesHeading, CopiesLists, type CopiesFound } from '../components/duplicates/CopiesReport';
+import type { FileActions } from '../components/duplicates/FileLocation';
+import { Spinner } from '../components/tidy/PlanSummary';
 
-interface Props {
+interface Props extends FileActions {
   notice: ReactNode;
-  status: ReactNode;
+  status: ReactNode;   // while the page waits for the file service
   locked: boolean;     // a request is running
+  looking: boolean;    // the request looks for copies
   folder: string;      // the folder chosen in Tidy
   recursive: boolean;
   onRecursiveChange: (v: boolean) => void;
   onChooseFolder: () => void;
   onFind: () => void;
-  report: Report | null;
+  found: CopiesFound | null;  // the report about that folder
 }
 
-/** Duplicates (section 5.14): a report of exact copies in the folder chosen in Tidy. Nothing here deletes. */
+/**
+ * Duplicates: a report of exact copies in the folder chosen in Tidy. Nothing here moves or deletes a
+ * file: Show in folder is as far as it goes.
+ */
 export default function DuplicatesView(props: Props) {
+  const { found, looking } = props;
   const folder = props.folder.trim();
+  const unreadId = useId();
+  const [unreadOpen, setUnreadOpen] = useState(false);
   return (
     <>
       <div className="page-head">
@@ -28,8 +36,8 @@ export default function DuplicatesView(props: Props) {
       {props.notice}
       {props.status}
       {/* Everything a request depends on is locked while it runs */}
-      <fieldset disabled={props.locked} className="card p-4 flex flex-wrap items-center gap-3 min-w-0">
-        <div className="min-w-0 flex-[1_1_12rem]">
+      <fieldset disabled={props.locked} className="card look-card">
+        <div className="min-w-0">
           {folder ? (
             <>
               <b className="wrap-anywhere">{baseName(folder)}</b>
@@ -44,7 +52,7 @@ export default function DuplicatesView(props: Props) {
         </div>
         {!folder && (
           <button type="button" onClick={props.onChooseFolder} className="btn">
-            <FolderOpen size={16} /> Choose folder…
+            <FolderOpen size={16} aria-hidden="true" /> Choose folder…
           </button>
         )}
         <label className="check">
@@ -52,10 +60,30 @@ export default function DuplicatesView(props: Props) {
           Include subfolders
         </label>
         <button id="look-for-copies" type="button" onClick={props.onFind} disabled={!folder} className="btn btn-main">
-          <Search size={16} /> Look for copies
+          <Search size={16} aria-hidden="true" /> Look for copies
         </button>
       </fieldset>
-      <DuplicateReport report={props.report} />
+      {/* One region from looking to the report: a screen reader reads the new words of a region that
+          is there already. While looking, its row has room at the end for a Stop button. */}
+      <div role="status" className={looking ? 'card summary looking' : 'copies-said'}>
+        {looking ? (
+          <div className="words">
+            <Spinner />
+            <div className="min-w-0">
+              <h2 className="t-section wrap-anywhere">{`Looking for copies in ${baseName(folder)}…`}</h2>
+              <p className="text-text-2">Large folders take a while. Nothing moves or changes.</p>
+            </div>
+          </div>
+        ) : found && (
+          <CopiesHeading found={found} unreadId={unreadId} unreadOpen={unreadOpen} onToggleUnread={() => setUnreadOpen(!unreadOpen)} />
+        )}
+      </div>
+      {!looking && found && (
+        <CopiesLists
+          found={found} unreadId={unreadId} unreadOpen={unreadOpen}
+          platform={props.platform} onShow={props.onShow} onCopyPath={props.onCopyPath}
+        />
+      )}
     </>
   );
 }

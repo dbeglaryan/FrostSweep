@@ -1,8 +1,10 @@
-import { memo, useRef, type Ref } from 'react';
+import { memo, useMemo, useRef, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import type { PlanItem } from '../../types';
+import { childRows } from '../../lib/details';
 import { countFiles } from '../../lib/format';
+import type { Origins } from '../../lib/origins';
 import { showingLine, showMoreLabel } from '../../lib/plan';
 import { rowCount } from '../../lib/summary';
 import Line from '../tidy/Line';
@@ -57,6 +59,7 @@ interface Props {
   shown: number;        // how many of them it shows
   onToggle: (key: string) => void;
   onShowMore: (key: string) => void;
+  origins: Origins;     // where the files on screen were downloaded from
 }
 
 /**
@@ -64,9 +67,12 @@ interface Props {
  * shows its first rows, and "Show more" for the next ones. A closed group puts no rows on the page,
  * so a plan of thousands of files opens at once.
  */
-function PlanGroup({ id, groupKey, folder, icon, title, destination, items, size, open, shown, onToggle, onShowMore }: Props) {
+function PlanGroup({ id, groupKey, folder, icon, title, destination, items, size, open, shown, onToggle, onShowMore, origins }: Props) {
   const body = useRef<HTMLTableSectionElement>(null);
   const visible = Math.min(shown, items.length);
+  // A closed group has no rows, so it is not gone through at all.
+  const rows = useMemo(() => (open ? items.slice(0, visible) : []), [open, items, visible]);
+  const child = useMemo(() => childRows(rows), [rows]);
   // The focus goes to the first of the rows that "Show more" adds, where reading goes on. Tab then
   // reaches "Show more" again, under them.
   const showMore = () => {
@@ -92,7 +98,9 @@ function PlanGroup({ id, groupKey, folder, icon, title, destination, items, size
                 </tr>
               </thead>
               <tbody ref={body}>
-                {items.slice(0, visible).map(item => <PlanRow key={item.source} folder={folder} item={item} />)}
+                {rows.map((item, i) => (
+                  <PlanRow key={item.source} folder={folder} item={item} child={child[i]} origins={origins} />
+                ))}
               </tbody>
             </table>
             {visible < items.length && (

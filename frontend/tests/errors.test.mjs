@@ -105,6 +105,55 @@ test('the undo record could not be saved, by cause', () => {
     'Try again. If it happens again, copy the details from About and report a problem.');
 });
 
+test('the undo record could not be opened: what did not happen depends on what was asked', () => {
+  const cannot = 'FrostSweep cannot write to its settings folder. Check its permissions, then try again.';
+  const file = `[Errno 13] Permission denied: 'C:\\Users\\me\\AppData\\Roaming\\FrostSweep\\runs\\lock'`;
+  // The page asks what can be put back when it opens and after each run
+  for (const [doing, words, title] of [
+    ['check-undo', 'The undo record could not be opened', 'FrostSweep could not check which files can be put back.'],
+    ['undo', 'Nothing was put back, because the undo record could not be opened',
+      'Nothing was put back, because the undo record could not be opened.'],
+    ['receipt', 'No log was exported, because the undo record could not be opened',
+      'The receipt was not saved, because the undo record could not be opened.'],
+    ['move', 'Nothing was moved, because the undo record could not be saved',
+      'Nothing was moved, because the undo record could not be saved.'],
+  ]) {
+    assert.deepEqual(shown(coded(500, 'journal_write_failed', `${words}: ${file}`, { doing }, 'no_permission')), [title, cannot, 'Try again'], doing);
+    // The same without a code: an older file service sends the sentence alone
+    assert.deepEqual(shown(reply(500, `${words}: ${file}`, { doing })), [title, cannot, 'Try again'], doing);
+  }
+  assert.equal(coded(500, 'journal_write_failed', 'Reworded', { doing: 'check-undo' }, 'no_space').text,
+    'There may be no free space on the drive that holds the settings folder. Free some space, then try again.');
+});
+
+test('a file kept together with one that could not move says so', () => {
+  const plan = {
+    items: ['film.mkv', 'film.srt', 'film.en.srt'].map(n => ({
+      source: `C:\\in\\${n}`, target: `D:\\Video\\${n}`, category: 'video', size: 1, renamed: false,
+    })),
+    skipped: [],
+  };
+  const back = 'Moved, then put back, because a file kept together with it could not move (film.srt)';
+  const missed = notMoved({
+    skipped: [
+      // Its own name was taken meanwhile, so it is back under another one
+      { source: 'C:\\in\\film.mkv', reason: back, match: 'C:\\in\\film (restored).mkv', code: 'put_back' },
+      { source: 'C:\\in\\film.en.srt', reason: 'Kept with a file it belongs with (No longer there.mkv)', match: null, code: 'family' },
+    ],
+    errors: [{ file: 'film.srt', error: 'in use by another program. It was left where it is.' }],
+  }, plan);
+  assert.deepEqual(missed.map(d => describeNotDone(d)), [
+    'C:\\in\\film (restored).mkv stayed, because a file kept together with it could not move.',
+    'C:\\in\\film.en.srt stayed, because a file kept together with it could not move.',
+    'C:\\in\\film.srt is open in another program.',
+  ]);
+  assert.equal(notMovedProblem(missed, 'C:\\in', 'en-US').text,
+    '2 stayed with files they are kept together with and 1 is open in another program. They are still where they were.');
+  // Without a code the sentence decides
+  assert.equal(causeOf(back), 'together');
+  assert.equal(causeOf('Kept with a file it belongs with (No longer there.mkv)'), 'together');
+});
+
 test('another run is now the latest one', () => {
   assert.deepEqual(shown(reply(409, 'Another run is now the latest one. Check it and press Undo again.', { doing: 'undo' })), [
     'Another run is now the latest one.', 'Check it in History, then press Undo again.', 'Open History',
