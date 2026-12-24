@@ -7,25 +7,27 @@
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { FilterParams, Plan } from '../types';
+import type { PlanFilters } from './filters.ts';
 import { describeError, rulesChanged } from './errors.ts';
 
 /** Everything a plan is made from: what POST /api/preview is sent. */
 export interface Choice {
   folder: string;
   recursive: boolean;
-  filters: FilterParams;  // with the file types of the rules that are not ticked
+  filters: PlanFilters;   // with the names of the rules that are not ticked
   moveUnknown: boolean;
   round: number;          // grows each time the person asks to look through a folder, so it is asked again
 }
 
 // The same filters written another way are the same choice. An empty list of allowed types lets
 // nothing through, so it is kept apart from no list; an empty list of refused types is no filter.
-function filterKey(f: FilterParams) {
+function filterKey(f: PlanFilters) {
   const value = <T>(v: T | null | undefined) => (v == null || v === '' ? null : v);
   return [
     value(f.min_size_mb), value(f.max_size_mb), value(f.after_date), value(f.before_date),
     f.ext_whitelist == null ? null : [...new Set(f.ext_whitelist)].sort(),
     f.ext_blacklist?.length ? [...new Set(f.ext_blacklist)].sort() : null,
+    f.leave_categories?.length ? [...new Set(f.leave_categories)].sort() : null,
   ];
 }
 

@@ -32,7 +32,8 @@ LONG = '\\\\?\\'  # Win32 takes a path with this prefix literally
 # Every code an error reply can carry, and the causes of a failed write.
 ERROR_CODES = {
     'no_folder', 'folder_missing', 'not_a_folder', 'reserved_name', 'protected_folder',
-    'bad_destination', 'bad_category_name', 'catch_all_category', 'plan_with_dry_run',
+    'bad_destination', 'bad_category_name', 'unknown_category', 'catch_all_category',
+    'plan_with_dry_run',
     'busy', 'plan_out_of_date', 'categories_changed', 'newer_run', 'journal_write_failed',
     'nothing_to_export', 'export_folder_missing', 'export_file_type', 'export_failed',
     'invalid_request', 'not_found', 'method_not_allowed', 'internal_error', 'http_error',

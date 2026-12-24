@@ -36,6 +36,9 @@ RENAME = "Rename"
 SKIP_IDENTICAL = "Skip duplicates"
 
 ALREADY_THERE = "Already in the right folder"
+# A copy of a file that this very plan moves: nothing is at 'match' yet, so "Identical copy"
+# would say too much. Both have the code 'identical'.
+IDENTICAL_MOVES = "Identical to a file that this plan moves"
 NAME_TAKEN = "Its new name was taken after the plan was made"
 # Something was put in place of a folder after the scan or the plan looked at it.
 LINK_ON_THE_WAY = "A folder on its way is now a link"
@@ -595,7 +598,8 @@ def build_plan(
             if match is not None:
                 # A copy this plan moves is named where it will be, which is where to look for it.
                 where = os.path.normpath(promised.get(match, match))
-                return PlanSkip(source, _SAYS['identical'], where, code='identical')
+                says = IDENTICAL_MOVES if match in promised else _SAYS['identical']
+                return PlanSkip(source, says, where, code='identical')
         return _Spot(m, destination, dest, same_size)
 
     def item(fp: str, source: str, st: os.stat_result, spot: _Spot, name: str,

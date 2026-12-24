@@ -1027,7 +1027,7 @@ def test_one_folder_spelled_two_ways_is_one_destination(tmp_path, monkeypatch):
 
     assert [os.path.basename(i.target) for i in plan.items] == ['a.pdf']
     assert [(os.path.basename(s.source), s.reason, s.match) for s in plan.skipped] == [
-        ('b.txt', 'Identical copy', str(out / 'Caf\u00e9' / 'a.pdf'))]
+        ('b.txt', 'Identical to a file that this plan moves', str(out / 'Caf\u00e9' / 'a.pdf'))]
 
 
 @pytest.mark.skipif(sys.platform == 'linux', reason="Linux names differ in case")

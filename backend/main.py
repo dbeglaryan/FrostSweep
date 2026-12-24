@@ -266,6 +266,9 @@ class FilterParams(BaseModel):
     before_date: str | None = None
     ext_whitelist: list[str] | None = None
     ext_blacklist: list[str] | None = None
+    # Categories whose files stay where they are: the one the plan finds for each file, or for
+    # the file that leads the files kept together with it.
+    leave_categories: list[str] | None = None
 
 # "Rename" adds a number to a taken name. "Skip duplicates" leaves identical copies behind.
 DupStrategy = Literal["Rename", "Skip duplicates"]
@@ -319,8 +322,8 @@ class ConfigUpdateRequest(BaseModel):
 def _collect(
     folder: str, recursive: bool, filters: FilterParams, move_unknown: bool | None,
     config: ConfigDict, table: RuleTable,
-) -> tuple[list[str], scanner.FolderScan, int, ContentTypes | None, Families]:
-    """Files a run may move, what it leaves alone and why, how many the filters left out, the
+) -> tuple[list[str], scanner.FolderScan, list[str], ContentTypes | None, Families]:
+    """Files a run may move, what it leaves alone and why, the files the filters left out, the
     request's look at file contents for its plan, or None when the plan reads none, and the
     files of the plan that are kept together.
 
@@ -330,6 +333,12 @@ def _collect(
     may be files the filters or the unknown-type rule left out. The family is judged by the
     file that leads it.
     """
+    leave = set(filters.leave_categories or ())
+    unknown_names = sorted(leave.difference(cfg.get_categories(config)))
+    if unknown_names:
+        # Dropping the name would move files the caller asked to leave.
+        named = ', '.join(f"'{name}'" for name in unknown_names)
+        raise ApiError(400, 'unknown_category', f"There is no category named {named}.")
     found = scanner.scan_folder(folder, recursive, keep_listings=True)
     files = apply_filters(
         found.files,
@@ -341,6 +350,12 @@ def _collect(
         ext_blacklist=filters.ext_blacklist,
     )
     passed = set(files)
+    # A shortcut points at something else, so it says nothing about where it belongs. It stays,
+    # also in a run that moves unknown types, unless a category lists its type.
+    shortcuts = [p for p in files if scanner.link_file(p) and not table.match(p).listed]
+    if shortcuts:
+        staying_links = set(shortcuts)
+        files = [p for p in files if p not in staying_links]
     # Unknown types inside subfolders usually belong to something. Leave them by default.
     moves_unknown = move_unknown if move_unknown is not None else not recursive
     # A name such as 'invoice' or 'download.php' says nothing, but the file's first bytes
@@ -367,11 +382,20 @@ def _collect(
     for path in kept.order():
         (staying if kept.member(path).stays else order).append(path)
     carried = set(order) - chosen
-    for path in unknown:
+    left: set[str] = set()
+    if leave:
+        # By the category the plan itself finds, also from a file's first bytes, and for files
+        # kept together by the one that leads: none of them goes anywhere without it.
+        category_of = content.match if content else table.match
+        left = {p for p in order if category_of(kept.member(p).leader or p).category in leave}
+        order = [p for p in order if p not in left]
+    for path in [*shortcuts, *unknown]:
         if path in carried:
             continue
         if kept.member(path).reason == families.SAVED_PAGE:
             staying.append(path)  # it stays with the page, as the files of the plan there do
+        elif link := scanner.link_file(path):
+            found.skip(path, 'link', detail=link)
         else:
             found.skip(path, 'unknown type')
     for path in staying:
@@ -383,8 +407,19 @@ def _collect(
                        os.path.basename(member.leader or ''))
         else:
             found.skip(path, 'family', 'file', kept.kept_with(path))
-    filtered_out = sum(1 for p in found.files if p not in passed and p not in carried)
+    filtered_out = [p for p in found.files
+                    if p in left or (p not in passed and p not in carried)]
     return order, found, filtered_out, content, kept
+
+
+def _staying_size(found: scanner.FolderScan, plan: Plan, filtered_out: list[str]) -> dict[str, int]:
+    """How big the files are that this plan leaves where they are, from the scan's own look at
+    them. No file or folder is looked at again, so a folder that is one row is not measured."""
+    folders = sum(1 for i in found.left_alone if i['kind'] == 'folder')
+    staying = [*(s.source for s in plan.skipped), *filtered_out]
+    known = [found.sizes[path] for path in staying if path in found.sizes]
+    return {'bytes': sum(known), 'files': len(known), 'folders_not_measured': folders,
+            'files_not_measured': len(staying) - len(known) - folders}
 
 
 # --- Endpoints ---
@@ -492,7 +527,8 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         "folder": folder,
         "total": len(plan.items),
         "total_size_bytes": sum(i.size for i in plan.items),
-        "filtered_out": filtered_out,
+        "filtered_out": len(filtered_out),
+        "staying_size": _staying_size(found, plan, filtered_out),
         # The plan's notice about synced folders: how many files leave each, most first.
         "leaving_sync": leaving,
         "sync_warning": syncroots.leaving_warning(leaving),

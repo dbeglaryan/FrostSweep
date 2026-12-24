@@ -85,12 +85,13 @@ moment after your last change.
   stay whole.
 - **File types to sort** has a box for each rule, with the number of files it would move. The
   files of a rule you untick stay where they are. **Select none** unticks them all, so you can pick
-  the few you want. The boxes go by names: numbered copies such as `app.log.1` follow their type,
-  and a PDF named just `invoice` has no type here, so unticking Documents does not hold it back.
+  the few you want. The boxes go by the rule the plan finds for each file. So when you untick
+  Documents, a PDF named just `invoice` stays too, and when you untick Video, a Live Photo still
+  goes to Images with its photo (see "Files kept together" below).
 - **Changed after**, **Changed before**, **Smallest size, in MB** and **Largest size, in MB** keep
   only the files within those limits. The other files stay where they are.
 - **Only these file types** and **Never these file types** take types such as `.pdf .docx`. They go
-  by names too. A file kept together with another one, such as a film's subtitles, can still go with
+  by names only: a PDF named just `invoice` has no type here. A file kept together with another one, such as a film's subtitles, can still go with
   it (see "Files kept together" below).
 - **Files that fit no rule**: **Leave them where they are**, the first choice, or **Move them to a
   folder called Other**. See section 3.
@@ -267,9 +268,10 @@ files that fit no rule of their own, such as the `.aae` file of a photo's edits:
 photo. When an exact copy of the first file is already in the folder it would go to, the whole set
 stays.
 
-A type you list under **Never these file types**, or whose rule you untick in **File types to
-sort**, never moves, not even with its set, so then the whole set stays. If you untick Video, for
-example, a Live Photo stays whole, because its `.mov` is a video type.
+A type you list under **Never these file types** never moves, not even with its set, so then the
+whole set stays: with `.mov` there, a Live Photo stays whole. The boxes in **File types to sort**
+judge a set by the rule of its first file: untick Images and the photo stays with its video, untick
+Video and both go to Images.
 
 If a file of a set cannot move during the run, the files that already moved go back. One that cannot
 go back stays where it moved, the Activity log names it, and Undo can still bring it back. Undo puts
@@ -295,6 +297,8 @@ no subtitles. A bigger one is a film, and goes to Video on its own.
   character such as `?`, `:` or `*`, or that Windows reads as a device, such as `NUL`, `CON`,
   `aux.pdf` or `COM1.txt`. Windows would open another file in its place: `invoice.pdf.` opens
   `invoice.pdf`. On macOS and Linux these are ordinary names.
+- **Shortcuts.** A Windows shortcut (`.lnk`) and a saved web address (`.url`, or `.webloc` on a Mac)
+  stay where they are, also when files that fit no rule move, unless a rule lists their type.
 - **Hidden items.** Names that start with a dot, and anything marked hidden. Files marked as system
   files too.
 - **Unfinished downloads.** `.crdownload`, `.part`, `.partial`, `.download`, `.tmp` and similar,

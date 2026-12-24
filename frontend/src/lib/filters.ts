@@ -12,16 +12,27 @@ export function parseExtensions(text: string): string[] {
 export const NO_TYPES = 'No file types are chosen, so nothing would move.';
 export const NONE_OF_ONLY = 'None of the chosen file types is in "Only these file types", so nothing would move.';
 
+/** The filters as a plan is asked for: the typed ones, and the rules whose files stay. */
+export interface PlanFilters extends FilterParams {
+  leave_categories?: string[];
+}
+
 /**
  * The typed filters joined with "File types to sort" (section 5.4 of the design). A rule that is
- * not ticked keeps its files where they are: its file types are added to "Never these file types".
- * Each type goes to the first rule that lists it, as the engine sorts, so a rule that is not ticked
- * only gives up the types no earlier rule takes. `problem` says why no plan can be made.
+ * not ticked keeps its files where they are. The file service is told the rule's name, not its file
+ * types: it knows which rule each file goes with, also when the content decided it, and a Live Photo
+ * goes with its photo. `problem` says why no plan can be made.
  */
 export function ruleFilters(
   typed: FilterParams, rules: CategoryData[], leftOut: ReadonlySet<string>,
-): { filters: FilterParams; problem: string | null } {
+): { filters: PlanFilters; problem: string | null } {
   if (rules.length > 0 && rules.every(r => leftOut.has(r.name))) return { filters: { ...typed }, problem: NO_TYPES };
+  // Only rules there are now: one that was deleted while it was not ticked has no name to send.
+  const leave = rules.map(r => r.name).filter(name => leftOut.has(name));
+  const filters: PlanFilters = { ...typed };
+  if (leave.length > 0) filters.leave_categories = leave;
+
+  // Each type goes to the first rule that lists it, as the engine sorts.
   const owner = new Map<string, string>();
   for (const rule of rules) {
     for (const ext of rule.extensions) {
@@ -30,11 +41,15 @@ export function ruleFilters(
     }
   }
   const never = new Set(typed.ext_blacklist ?? []);
-  for (const [type, rule] of owner) if (leftOut.has(rule)) never.add(type);
-  const filters: FilterParams = { ...typed };
-  if (never.size > 0) filters.ext_blacklist = [...never];
+  const stays = (type: string) => {
+    if (never.has(type)) return true;
+    const rule = owner.get(type);
+    if (rule === undefined || !leftOut.has(rule)) return false;
+    // "Only .gz" lets backup.tar.gz through, which goes with a ticked rule that lists .tar.gz.
+    return ![...owner].some(([longer, name]) => longer !== type && longer.endsWith(type) && !leftOut.has(name));
+  };
   const only = typed.ext_whitelist;
-  const problem = only && only.length > 0 && only.every(t => never.has(t)) ? NONE_OF_ONLY : null;
+  const problem = only && only.length > 0 && only.every(stays) ? NONE_OF_ONLY : null;
   return { filters, problem };
 }
 

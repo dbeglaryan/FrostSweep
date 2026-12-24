@@ -32,13 +32,27 @@ test('no rules to choose from is not a problem', () => {
 });
 
 test('a rule left out and the typed lists are both respected', () => {
-  // The files of a rule that is not ticked stay: its types join "Never these file types".
-  assert.deepEqual(pick({}, 'image').filters, { ext_blacklist: ['.jpg', '.png'] });
-  assert.deepEqual(pick({}, 'documents').filters.ext_blacklist, ['.pdf', '.txt']);
-  assert.deepEqual(pick({ ext_blacklist: ['.iso'] }, 'image').filters.ext_blacklist, ['.iso', '.jpg', '.png']);
-  assert.deepEqual(pick({ ext_whitelist: ['.pdf'] }, 'image').filters, { ext_whitelist: ['.pdf'], ext_blacklist: ['.jpg', '.png'] });
+  // The files of a rule that is not ticked stay: the file service is told the rule by its name,
+  // and the typed lists are sent as they are.
+  assert.deepEqual(pick({}, 'image').filters, { leave_categories: ['image'] });
+  assert.deepEqual(pick({ ext_blacklist: ['.iso'] }, 'documents').filters, { ext_blacklist: ['.iso'], leave_categories: ['documents'] });
+  assert.deepEqual(pick({ ext_whitelist: ['.pdf'] }, 'image').filters, { ext_whitelist: ['.pdf'], leave_categories: ['image'] });
   assert.match(pick({ ext_whitelist: ['.jpg'] }, 'image').problem, /Only these/);
+  assert.match(pick({ ext_whitelist: ['.jpg', '.pdf'], ext_blacklist: ['.pdf'] }, 'image').problem, /Only these/);
   assert.equal(pick({ ext_whitelist: ['.jpg', '.pdf'] }, 'image').problem, null);
+});
+
+test('a rule that is gone is not sent as left out', () => {
+  // The file service refuses a name it does not know, and the page keeps the names of rules that
+  // were deleted while they were not ticked.
+  assert.deepEqual(pick({}, 'deleted_rule').filters, {});
+  assert.deepEqual(pick({}, 'deleted_rule', 'image').filters, { leave_categories: ['image'] });
+});
+
+test('a type a ticked rule takes as part of a longer one can still move', () => {
+  const rules = [{ name: 'archives', extensions: ['.gz'] }, { name: 'backups', extensions: ['.tar.gz'] }];
+  assert.equal(ruleFilters({ ext_whitelist: ['.gz'] }, rules, new Set(['archives'])).problem, null);
+  assert.match(ruleFilters({ ext_whitelist: ['.tar.gz'] }, rules, new Set(['backups'])).problem, /Only these/);
 });
 
 test('filters are described in one sentence', () => {

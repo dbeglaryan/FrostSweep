@@ -231,7 +231,8 @@ def test_skip_needs_equal_content_and_names_the_match(box):
     twins = {str(src / "b" / "r.pdf"), str(src / "copy.pdf")}
     [kept] = [i for i in plan["items"] if i["source"] in twins]
     [left] = [s for s in plan["skipped"] if s["source"] in twins]
-    assert (left["reason"], left["match"]) == ("Identical copy", kept["target"])
+    assert (left["reason"], left["match"], left["code"]) == (
+        "Identical to a file that this plan moves", kept["target"], "identical")
 
 
 @pytest.mark.parametrize("url", ["/api/preview", "/api/organize"])

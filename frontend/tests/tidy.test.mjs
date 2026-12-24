@@ -148,7 +148,7 @@ test('each rule keeps the count of the last plan it was in, while the rest of th
   let s = counted(START, a, three, 'same', ['image', 'documents', 'music']);
   assert.deepEqual(s.counts, { key: 'same', byRule: { image: 2, documents: 1, music: 0 } });
   // Image is no longer ticked, so it is in no plan: it keeps its count.
-  const b = choice({ filters: { ext_blacklist: ['.jpg'] } });
+  const b = choice({ filters: { leave_categories: ['image'] } });
   s = counted(s, b, plan('p2', [item('documents', 'C:\\o\\PDF\\c.pdf')]), 'same', ['documents', 'music']);
   assert.deepEqual(s.counts.byRule, { image: 2, documents: 1, music: 0 });
   // Anything else changed: the counts start again.
@@ -160,6 +160,10 @@ test('the same choice written another way asks for no new plan', () => {
   const k = f => choiceKey(choice({ filters: f }));
   assert.equal(k({}), k({ min_size_mb: null, after_date: '', ext_blacklist: [] }));
   assert.equal(k({ ext_blacklist: ['.b', '.a', '.a'] }), k({ ext_blacklist: ['.a', '.b'] }));
+  // Which rules are not ticked is part of the choice, and their order is not.
+  assert.notEqual(k({ leave_categories: ['image'] }), k({}));
+  assert.equal(k({ leave_categories: [] }), k({}));
+  assert.equal(k({ leave_categories: ['video', 'image'] }), k({ leave_categories: ['image', 'video'] }));
   // An empty list of allowed types lets nothing through, so it is not the same as no list.
   assert.notEqual(k({ ext_whitelist: [] }), k({}));
   assert.notEqual(k({}), choiceKey(choice({ moveUnknown: true })));
@@ -203,11 +207,14 @@ test('files that fit no rule stay where they are unless the person picks otherwi
   };
   try {
     await makePlan('C:\\in', false, {}, false);
+    await makePlan('C:\\in', false, { leave_categories: ['image'] }, false);
   } finally {
     globalThis.window = saved.window;
     globalThis.fetch = saved.fetch;
   }
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
+  // The rules that are not ticked go with the filters, so the file service leaves their files.
+  assert.deepEqual(JSON.parse(calls[1].opts.body).filters, { leave_categories: ['image'] });
   assert.match(calls[0].url, /\/api\/preview$/);
   assert.equal(calls[0].opts.method, 'POST');
   // A taken name is no option (section 5.15): an exact copy of a file already there stays where it

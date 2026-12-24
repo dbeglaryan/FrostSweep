@@ -40,6 +40,17 @@ REASON_CODES = {
 }
 
 
+# Files that are only a link to something else: a Windows shortcut, and the saved address of a
+# web page on Windows and macOS. The words are the detail of their row in a plan.
+LINK_FILES = {'.lnk': 'Windows shortcut', '.url': 'internet shortcut',
+              '.webloc': 'internet shortcut'}
+
+
+def link_file(path: str) -> str | None:
+    """What kind of link file the name says this is, or None. The file is never opened."""
+    return LINK_FILES.get(os.path.splitext(path)[1].lower())
+
+
 def reason_code(reason: str) -> str:
     """The code of a reason. One with no code of its own gets 'left_alone', so that no item and
     no row of a plan is ever without a code."""
@@ -57,6 +68,9 @@ class FolderScan:
     # With keep_listings: (name, is a folder) of every entry of each folder whose files count,
     # by families.path_key, so finding families reads no folder a second time.
     listings: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
+    # With keep_listings: the size in bytes of every entry listed that is no folder, moved or
+    # not, from the look the scan takes anyway. A link has its own size, never its target's.
+    sizes: dict[str, int] = field(default_factory=dict)
 
     def skip(self, path: str, reason: str, kind: str = 'file', detail: str = '',
              code: str = '') -> None:
@@ -89,7 +103,8 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
 
     A saved web page and its '<name>_files' folder are left alone together: the page is not
     returned, and the folder is not entered. keep_listings keeps the names of each folder
-    listed, for finding the files that belong together (FolderScan.listings).
+    listed, for finding the files that belong together (FolderScan.listings), and the sizes of
+    the files in it (FolderScan.sizes).
     """
     result = FolderScan()
     # The walk enters no link and checks that no folder on its way was swapped for one (below),
@@ -143,7 +158,10 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
                     listing.append((entry.name, False))
                 continue
             if keep_listings:
-                listing.append((entry.name, families.counts_as_folder(st)))
+                counts_as_folder = families.counts_as_folder(st)
+                listing.append((entry.name, counts_as_folder))
+                if not counts_as_folder:
+                    here.sizes[entry.path] = st.st_size
             if safety.is_link(st):
                 # Folder or file is read from the link itself, never from its target.
                 # Folder links count only in a walk of subfolders, like other folders.
@@ -221,6 +239,7 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
         result.left_alone += here.left_alone
         if keep_listings:
             result.listings[families.path_key(current)] = listing
+            result.sizes.update(here.sizes)
         stack.extend(reversed(subfolders))
     return result
 
