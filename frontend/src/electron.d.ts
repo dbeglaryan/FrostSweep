@@ -1,3 +1,8 @@
+interface KnownFolderInfo {
+  path: string;
+  synced: string | null;  // the service that syncs it, such as "OneDrive", or null
+}
+
 interface ElectronAPI {
   openFolderDialog: () => Promise<string | null>;
   openSaveDialog: (defaultName: string, fileTypes: { name: string; extensions: string[] }[]) => Promise<string | null>;
@@ -5,6 +10,10 @@ interface ElectronAPI {
   getPlatform: () => string;
   /** Colours the window and its native dialogs, and keeps the choice for the next start. */
   setTheme: (choice: 'system' | 'light' | 'dark') => Promise<void>;
+  /** Downloads and Desktop on this computer, each with the service that syncs it. */
+  getKnownFolders: () => Promise<{ downloads: KnownFolderInfo | null; desktop: KnownFolderInfo | null }>;
+  /** The full path of a file or folder dropped on the window, or null. */
+  getPathForFile: (file: File) => string | null;
 }
 
 interface Window {

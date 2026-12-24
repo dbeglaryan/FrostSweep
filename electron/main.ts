@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, nativeTheme } from 'electron';
 import * as path from 'path';
+import { knownFolders } from './folders';
 import { getApiPort, startPython, stopPython } from './python';
 import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
 
@@ -59,6 +60,13 @@ ipcMain.handle('dialog:openSave', async (_event, defaultName: string, fileTypes:
 });
 
 ipcMain.handle('get-api-port', () => getApiPort());
+
+// Downloads and Desktop for the welcome page, with the service that syncs each. The page sends
+// nothing here, so nothing it sends can name a path: this only returns the paths the system gives.
+ipcMain.handle('folders:known', (_event, ...args: unknown[]) => {
+  if (args.length > 0) throw new Error('folders:known takes no arguments.');
+  return knownFolders(name => app.getPath(name), process.env, process.platform);
+});
 
 function failAndQuit(title: string, err: unknown, hint = '') {
   const reason = err instanceof Error ? err.message : String(err);

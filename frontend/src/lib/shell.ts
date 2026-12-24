@@ -32,6 +32,11 @@ export function keyShortcut(key: string, mac: boolean): string {
   return `${mac ? 'Meta' : 'Control'}+${key}`;
 }
 
+/** A shortcut as the page shows it beside a command, such as "Ctrl+O". */
+export function keyLabel(key: string, mac: boolean): string {
+  return `${mac ? 'Cmd' : 'Ctrl'}+${key}`;
+}
+
 /** What the file service is doing for the page. Only some of it shows in the window title. */
 export type Busy =
   | { doing: 'look' | 'plan' | 'copies'; folder: string }
@@ -89,8 +94,11 @@ export function stripFor(view: View, serviceDown: boolean, lastRun: UndoRun | nu
   };
 }
 
-/** A line of the log, with the view whose action wrote it, or null when no view did. */
-export type LogLine = ActivityEntry & { view: View | null };
+/**
+ * A line of the log, with the view whose action wrote it, or null when no view did. quiet: another
+ * region on screen reads the same result, as the Tidy summary does at the end of a look.
+ */
+export type LogLine = ActivityEntry & { view: View | null; quiet?: boolean };
 
 export interface StatusState {
   view: View;
@@ -103,7 +111,8 @@ export interface StatusState {
  * The status line (sections 8.2 and 9). `spoken` is the text of the one polite status region, which
  * reads every result, also one that arrives while the person is in another view. `visible` is the
  * same words on screen, in the view whose action wrote them only. The words of a notice are not
- * shown twice, not even once the notice is gone, and those of an error are left to the alert.
+ * shown twice, not even once the notice is gone, and those of an error are left to the alert. A
+ * quiet line is left to the region that reads it, so one result is never read out twice.
  */
 export function statusFor({ view, last, noticeLine, connecting }: StatusState): { visible: string; spoken: string } {
   if (connecting) {
@@ -117,7 +126,7 @@ export function statusFor({ view, last, noticeLine, connecting }: StatusState): 
   const repeats = noticeLine?.id === last.id;
   return {
     visible: !repeats && (last.view ?? 'tidy') === view ? last.message : '',
-    spoken: repeats && noticeLine?.danger ? '' : last.message,
+    spoken: (repeats && noticeLine?.danger) || last.quiet ? '' : last.message,
   };
 }
 

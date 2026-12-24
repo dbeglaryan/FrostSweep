@@ -267,6 +267,16 @@ test('a result is read out wherever the person is, and shown in the view that ma
   assert.deepEqual(statusFor({ view: 'tidy', last: undefined, noticeLine: null, connecting: false }), { visible: '', spoken: '' });
 });
 
+test('a result that another region reads out is shown, but the status region does not say it again', () => {
+  // The end of a look on Tidy: the summary card reads it (section 8.2: the summary is read once)
+  const looked = { ...line(10, 'Looked through C:\\in.', 'tidy'), quiet: true };
+  assert.deepEqual(statusFor({ view: 'tidy', last: looked, noticeLine: null, connecting: false }),
+    { visible: looked.message, spoken: '' });
+  // The same result while the person is elsewhere, as after Undo in History, is said
+  const elsewhere = line(11, 'Looked through C:\\in.', 'tidy');
+  assert.equal(statusFor({ view: 'history', last: elsewhere, noticeLine: null, connecting: false }).spoken, elsewhere.message);
+});
+
 test('the words of a notice are not said twice, not even once the notice is gone', () => {
   const error = line(5, 'C:\\in\\gone is no longer there. It may have been moved or renamed.', 'duplicates');
   // An error is read out by the alert, so the status says nothing

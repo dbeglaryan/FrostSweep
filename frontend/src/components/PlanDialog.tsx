@@ -1,26 +1,92 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Search, Shield, ShieldCheck, X } from 'lucide-react';
 import type { Plan } from '../types';
-import { countFiles, countFolders, countItems, formatCount, formatSize } from '../lib/format';
-import { categoryLabel, describeSkip, groupPlan, planCounts, planFooter, relativeTo, stayLine } from '../lib/plan';
+import { countFiles, joinAnd } from '../lib/format';
+import {
+  categoryLabel, findIndex, findInPlan, findStatus, moveGroups, PAGE, planCounts, planDescription, planDialogTitle,
+  planFooter, startOpen, stayLine, stayRows,
+} from '../lib/plan';
+import { keyShortcut } from '../lib/shell';
+import { destinationText } from '../lib/summary';
+import { ruleIcon } from './ruleIcons';
+import PlanGroup from './plan/PlanGroup';
+import StayGroup from './plan/StayGroup';
 
-const PAGE = 200;
-const OPEN_ALL_BELOW = 100;
+// Find filters the groups this long after the last key, so a long plan is not filtered at every key.
+const FIND_DELAY = 150;
+// The key of the group of what stays. Every other group is keyed by the folder its files go to.
+const STAY = 'stay';
+
+function flip(set: Set<string>, key: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(key)) next.delete(key); else next.add(key);
+  return next;
+}
 
 interface Props {
   plan: Plan;
   recursive: boolean;
-  filterText: string;
+  filterText: string;       // the sentence of the options that leave files out, or ''
+  computer: string;         // "this PC", "this Mac" or "this computer"
+  mac: boolean;             // Ctrl is Cmd on a Mac
   onApprove: () => void;
   onCancel: () => void;
+  onEditRules: () => void;  // "Add a rule" and "Edit rules": the plan closes and Rules opens
 }
 
-export default function PlanDialog({ plan, recursive, filterText, onApprove, onCancel }: Props) {
+/**
+ * The plan (section 5.8 of the design): where each file goes, and what stays where it is and why.
+ * Nothing moves until Move is pressed, and Move carries out the whole plan: find and the groups
+ * only change what is shown.
+ */
+export default function PlanDialog({ plan, recursive, filterText, computer, mac, onApprove, onCancel, onEditRules }: Props) {
+  const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const groups = useMemo(() => groupPlan(plan.items), [plan]);
+  const findRef = useRef<HTMLInputElement>(null);
+  const stayRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
+
+  // Made once for the plan, so that with 20,000 files nothing goes through all of them again while
+  // the dialog is open, except find.
   const counts = useMemo(() => planCounts(plan), [plan]);
-  const openAll = plan.items.length + plan.skipped.length <= OPEN_ALL_BELOW;
+  const groups = useMemo(() => moveGroups(plan.items), [plan]);
+  const index = useMemo(() => findIndex(plan.folder, groups, plan.skipped), [plan, groups]);
+  const stay = useMemo(() => stayRows(plan.folder, plan.skipped, plan.filtered_out, computer), [plan, computer]);
+  const keys = useMemo(() => [...groups.map(g => g.folder), ...(counts.stay > 0 ? [STAY] : [])], [groups, counts]);
+
+  // The groups the person has open, and how many rows each one shows.
+  const [open, setOpen] = useState(() => startOpen(keys, plan));
+  const [shown, setShown] = useState<Record<string, number>>({});
+  // Find: the words in the field, and those the groups are filtered by, 150 ms later. While find
+  // shows its matches, each group with one is open unless the person closes it. Emptying the field
+  // brings the groups back as they were at once, so a Tab right after it does not skip them.
+  const [query, setQuery] = useState('');
+  const [applied, setApplied] = useState('');
+  const [closedInFind, setClosedInFind] = useState<Set<string>>(() => new Set());
+  const [shownInFind, setShownInFind] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const words = query.trim();
+    if (words === '' || words === applied) return;
+    const timer = window.setTimeout(() => {
+      setApplied(words);
+      setClosedInFind(new Set());
+      setShownInFind({});
+    }, FIND_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [query, applied]);
+
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    if (value.trim() === '') setApplied('');
+  };
+
+  const found = useMemo(() => (applied ? findInPlan(index, applied) : null), [index, applied]);
+  const foundStay = useMemo(() => (found ? stayRows(plan.folder, found.stay, 0, computer) : null), [found, plan, computer]);
+  const finding = found !== null;
 
   // React runs effects twice in development, and showModal throws on an open dialog.
   // autoFocus does not work inside a dialog, so Cancel gets focus here.
@@ -28,6 +94,63 @@ export default function PlanDialog({ plan, recursive, filterText, onApprove, onC
     if (dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
     cancelRef.current?.focus();
   }, []);
+
+  // Find and Expand all stay at the top of the body while the groups scroll under them. The body
+  // keeps their height, so what Tab, See why or Show more brings into view stops below them, also
+  // when they wrap at a high zoom or the find status shows.
+  useEffect(() => {
+    const body = bodyRef.current;
+    const tools = toolsRef.current;
+    if (!body || !tools) return;
+    const keep = () => body.style.setProperty('--tools-h', `${tools.offsetHeight}px`);
+    keep();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(keep);
+    watch.observe(tools);
+    return () => watch.disconnect();
+  }, []);
+
+  // The groups on screen: all of them, or while finding those with a match.
+  const visible = found ? keys.filter(k => (k === STAY ? found.stay.length > 0 : found.groups.has(k))) : keys;
+  const visibleSet = new Set(visible);
+  const isOpen = (key: string) => (finding ? !closedInFind.has(key) : open.has(key));
+  const allOpen = visible.length > 0 && visible.every(isOpen);
+
+  const toggle = useCallback((key: string) => {
+    if (finding) setClosedInFind(prev => flip(prev, key)); else setOpen(prev => flip(prev, key));
+  }, [finding]);
+  const showMore = useCallback((key: string) => {
+    const grow = (prev: Record<string, number>) => ({ ...prev, [key]: (prev[key] ?? PAGE) + PAGE });
+    if (finding) setShownInFind(grow); else setShown(grow);
+  }, [finding]);
+  const toggleAll = () => {
+    if (finding) setClosedInFind(allOpen ? new Set(visible) : new Set());
+    else setOpen(allOpen ? new Set() : new Set(keys));
+  };
+
+  // "See why" opens what stays and goes to it. Find is cleared first, so that every reason shows.
+  const seeWhy = () => {
+    flushSync(() => {
+      changeQuery('');
+      setOpen(prev => new Set(prev).add(STAY));
+    });
+    stayRef.current?.scrollIntoView({ block: 'start' });
+    stayRef.current?.focus({ preventScroll: true });
+  };
+
+  // Ctrl+F, or Cmd+F on a Mac, goes to find. The page's own keys are off while a dialog is open.
+  const onKeyDown = (e: KeyboardEvent<HTMLDialogElement>) => {
+    if (e.key.toLowerCase() !== 'f' || e.altKey || e.shiftKey || !(mac ? e.metaKey : e.ctrlKey)) return;
+    e.preventDefault();
+    findRef.current?.focus();
+    findRef.current?.select();
+  };
+  // Escape clears a field with words in it. In an empty one it closes the dialog, as anywhere else.
+  const onFindKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Escape' || query === '') return;
+    e.preventDefault();
+    changeQuery('');
+  };
 
   return (
     <dialog
@@ -37,124 +160,93 @@ export default function PlanDialog({ plan, recursive, filterText, onApprove, onC
       // onCancel may run twice, which does no harm.
       onCancel={e => { e.preventDefault(); onCancel(); }}
       onClose={onCancel}
-      aria-labelledby="plan-title"
-      aria-describedby="plan-summary"
-      className="dialog m-auto w-[min(60rem,calc(100vw-2rem))]"
+      onKeyDown={onKeyDown}
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-desc`}
+      className="dialog plan-dlg"
     >
-      <div className="flex flex-col max-h-[86vh]">
-        <header className="px-6 pt-5 pb-3 space-y-1">
-          <h2 id="plan-title" className="text-xl font-semibold">
-            {counts.move === 0
-              ? 'Nothing needs to move.'
-              : `Move ${countFiles(counts.move)} (${formatSize(plan.total_size_bytes)}) into ${countFolders(counts.folders)}`}
-          </h2>
-          <div id="plan-summary" className="space-y-1 text-text-2">
-            <p className="wrap-anywhere">
-              From {plan.folder}, {recursive ? 'with' : 'without'} its subfolders.{' '}
-              {filterText || 'No filters.'}
-              {counts.move > 0 && ' If a name is taken, a number is added.'}
-            </p>
-            {counts.stay > 0 && <p>{stayLine(counts)}</p>}
-          </div>
-        </header>
+      {/* Plain blocks, not header and footer, so the dialog adds no landmarks to the page. */}
+      <div className="dlg-head">
+        <div className="grow min-w-0">
+          <h2 id={`${id}-title`} className="t-title">{planDialogTitle(counts, plan.total_size_bytes)}</h2>
+          <p id={`${id}-desc`} className="dlg-desc">
+            {planDescription(plan.folder, recursive, filterText, counts.move > 0)}
+          </p>
+        </div>
+        <button type="button" className="btn btn-icon" aria-label="Close" onClick={onCancel}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
 
-        <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-2">
-          {groups.map(g => (
-            <Section
-              key={g.category} startOpen={openAll}
-              title={categoryLabel(g.category)}
-              detail={`to ${g.folders.length === 1 ? g.folders[0] : countFolders(g.folders.length)} · ${countFiles(g.items.length)} · ${formatSize(g.size)}`}
-              columns={['File', g.folders.length === 1 ? 'New name' : 'New place']}
-              count={g.items.length} counted={countFiles}
-              row={i => {
-                const item = g.items[i];
-                return [
-                  relativeTo(plan.folder, item.source),
-                  <>{g.folders.length === 1 ? relativeTo(g.folders[0], item.target) : item.target}{item.renamed && <em> (name taken, number added)</em>}</>,
-                ];
-              }}
-            />
-          ))}
-          {plan.skipped.length > 0 && (
-            <Section
-              startOpen={openAll}
-              title="Stay where they are"
-              detail={`nothing here moves · ${countItems(plan.skipped.length)}`}
-              columns={['File or folder', 'Why it stays']}
-              count={plan.skipped.length} counted={countItems}
-              row={i => {
-                const s = plan.skipped[i];
-                return [relativeTo(plan.folder, s.source), describeSkip(s)];
-              }}
-            />
+      <div ref={bodyRef} className="dlg-body">
+        {/* Notices that need the person come first (5.8.4). Those of a synced folder and another
+            drive wait for the sorting details (E4), as does the line of what is kept together. */}
+        <div className="facts">
+          {/* A plan that moves nothing makes no run, so there is nothing to undo either. */}
+          {counts.move > 0 && (
+            <p className="ok">
+              <ShieldCheck size={16} aria-hidden="true" />
+              <span><b>Nothing has moved yet.</b> Nothing is replaced or deleted, and you can undo the whole run later.</span>
+            </p>
+          )}
+          {counts.stay > 0 && (
+            <p>
+              <Shield size={16} aria-hidden="true" />
+              <span>
+                {stayLine(counts)}{' '}
+                <button type="button" className="btn-link" onClick={seeWhy}>See why</button>
+              </span>
+            </p>
           )}
         </div>
 
-        <footer className="px-6 py-3 flex items-center justify-end gap-2 flex-wrap border-t border-line">
-          <p className="mr-auto text-text-2">{planFooter(counts)}</p>
-          <button ref={cancelRef} onClick={onCancel} className="btn">
-            {counts.move === 0 ? 'Close' : 'Cancel'}
+        <div ref={toolsRef} className="dlg-tools">
+          <div className="find">
+            <Search size={16} aria-hidden="true" />
+            <label className="sr-only" htmlFor={`${id}-find`}>Find a file in this plan</label>
+            <input
+              ref={findRef} id={`${id}-find`} className="input" type="search" placeholder="Find a file in this plan"
+              aria-keyshortcuts={keyShortcut('F', mac)} value={query}
+              onChange={e => changeQuery(e.target.value)} onKeyDown={onFindKey}
+            />
+          </div>
+          <button type="button" className="btn" onClick={toggleAll} disabled={visible.length === 0}>
+            {allOpen ? 'Collapse all' : 'Expand all'}
           </button>
-          {counts.move > 0 && (
-            <button onClick={onApprove} className="btn btn-main">Move {countFiles(counts.move)}</button>
-          )}
-        </footer>
+          <p role="status" className="find-status">{found ? findStatus(applied, found.count) : ''}</p>
+        </div>
+
+        {groups.map((g, i) => {
+          if (!visibleSet.has(g.folder)) return null;
+          const match = found?.groups.get(g.folder);
+          return (
+            <PlanGroup
+              key={g.folder} id={`${id}-g${i}`} groupKey={g.folder} folder={plan.folder}
+              icon={ruleIcon(g.categories[0])} title={joinAnd(g.categories.map(categoryLabel))}
+              destination={destinationText(plan.folder, g.folder)}
+              items={match?.items ?? g.items} size={match?.size ?? g.size}
+              open={isOpen(g.folder)} shown={(finding ? shownInFind : shown)[g.folder] ?? PAGE}
+              onToggle={toggle} onShowMore={showMore}
+            />
+          );
+        })}
+        {visibleSet.has(STAY) && (
+          <StayGroup
+            id={`${id}-stay`} rows={foundStay ?? stay} count={found ? found.stay.length : counts.stay}
+            open={isOpen(STAY)} onToggle={() => toggle(STAY)} buttonRef={stayRef} onEditRules={onEditRules}
+          />
+        )}
+      </div>
+
+      <div className="dlg-foot">
+        <p className="msg">{planFooter(counts)}</p>
+        <button ref={cancelRef} type="button" onClick={onCancel} className="btn">
+          {counts.move === 0 ? 'Close' : 'Cancel'}
+        </button>
+        {counts.move > 0 && (
+          <button type="button" onClick={onApprove} className="btn btn-main">Move {countFiles(counts.move)}</button>
+        )}
       </div>
     </dialog>
-  );
-}
-
-interface SectionProps {
-  title: string;
-  detail: string;
-  columns: [string, string];
-  count: number;
-  counted: (n: number) => string;  // the count with its noun: files, or items for rows that can be folders
-  row: (index: number) => [React.ReactNode, React.ReactNode];
-  startOpen: boolean;
-}
-
-/** A group that puts at most PAGE more rows on the page at a time. */
-function Section({ title, detail, columns, count, counted, row, startOpen }: SectionProps) {
-  const [open, setOpen] = useState(startOpen);
-  const [shown, setShown] = useState(PAGE);
-  const visible = Math.min(shown, count);
-
-  return (
-    <section className="rounded-panel border border-line">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="disclosure w-full text-left px-3 py-2 wrap-anywhere">
-        <ChevronDown size={16} className={`inline align-[-3px] transition-transform ${open ? '' : '-rotate-90'}`} />{' '}
-        <strong>{title}</strong>{' '}
-        <span className="text-text-2">{detail}</span>
-      </button>
-      {open && (
-        <div className="px-3 pb-2">
-          <table className="w-full text-xs table-fixed" aria-label={title}>
-            <thead>
-              <tr className="text-left">{columns.map(c => <th key={c} scope="col" className="py-1 pr-3">{c}</th>)}</tr>
-            </thead>
-            <tbody>
-              {Array.from({ length: visible }, (_, i) => {
-                const [a, b] = row(i);
-                return (
-                  <tr key={i} className="align-top border-t border-line">
-                    <td className="py-1 pr-3 wrap-anywhere">{a}</td>
-                    <td className="py-1 wrap-anywhere">{b}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {visible < count && (
-            <div className="flex items-center gap-3 mt-2 flex-wrap">
-              <span className="text-xs text-text-2">Showing {formatCount(visible)} of {counted(count)}.</span>
-              <button onClick={() => setShown(shown + PAGE)} className="btn text-xs">
-                Show {formatCount(Math.min(PAGE, count - visible))} more
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
   );
 }

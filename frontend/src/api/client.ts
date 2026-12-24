@@ -1,23 +1,26 @@
 import type {
-  ScanResult, Plan, OrganizeResult, UndoResult, UndoRun,
+  Plan, OrganizeResult, UndoResult, UndoRun,
   DuplicateReport, ConfigResponse, FilterParams,
 } from '../types';
 
 /**
  * A request that did not work. status is the HTTP status, or 0 when the file service could not be
- * reached at all. code is the engine's error code once it sends one (E10 in section 12 of the
- * design), else null. message is the technical text: lib/errors.ts turns the error into the words
- * the page shows, and the text itself only goes to the console.
+ * reached at all. code is the engine's error code (E10 in section 12 of the design), or null from
+ * an older file service. writeCause is why a write failed, for the codes that say: 'no_space',
+ * 'no_permission' or 'other'. message is the technical text: lib/errors.ts turns the error into
+ * the words the page shows, and the text itself only goes to the console.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
+  readonly writeCause: string | null;
 
-  constructor(status: number, message: string, code: string | null = null) {
+  constructor(status: number, message: string, code: string | null = null, writeCause: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.writeCause = writeCause;
   }
 }
 
@@ -60,7 +63,8 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
     // FastAPI sends one sentence, or for a request it cannot read (422) a list of problems.
     const detail = typeof body.detail === 'string' ? body.detail
       : body.detail ? JSON.stringify(body.detail) : `Status ${res.status} from ${url}`;
-    throw new ApiError(res.status, detail, typeof body.code === 'string' ? body.code : null);
+    const text = (value: unknown) => (typeof value === 'string' ? value : null);
+    throw new ApiError(res.status, detail, text(body.code), text(body.cause));
   }
   return res.json();
 }
@@ -80,21 +84,23 @@ export async function getRecentFolders() {
   return request<{ folders: string[] }>('/api/recent-folders');
 }
 
-export async function scanFolder(folder: string, recursive: boolean) {
-  return request<ScanResult>('/api/scan', {
-    method: 'POST',
-    body: JSON.stringify({ folder, recursive }),
-  });
-}
+/**
+ * What happens to a file whose name is taken in the folder it would go to. It is not a setting
+ * (section 5.15 of the design): an exact copy of the file already there stays where it is, and a
+ * different file moves and gets a number. The file service's other value, "Rename", would move the
+ * copy as well.
+ */
+const NAME_TAKEN: 'Rename' | 'Skip duplicates' = 'Skip duplicates';
 
-/** Ask for a plan. Nothing moves until runPlan is called with its id. */
-export async function makePlan(
-  folder: string, recursive: boolean, filters: FilterParams, dup_strategy: string,
-  move_unknown: boolean | null
-) {
+/**
+ * Ask for a plan. Nothing moves until runPlan is called with its id. Looking through a folder is
+ * making its plan, so the page has no other way to look. move_unknown is always sent: files that
+ * fit no rule stay where they are unless the person chose otherwise (E9).
+ */
+export async function makePlan(folder: string, recursive: boolean, filters: FilterParams, move_unknown: boolean) {
   return request<Plan>('/api/preview', {
     method: 'POST',
-    body: JSON.stringify({ folder, recursive, filters, dup_strategy, move_unknown }),
+    body: JSON.stringify({ folder, recursive, filters, dup_strategy: NAME_TAKEN, move_unknown }),
   });
 }
 

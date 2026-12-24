@@ -17,7 +17,7 @@
     "build:backend": "cd backend && python -m PyInstaller --noconfirm --clean --onedir --name frostsweep-backend main.py",
     "package": "npm run build && npm run build:backend && npx electron-builder --publish never",
     "smoke": "node scripts/smoke.mjs",
-    "test:electron": "npm run build:electron && node --test electron/test/backend.test.js electron/test/theme.test.js electron/test/window.test.js",
+    "test:electron": "npm run build:electron && node --test electron/test/backend.test.js electron/test/theme.test.js electron/test/window.test.js electron/test/folders.test.js",
     "test:backend": "cd backend && python -m pytest tests/ -v"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   openFolderDialog: () => ipcRenderer.invoke('dialog:openFolder'),
@@ -8,4 +8,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPlatform: () => process.platform,
   // The main process accepts only 'system', 'light' or 'dark'.
   setTheme: (choice: string) => ipcRenderer.invoke('theme:set', choice),
+  // Downloads and Desktop, for the welcome page. Nothing from the page is passed on.
+  getKnownFolders: () => ipcRenderer.invoke('folders:known'),
+  // The path of a folder dropped on the window, or null. It stays in this process and only reads
+  // the path the drop already carries: it opens nothing.
+  getPathForFile: (file: unknown): string | null => {
+    try {
+      const found = webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]);
+      return typeof found === 'string' && found !== '' ? found : null;
+    } catch {
+      return null;  // not a dropped file
+    }
+  },
 });

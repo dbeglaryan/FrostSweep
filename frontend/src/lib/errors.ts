@@ -69,14 +69,28 @@ export function driveOf(path: string): string | null {
 const NO_SPACE = /no space left|not enough space|disk is full|errno 28\b|winerror 112\b/i;
 const NO_PERMISSION = /permission denied|access is denied|access denied|errno 13\b|winerror 5\b/i;
 
-// The settings folder holds the undo record, so a path in the message names its drive.
-function noSpaceText(message: string): string {
-  const drive = driveOf(/'([a-zA-Z]:[\\/][^']*)'/.exec(message)?.[1] ?? '');
-  return `There may be no free space on ${drive ?? 'the drive that holds the settings folder'}. Free some space, then try again.`;
+/** Why a write failed, as the engine says it with journal_write_failed and export_failed (E10). */
+type WriteCause = 'no_space' | 'no_permission' | 'other';
+
+// The cause the engine sent. An older one sends none, so its message decides.
+function writeCauseOf(err: ApiError): WriteCause {
+  const sent = err.writeCause;
+  if (sent === 'no_space' || sent === 'no_permission' || sent === 'other') return sent;
+  return NO_SPACE.test(err.message) ? 'no_space' : NO_PERMISSION.test(err.message) ? 'no_permission' : 'other';
 }
 
-// Until E10 gives error codes, the status and the start of the engine's message decide, as
-// section 6.1 of the design says. Each test below names the code that will replace it.
+// The drive of the first quoted path in the engine's message, as Python names the file it could not write.
+function quotedDrive(message: string): string | null {
+  return driveOf(/'([a-zA-Z]:[\\/][^']*)'/.exec(message)?.[1] ?? '');
+}
+
+// The settings folder holds the undo record, so a path in the message names its drive.
+function noSpaceText(message: string): string {
+  return `There may be no free space on ${quotedDrive(message) ?? 'the drive that holds the settings folder'}. Free some space, then try again.`;
+}
+
+// For a reply without a code, the status and the start of the engine's message decide, as section
+// 6.1 of the design says.
 const PROTECTED = /is a system, program or app data folder|^The root of the disk cannot be organized|' holds (Windows|your home folder)\./;
 // One sentence of the engine for each rule whose folder cannot be used. Several are joined by spaces.
 const DESTINATION = /(?:The|Windows reads the) destination of '(.+?)' (must not be in a system|cannot be checked|goes through a link|as another name|must be a full path|must be text|is not set to a full path)/g;
@@ -96,6 +110,51 @@ function protectedProblem(message: string, ctx: ErrorContext, detail: string): P
 function missingProblem(path: string | undefined, detail: string): Problem {
   return problem('missing', 'danger', `${path || 'The folder'} is no longer there.`,
     'It may have been moved or renamed, or its drive is not connected. Choose another folder.', 'choose-folder', detail);
+}
+
+// Something other than a folder has the name, such as a file.
+function notAFolderProblem(path: string | undefined, detail: string): Problem {
+  return problem('missing', 'danger', `${path || 'The chosen path'} is not a folder.`, 'Choose another folder.',
+    'choose-folder', detail);
+}
+
+function noFolderProblem(detail: string): Problem {
+  return problem('missing', 'warn', 'No folder is chosen.', 'Choose a folder, then try again.', 'choose-folder', detail);
+}
+
+// A name such as 'photos.' or 'photos ', which Windows reads as 'photos'. The engine does not say
+// which part of the path it is, so the notice names the whole folder.
+function folderNameProblem(ctx: ErrorContext, detail: string): Problem {
+  return problem('folder-name', 'danger', `Windows reads the name of ${ctx.folder || 'this folder'} as another name.`,
+    'Rename the folder, then try again, or choose another folder.', 'choose-folder', detail);
+}
+
+function busyProblem(detail: string): Problem {
+  return problem('busy', 'warn', 'FrostSweep is already moving files.', 'Try again when it has finished.', null, detail);
+}
+
+function outOfDateProblem(detail: string): Problem {
+  return problem('out-of-date', 'warn', 'This plan is out of date.',
+    'Some files changed after it was made. Nothing has moved.', 'review-again', detail);
+}
+
+function rulesChangedProblem(detail: string): Problem {
+  return problem('out-of-date', 'warn', 'This plan is out of date.',
+    'The rules changed while it was being made. Nothing has moved.', 'review-again', detail);
+}
+
+function newerRunProblem(detail: string): Problem {
+  return problem('newer-run', 'warn', 'Another run is now the latest one.',
+    'Check it in History, then press Undo again.', 'open-history', detail);
+}
+
+function journalProblem(cause: WriteCause, message: string, detail: string): Problem {
+  const text = {
+    no_space: noSpaceText(message),
+    no_permission: 'FrostSweep cannot write to its settings folder. Check its permissions, then try again.',
+    other: 'Try again. If it happens again, copy the details from About and report a problem.',
+  }[cause];
+  return problem('journal', 'danger', 'Nothing was moved, because the undo record could not be saved.', text, 'try-again', detail);
 }
 
 // The bold sentence for each kind of problem with the folder of a rule. A path that is not full
@@ -134,7 +193,7 @@ function ruleNameProblem(message: string, detail: string): Problem | null {
       m[2] ? 'A name cannot hold /, \\ or :, or be only dots. Rename the rule, then save again.'
         : 'Rename the rule, then save again.', null, detail);
   }
-  if (/^A category needs a name\./.test(message)) {
+  if (/^(A category needs a name|Please enter a category name)\./.test(message)) {
     return problem('rule-name', 'warn', 'A rule has no name.', 'Give the rule a name, then save again.', null, detail);
   }
   m = /^There are two categories named '(.+?)'\./.exec(message);
@@ -150,28 +209,48 @@ function ruleNameProblem(message: string, detail: string): Problem | null {
   return null;
 }
 
-function receiptProblem(status: number, message: string, detail: string): Problem | null {
-  if (/^No log data to export/.test(message)) {
-    return problem('receipt', 'warn', 'There is no run to save yet.',
-      'Tidy a folder first. Then its receipt can be saved.', null, detail);
+// The receipt of the latest run (section 5.10). The place to save it is chosen in a dialog, so most
+// problems are fixed by choosing another place.
+function noRunProblem(detail: string): Problem {
+  return problem('receipt', 'warn', 'There is no run to save yet.', 'Tidy a folder first. Then its receipt can be saved.', null, detail);
+}
+
+function saveFolderGoneProblem(message: string, detail: string): Problem {
+  const folder = /^Parent directory does not exist: (.+)$/.exec(message)?.[1];
+  return problem('receipt', 'warn', `${folder ?? 'The folder you chose'} is no longer there.`,
+    'Choose another place to save the receipt.', 'try-again', detail);
+}
+
+function saveTypeProblem(detail: string): Problem {
+  return problem('receipt', 'warn', 'A receipt can only be saved as .csv, .json, .txt or .log.',
+    'Choose a name that ends in .csv.', 'try-again', detail);
+}
+
+// A 403 is a write the system refused. Windows refuses one to a file another program has open too,
+// and then the cause is 'other'.
+function saveFailedProblem(status: number, cause: WriteCause, message: string, detail: string): Problem {
+  if (status === 403) {
+    const path = /^Permission denied writing to: (.+)$/.exec(message)?.[1];
+    return problem('receipt', 'warn', path ? `FrostSweep cannot save to ${path}.` : 'FrostSweep cannot save the receipt there.',
+      cause === 'other' ? 'It may be open in another program. Close it, then try again.'
+        : 'Choose another place to save the receipt.', 'try-again', detail);
   }
-  let m = /^Parent directory does not exist: (.+)$/.exec(message);
-  if (m) {
-    return problem('receipt', 'warn', `${m[1]} is no longer there.`,
-      'Choose another place to save the receipt.', 'try-again', detail);
-  }
-  if (/^Export only supports/.test(message)) {
-    return problem('receipt', 'warn', 'A receipt can only be saved as .csv, .json, .txt or .log.',
-      'Choose a name that ends in .csv.', 'try-again', detail);
-  }
-  m = /^Permission denied writing to: (.+)$/.exec(message);
-  if (status === 403 && m) {
-    return problem('receipt', 'warn', `FrostSweep cannot save to ${m[1]}.`,
-      'Choose another place to save the receipt.', 'try-again', detail);
-  }
-  if (/^Failed to export: /.test(message)) {
-    return problem('receipt', 'warn', 'The receipt could not be saved.',
-      NO_SPACE.test(message) ? noSpaceText(message) : 'Try again, or choose another place to save it.', 'try-again', detail);
+  const text = {
+    no_space: `There may be no free space on ${quotedDrive(message) ?? 'the drive you chose'}. Free some space, or choose another place to save it.`,
+    no_permission: 'FrostSweep cannot write there. Choose another place to save it.',
+    other: 'Try again, or choose another place to save it.',
+  }[cause];
+  return problem('receipt', 'warn', 'The receipt could not be saved.', text, 'try-again', detail);
+}
+
+// For a reply without a code: the receipt's problems, by the start of the engine's message.
+function receiptProblem(err: ApiError, detail: string): Problem | null {
+  const { status, message } = err;
+  if (/^No log data to export/.test(message)) return noRunProblem(detail);
+  if (/^Parent directory does not exist: /.test(message)) return saveFolderGoneProblem(message, detail);
+  if (/^Export only supports/.test(message)) return saveTypeProblem(detail);
+  if ((status === 403 && /^Permission denied writing to: /.test(message)) || /^Failed to export: /.test(message)) {
+    return saveFailedProblem(status, writeCauseOf(err), message, detail);
   }
   return null;
 }
@@ -197,7 +276,100 @@ function otherProblem(ctx: ErrorContext, detail: string, status = 0): Problem {
   return problem('other', 'danger', title, text, ctx.doing === 'move' ? null : 'try-again', detail);
 }
 
-/** The notice for an error from the file service, or from anything else that went wrong. */
+/** The error codes of the engine (E10 in section 12 of the design). */
+export type ErrorCode =
+  | 'no_folder' | 'folder_missing' | 'not_a_folder' | 'reserved_name' | 'bad_destination' | 'bad_category_name'
+  | 'catch_all_category' | 'plan_with_dry_run' | 'nothing_to_export' | 'export_folder_missing' | 'export_file_type'
+  | 'protected_folder' | 'busy' | 'plan_out_of_date' | 'categories_changed' | 'newer_run' | 'journal_write_failed'
+  | 'export_failed' | 'invalid_request' | 'not_found' | 'method_not_allowed' | 'internal_error' | 'http_error';
+
+type Handler = (err: ApiError, ctx: ErrorContext, detail: string) => Problem;
+
+// A request the engine turned down or could not finish, with nothing more to say about it.
+const unexplained: Handler = (err, ctx, detail) => otherProblem(ctx, detail, err.status);
+
+// What each code means on the page. The code decides, because the message beside it may be
+// reworded: the message only gives the names it holds, such as a rule's or a folder's.
+const BY_CODE: Record<ErrorCode, Handler> = {
+  no_folder: (_err, _ctx, detail) => noFolderProblem(detail),
+  folder_missing: (_err, ctx, detail) => missingProblem(ctx.folder, detail),
+  not_a_folder: (_err, ctx, detail) => notAFolderProblem(ctx.folder, detail),
+  reserved_name: (_err, ctx, detail) => folderNameProblem(ctx, detail),
+  bad_destination: (err, ctx, detail) => destinationProblem(err.message, ctx, detail)
+    ?? problem('destination', 'danger', 'The folder of a rule cannot be used.',
+      `${ctx.doing === 'move' ? 'Nothing has moved. ' : ''}Choose another folder for it in Rules, then try again.`, null, detail),
+  bad_category_name: (err, _ctx, detail) => ruleNameProblem(err.message, detail)
+    ?? problem('rule-name', 'warn', 'A rule name cannot be used.', 'Rename the rule, then save again.', null, detail),
+  catch_all_category: (_err, _ctx, detail) => problem('rule-name', 'warn',
+    `The ${categoryLabel('other_files')} rule cannot be deleted.`, 'FrostSweep keeps it for files that fit no other rule.', null, detail),
+  plan_with_dry_run: unexplained,
+  nothing_to_export: (_err, _ctx, detail) => noRunProblem(detail),
+  export_folder_missing: (err, _ctx, detail) => saveFolderGoneProblem(err.message, detail),
+  export_file_type: (_err, _ctx, detail) => saveTypeProblem(detail),
+  protected_folder: (err, ctx, detail) => protectedProblem(err.message, ctx, detail),
+  busy: (_err, _ctx, detail) => busyProblem(detail),
+  plan_out_of_date: (_err, _ctx, detail) => outOfDateProblem(detail),
+  categories_changed: (_err, _ctx, detail) => rulesChangedProblem(detail),
+  newer_run: (_err, _ctx, detail) => newerRunProblem(detail),
+  journal_write_failed: (err, _ctx, detail) => journalProblem(writeCauseOf(err), err.message, detail),
+  export_failed: (err, _ctx, detail) => saveFailedProblem(err.status, writeCauseOf(err), err.message, detail),
+  invalid_request: unexplained,
+  not_found: unexplained,
+  method_not_allowed: unexplained,
+  internal_error: unexplained,
+  // Any other status. A 403 comes from the check of the connection itself (FS-T5).
+  http_error: (err, ctx, detail) => (err.status === 403 ? serviceProblem(detail) : otherProblem(ctx, detail, err.status)),
+};
+
+function isErrorCode(code: string | null): code is ErrorCode {
+  return code !== null && Object.hasOwn(BY_CODE, code);
+}
+
+/**
+ * Whether a plan was refused because the rules were saved while it was being made. The Tidy page
+ * then asks again with the new rules, so nobody needs to be told.
+ */
+export function rulesChanged(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  if (isErrorCode(err.code)) return err.code === 'categories_changed';
+  return /^The categories changed while the plan was being made/.test(err.message);
+}
+
+// For a reply without a code, from an older engine, or with one this page does not know yet: the
+// status and the start of the message decide, as they did before the codes.
+function byMessage(err: ApiError, ctx: ErrorContext, detail: string): Problem {
+  const { status, message } = err;
+  if (status === 403 && PROTECTED.test(message)) return protectedProblem(message, ctx, detail);
+  if ((status === 400 && /^Invalid folder path/.test(message)) || (status === 404 && message !== 'Not Found')) {
+    return missingProblem(ctx.folder, detail);
+  }
+  if (status === 409 && /^FrostSweep is already moving files/.test(message)) return busyProblem(detail);
+  if (status === 409 && /^This plan is out of date/.test(message)) return outOfDateProblem(detail);
+  if (rulesChanged(err)) return rulesChangedProblem(detail);
+  if (status === 409 && /^Another run is now the latest one/.test(message)) return newerRunProblem(detail);
+  if (status === 500 && /^Nothing was moved, because the undo record could not be saved/.test(message)) {
+    return journalProblem(writeCauseOf(err), message, detail);
+  }
+  if (status === 400) {
+    const found = destinationProblem(message, ctx, detail) ?? ruleNameProblem(message, detail);
+    if (found) return found;
+    if (/^Choose a folder/.test(message)) return noFolderProblem(detail);
+    if (/^Windows reads this folder's name as another name/.test(message)) return folderNameProblem(ctx, detail);
+  }
+  if (ctx.doing === 'receipt' || status === 403) {
+    const found = receiptProblem(err, detail);
+    if (found) return found;
+  }
+  // A 403 that is not a refused folder comes from the check of the connection itself (FS-T5).
+  if (status === 403) return serviceProblem(detail);
+  return otherProblem(ctx, detail, status);
+}
+
+/**
+ * The notice for an error from the file service, or from anything else that went wrong. The
+ * engine's code decides (E10), and its cause where it gives one. A reply without a known code is
+ * read by its status and message.
+ */
 export function describeError(err: unknown, ctx: ErrorContext): Problem {
   if (!(err instanceof ApiError)) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
@@ -205,58 +377,11 @@ export function describeError(err: unknown, ctx: ErrorContext): Problem {
     if (err instanceof TypeError && /fetch/i.test(err.message)) return serviceProblem(detail);
     return otherProblem(ctx, detail);
   }
-  const { status, code, message } = err;
-  const detail = `${status || 'No answer'}: ${message}`;
-
-  if (status === 0 || status === 401) return serviceProblem(detail);
-  if (code === 'protected_folder' || (status === 403 && PROTECTED.test(message))) {
-    return protectedProblem(message, ctx, detail);
-  }
-  if (code === 'folder_missing' || (status === 400 && /^Invalid folder path/.test(message))
-    || (status === 404 && message !== 'Not Found')) {
-    return missingProblem(ctx.folder, detail);
-  }
-  if (code === 'busy' || (status === 409 && /^FrostSweep is already moving files/.test(message))) {
-    return problem('busy', 'warn', 'FrostSweep is already moving files.', 'Try again when it has finished.', null, detail);
-  }
-  if (code === 'plan_out_of_date' || (status === 409 && /^This plan is out of date/.test(message))) {
-    return problem('out-of-date', 'warn', 'This plan is out of date.',
-      'Some files changed after it was made. Nothing has moved.', 'review-again', detail);
-  }
-  if (status === 409 && /^The categories changed while the plan was being made/.test(message)) {
-    return problem('out-of-date', 'warn', 'This plan is out of date.',
-      'The rules changed while it was being made. Nothing has moved.', 'review-again', detail);
-  }
-  if (code === 'newer_run' || (status === 409 && /^Another run is now the latest one/.test(message))) {
-    return problem('newer-run', 'warn', 'Another run is now the latest one.',
-      'Check it in History, then press Undo again.', 'open-history', detail);
-  }
-  if (code === 'journal_write_failed' || (status === 500 && /^Nothing was moved, because the undo record could not be saved/.test(message))) {
-    const text = NO_SPACE.test(message) ? noSpaceText(message)
-      : NO_PERMISSION.test(message) ? 'FrostSweep cannot write to its settings folder. Check its permissions, then try again.'
-        : 'Try again. If it happens again, copy the details from About and report a problem.';
-    return problem('journal', 'danger', 'Nothing was moved, because the undo record could not be saved.', text, 'try-again', detail);
-  }
-  if (status === 400) {
-    const found = destinationProblem(message, ctx, detail) ?? ruleNameProblem(message, detail);
-    if (found) return found;
-    if (/^Choose a folder/.test(message)) {
-      return problem('missing', 'warn', 'No folder is chosen.', 'Choose a folder, then try again.', 'choose-folder', detail);
-    }
-    // A name such as 'photos.' or 'photos ', which Windows reads as 'photos'. The engine does not
-    // say which part of the path it is, so the notice names the whole folder.
-    if (/^Windows reads this folder's name as another name/.test(message)) {
-      return problem('folder-name', 'danger', `Windows reads the name of ${ctx.folder || 'this folder'} as another name.`,
-        'Rename the folder, then try again, or choose another folder.', 'choose-folder', detail);
-    }
-  }
-  if (ctx.doing === 'receipt' || status === 403) {
-    const found = receiptProblem(status, message, detail);
-    if (found) return found;
-  }
-  // A 403 that is not a refused folder comes from the check of the connection itself (FS-T5).
-  if (status === 403) return serviceProblem(detail);
-  return otherProblem(ctx, detail, status);
+  const detail = `${err.status || 'No answer'}: ${err.message}`;
+  // No answer at all, or a connection the file service did not accept, whatever the reply says.
+  if (err.status === 0 || err.status === 401) return serviceProblem(detail);
+  if (isErrorCode(err.code)) return BY_CODE[err.code](err, ctx, detail);
+  return byMessage(err, ctx, detail);
 }
 
 /** Why one file did not move or go back (section 6.2). */

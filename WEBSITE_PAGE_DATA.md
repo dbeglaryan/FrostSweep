@@ -18,10 +18,10 @@
 
 - **Large title text:** FrostSweep
 - **Typing animation phrases:**
-  1. `Found 2,847 files of 14 file types.`
+  1. `Which folder is messy?`
   2. `Moving report.pdf → ~/Documents/PDF/`
   3. `Found 23 sets of exact copies`
-  4. `Plan ready. 156 files can go into 6 folders. 4 will stay where they are.`
+  4. `156 files can go into 6 folders. 4 will stay where they are.`
   5. `Put back 89 files.`
   6. `Changed after 1 Jan 2024 and at least 10 MB.`
   7. `Rule "3D Models": .obj .fbx .blend`
@@ -33,7 +33,7 @@
   - `4,800+` Lines of Code
   - `12` API Endpoints
   - `62` Tests Passing
-  - `23` UI Components
+  - `25` UI Components
   - `3` Platforms Supported
   - `5` Core Modules
 
@@ -51,20 +51,20 @@
 
 | # | Feature Name | Description | Icon |
 |---|-------------|-------------|------|
-| 1 | **Look Through a Folder** | Looks through any folder to find all its file types, with total counts, sizes, and a breakdown per rule in a single pass. Goes into subfolders when you ask it to. | ScanSearch |
+| 1 | **Look Through a Folder** | Choose Downloads, Desktop, a recent folder or any other, or drop one on the window. FrostSweep looks through it at once and says how many files can go into how many folders and how many stay where they are. The numbers always add up, and looking through never changes anything. | ScanSearch |
 | 2 | **Your Own Rules** | Create, edit, and delete rules: each names file types and the folder they go to. Seven built-in rules included out of the box. | Layers |
-| 3 | **Review the Plan** | See exactly where every file will move, and under which name, before anything moves. The plan groups files by rule, with their sizes and folders, says in one line how many stay where they are and why, and lists each of them in plain words. | Eye |
+| 3 | **Review the Plan** | See exactly where every file will move, and under which name, before anything moves. The plan groups files by the folder they go into, most files first, with their sizes, finds any file as you type (Ctrl+F) and shows big groups 200 files at a time. It says in one line how many stay where they are and why, and its last group gives each reason in plain words, with a few of the names. | Eye |
 | 4 | **Moves Exactly as Approved** | The run carries out the plan you approved and never picks another name or folder. A file that changed, was removed, or whose new name was taken in the meantime stays where it is, and the log says so. | FileOutput |
 | 5 | **One-Click Undo** | Put the files of the last run back at once, from Tidy or from History. Files return to where they were, with parent folders recreated as needed, and the folders the run created are removed once empty. | ArchiveRestore |
 | 6 | **Exact Copies** | Find copies by two methods: the same name in different folders, and the same content, compared with an MD5 checksum read in 64 KB blocks. | FileSearch |
-| 7 | **Six-Dimension Filtering** | Filter by smallest and largest size, changed after and before dates, only these file types, and never these file types. All filters combine for precise targeting, and the plan names them in one sentence and counts the files they left out. | ScanSearch |
-| 8 | **File Type Selection Grid** | After looking through a folder, switch file types on and off with interactive pills. Find a type, Select all, or Select none. The chosen types become an implicit "only these" filter. | Layers |
+| 7 | **Six-Dimension Filtering** | Filter by smallest and largest size, changed after and before dates, only these file types, and never these file types, in the options under the folder's name. All filters combine for precise targeting, the plan updates a moment after the last change, and it names them in one sentence and counts the files they left out. | ScanSearch |
+| 8 | **File Types to Sort** | One box per rule, with the number of files each would move in this folder. Untick a rule and its files stay where they are. Select all, or Select none to pick the few you want. | Layers |
 | 9 | **Real-Time Activity Log** | Colour-coded, timestamped log of every step: looking through, plans, moves, problems. Follows new lines while you are at its end, clearable, and the latest run can be saved as a CSV receipt. | FileText |
-| 10 | **What Is in a Folder** | Visual breakdown showing the number of files, total size, files per rule, and the largest file found while looking through. | Database |
+| 10 | **Where Files Will Go** | A row for each folder files go into, most files first, with the number of files, their size and a thin line for its share, and a last row that says why the other files stay where they are. | Database |
 | 11 | **Light & Dark Themes** | In Settings, choose Same as Windows (Same as macOS, or Same as the system on Linux), Light or Dark. The default follows the system. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Cool grey surfaces with one blue accent (deep blue in light, ice blue in dark); text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings. | Eye |
 | 12 | **Native Desktop Dialogs** | OS-native folder picker and file save dialogs via Electron IPC. Falls back to browser prompts when running without Electron. | HardDrive |
 | 13 | **Path Security** | System, program and app data folders are refused as a source, left alone inside a subfolder run, and refused as a destination. Every rule's folder is checked and must be a full path, and one that goes through a link inside the folder being sorted stops the run. Recognised projects and app bundles stay whole, links are never followed, not even to look, and on Windows, names that Windows reads as another name stay where they are. Export paths are validated. CORS restricted to localhost only. Backend binds exclusively to 127.0.0.1. | Shield |
-| 14 | **Catch-All Folder** | In a one-folder run, files that fit no rule go to subfolders under "Other Files", named after their file type. In a subfolder run they stay in place, because they usually belong to something, unless you tick one box. Nothing is left out silently: the activity log lists what stayed and why. | Radar |
+| 14 | **Files That Fit No Rule Stay** | Files that fit no rule stay where they are in every run, because they often belong to something. Choose "Move them to a folder called Other" and they go to subfolders under "Other Files", named after their file type. Nothing is left out silently: the plan counts what stays and why. | Radar |
 
 ---
 
@@ -75,7 +75,8 @@
 **Command:**
 ```bash
 cd backend && python main.py --port 19542
-# Then open http://localhost:5173, choose ~/Downloads, click Look through → Review the plan → Move
+# Then open http://localhost:5173, choose Another folder… and give the path of your Downloads folder
+# → Review the plan → Move
 ```
 **Tags:** `file-cleanup` `downloads` `bulk-organize`
 
@@ -84,7 +85,7 @@ cd backend && python main.py --port 19542
 **Command:**
 ```bash
 # Add rules in the Rules view (Ctrl+4), then:
-# Choose the project folder → Look through → Review the plan → Move
+# Choose the project folder → Review the plan → Move
 ```
 **Tags:** `design-assets` `custom-rules` `project-management`
 
@@ -101,7 +102,7 @@ cd backend && python main.py --port 19542
 **Description:** Moving to a new machine and need to take only files changed in the last 6 months that are at least 1 MB, leaving out temporary files. Set date and size filters, leave out the .tmp and .log file types, then move.
 **Command:**
 ```bash
-# Open the Filters panel:
+# Click the Options line under the folder's name:
 # Smallest size, in MB: 1 | Changed after: 2024-09-01
 # Never these file types: .tmp .log .cache
 # Click Review the plan, then Move
@@ -188,7 +189,7 @@ cd frontend && npm run build
 **Icon:** HardDrive
 
 ### Phase 2: React Frontend
-**Description:** Vite-built React SPA with 18 components and 5 views (Tidy, History, Duplicates, Rules, Settings) behind one nav pane, which becomes a row of tabs in a narrow window through container queries. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, keyboard shortcuts and activity logging. Wraps everything in an ErrorBoundary.
+**Description:** Vite-built React SPA with 20 components and 5 views (Tidy, History, Duplicates, Rules, Settings) behind one nav pane, which becomes a row of tabs in a narrow window through container queries. Communicates with the backend over HTTP/JSON. Manages UI state, theme, filters, keyboard shortcuts and activity logging. Wraps everything in an ErrorBoundary.
 **Icon:** Layers
 
 ### Phase 3: FastAPI Backend
@@ -200,7 +201,7 @@ cd frontend && npm run build
 **Icon:** Code
 
 ### Phase 5: File Operations
-**Description:** Files are matched to rules by file type and planned first: every destination and new name is decided before anything moves, and the run carries out exactly that plan. A taken name gets a number, or a file whose identical copy is already there stays behind. Folders are created as needed. All moves are recorded for undo support.
+**Description:** Files are matched to rules by file type and planned first: every destination and new name is decided before anything moves, and the run carries out exactly that plan. A file whose exact copy is already there stays behind, and a different file with a taken name gets a number. Folders are created as needed. All moves are recorded for undo support.
 **Icon:** FileOutput
 
 ---
@@ -219,7 +220,7 @@ cd frontend && npm run build
 | REST API backend | Yes | No | No | No |
 | Open source | Yes | No | Yes | Yes |
 | Real-time activity log | Yes | Yes | No | No |
-| File type selection grid | Yes | No | No | No |
+| Choose the file types to sort | Yes | No | No | No |
 | Save a receipt as CSV | Yes | No | No | No |
 | Price | Free | $40+ | Free | Free |
 
@@ -247,25 +248,22 @@ cd frontend && npm run build
 - **Bottom strip (under the page, in every view):** a shield icon and "Nothing moves until you approve a plan. Every run can be undone, even after a restart." In Duplicates, Rules and Settings it reads "Last run today at 14:23: moved 841 files out of Downloads. Every run can be undone." with an "Undo all…" button.
 
 - **Main content area (Tidy):**
-  - **Top:** Folder input bar with "Choose folder…" and "Recent folders" buttons. Folder path: `~/Downloads`
+  - **Before a folder is chosen:** the mark, "Which folder is messy?" and "FrostSweep looks through a folder and suggests where each file should go. Nothing moves until you approve the plan.", then one card of choices: Downloads with its path (chosen: blue-tinted), Desktop ("C:\Users\you\OneDrive\Desktop, synced with OneDrive"), two recent folders and "Another folder…". Under it the main button "Look through Downloads", "You can also drop a folder on this window." and "How it works" in three numbered steps: Look through, Check the plan, Approve.
+  - **Folder card:** a folder icon, "Downloads" and its path, and "Change folder" (a menu: "Choose another folder…" with Ctrl+O, "Recent folders", "Clear recent folders"). Under them the Options line: "Options: with subfolders, all file types, no filters", which opens the options.
   - **Notice (only when something needs the person):** a card with a 3 px bar on its left in the colour of its kind, an icon, one bold sentence and one plain one, for example "FrostSweep is already moving files." / "Try again when it has finished."
-  - **Action bar:** Look through, Review the plan and Undo buttons. Review the plan is the one main button, filled with the accent blue; the others are outlined, and Undo has a dashed outline while there is nothing to undo. Checkbox: Include subfolders. Dropdown: Add a number to the name.
-  - **Stats cards (4 across), under "What is in this folder":** Files: 847 | Size: 2.3 GB | Rules with files: 7 | Largest file: design_final_v3.psd
-  - **File type pills grid:** `.pdf` (selected: check mark, blue-tinted), `.jpg` (selected), `.png` (selected), `.docx` (selected), `.mp4` (selected), `.zip` (selected), `.exe` (not selected: no check mark, plain), `.iso` (not selected)
+  - **Summary card:** "Downloads has 847 items." over "842 files can go into 7 folders. 5 will stay where they are.", then Review the plan (the one main button, filled with the accent blue), a lock and "Nothing moves until you approve the plan.", and "Look through again" on the right.
+  - **Where files will go:** with "Edit rules" beside it, one row per folder, for example an image icon, "Image", "to Downloads\Image" and "320 files · 1.1 GB", each with a 2 px accent line under it for its share, and a last row "Stay where they are": "3 unfinished downloads and 2 hidden or system files."
+  - **Last run card (while a run can be undone):** a green check, "Last run: today at 14:23", "Moved 841 files out of Downloads." and "Undo 841 files".
   - **Rules table (in the Rules view):** 7 rows showing the rule name, its file types (editable), its folder (editable), and buttons to choose a folder and delete the rule
   - **Activity log (bottom):** Bordered card in the page's colours, in a monospaced font, with timestamped entries (finished steps in green, warnings in amber, errors in red):
     ```
-    [14:23:01] Looking through ~/Downloads…
     [14:23:02] Left alone: 3 unfinished downloads and 2 hidden or system files.
-    [14:23:02] Found 847 files of 14 file types.
-    [14:23:15] Making a plan for ~/Downloads…
-    [14:23:15] Left alone: 3 unfinished downloads and 2 hidden or system files.
-    [14:23:15] Plan ready. 842 files can go into 7 folders. 5 will stay where they are.
+    [14:23:02] Looked through ~/Downloads.
     [14:23:18] Moving 842 files…
     [14:23:20]   ~/Downloads/locked_file.docx is open in another program.
     [14:23:20] Moved 841 files. 5 stayed where they were. 1 could not move.
     ```
-  - **Plan window (over the page):** Title "Move 842 files (2.3 GB) into 7 folders", then "From ~/Downloads, without its subfolders. No filters. If a name is taken, a number is added." and "5 stay where they are: 3 unfinished downloads and 2 hidden or system files.", one collapsible group per rule ("to ~/Documents/PDF · 120 files · 340 MB") with each file and its new name, a "Stay where they are" group with the reason for each file in plain words, and the footer "842 files will move. 5 stay where they are." with Cancel and Move 842 files (the main button).
+  - **Plan window (over the page):** Title "Move 842 files (2.3 GB) into 7 folders", then "From ~/Downloads, without its subfolders. No filters. If a name is taken, a number is added.", a green shield-check with "**Nothing has moved yet.** Nothing is replaced or deleted, and you can undo the whole run later." and a shield with "5 stay where they are: 3 unfinished downloads and 2 hidden or system files." and the link "See why". Under them the field "Find a file in this plan" and "Expand all", which stay at the top while the list scrolls. Then one collapsible group per folder, most files first: a chevron, an icon, "Documents", "to ~/Documents/PDF" and "120 files · 340 MB", over a table of File, Details and Size, where a taken name shows "Name taken. It will be called report_1.pdf" and long groups end with "Showing 200 of 456 files." and "Show 200 more". The last group, "Stay where they are" ("nothing here moves", "5 items"), has a row per reason with an icon, for example "**3 unfinished downloads.** Still downloading. They can move once they finish." and up to three names under it. The footer reads "842 files will move. 5 stay where they are." with Cancel and Move 842 files (the main button). Below 36rem wide the window fills the screen, the folder goes under the group's name and each file takes two lines.
 
 ---
 

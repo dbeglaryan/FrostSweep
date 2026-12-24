@@ -1,17 +1,22 @@
 // Run with: npm test
 // What the page says for each reply of the file service: the rows of section 6.1 of the design,
-// and the reasons of section 6.2. Until the engine sends error codes (E10), the status and the
-// start of its message decide, so each test uses the engine's own words.
+// and the reasons of section 6.2. The engine's error code decides (E10), and its cause where it
+// gives one. A reply without a code, from an older engine, is read by its status and the start of
+// its message, so most tests here use the engine's own words without a code, and the tests at the
+// end give each row with its code as well.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError } from '../src/api/client.ts';
+import { ApiError, runPlan } from '../src/api/client.ts';
 import {
   causeOf, causesSentence, describeError, describeNotDone, notMoved, notMovedProblem, notPutBackProblem,
   undoNotDone, versionProblem, WINDOW_PROBLEM,
 } from '../src/lib/errors.ts';
 
-const reply = (status, message, ctx = { doing: 'plan', folder: 'C:\\Users\\me\\Downloads' }) =>
-  describeError(new ApiError(status, message), ctx);
+const PLAN = { doing: 'plan', folder: 'C:\\Users\\me\\Downloads' };
+const reply = (status, message, ctx = PLAN) => describeError(new ApiError(status, message), ctx);
+// The same reply with the engine's code, and the cause of a failed write.
+const coded = (status, code, message, ctx = PLAN, cause = null) =>
+  describeError(new ApiError(status, message, code, cause), ctx);
 // What the notice shows: the bold sentence, the plain one and the button.
 const shown = p => [p.title, p.text, p.action?.label ?? null];
 
@@ -313,4 +318,143 @@ test('saving a receipt', () => {
   assert.equal(reply(400, 'No log data to export', ctx).title, 'There is no run to save yet.');
   assert.equal(reply(403, 'Permission denied writing to: C:\\Windows\\r.csv', ctx).title, 'FrostSweep cannot save to C:\\Windows\\r.csv.');
   assert.equal(reply(400, 'Parent directory does not exist: E:\\gone', ctx).title, 'E:\\gone is no longer there.');
+});
+
+// --- By code (E10) ---
+
+const RECORD = "'C:\\Users\\me\\AppData\\Roaming\\FrostSweep\\runs\\run-1.json'";
+const JOURNAL = 'Nothing was moved, because the undo record could not be saved: ';
+// Each row of section 6.1 that is an engine reply: its status, code, the engine's words, what the
+// person was doing, the cause, and what the notice shows. The words are the engine's own, so the
+// same reply without its code shows the same notice.
+const ROWS = [
+  ['a protected folder', 403, 'protected_folder',
+    "'C:\\Windows' is a system, program or app data folder, so FrostSweep will not touch it.", { doing: 'look', folder: 'C:\\Windows' }, null,
+    ['FrostSweep does not tidy system folders.', 'C:\\Windows holds files your computer needs. Choose another folder.', 'Choose another folder…']],
+  ['a folder that is no longer there', 400, 'folder_missing', 'Invalid folder path', { doing: 'look', folder: 'E:\\Photos' }, null,
+    ['E:\\Photos is no longer there.', 'It may have been moved or renamed, or its drive is not connected. Choose another folder.', 'Choose another folder…']],
+  ['busy', 409, 'busy', 'FrostSweep is already moving files. Try again when it has finished.', { doing: 'move' }, null,
+    ['FrostSweep is already moving files.', 'Try again when it has finished.', null]],
+  ['a plan that is out of date', 409, 'plan_out_of_date', 'This plan is out of date. Review a new plan.', { doing: 'move' }, null,
+    ['This plan is out of date.', 'Some files changed after it was made. Nothing has moved.', 'Review a new plan']],
+  ['rules that changed while the plan was made', 409, 'categories_changed',
+    'The categories changed while the plan was being made. Review a new plan.', PLAN, null,
+    ['This plan is out of date.', 'The rules changed while it was being made. Nothing has moved.', 'Review a new plan']],
+  ['no space for the undo record', 500, 'journal_write_failed', `${JOURNAL}[Errno 28] No space left on device: ${RECORD}`, { doing: 'move' }, 'no_space',
+    ['Nothing was moved, because the undo record could not be saved.', 'There may be no free space on C:. Free some space, then try again.', 'Try again']],
+  ['no permission for the undo record', 500, 'journal_write_failed', `${JOURNAL}[Errno 13] Permission denied: ${RECORD}`, { doing: 'move' }, 'no_permission',
+    ['Nothing was moved, because the undo record could not be saved.',
+      'FrostSweep cannot write to its settings folder. Check its permissions, then try again.', 'Try again']],
+  ['another problem with the undo record', 500, 'journal_write_failed', `${JOURNAL}[Errno 5] Input/output error`, { doing: 'move' }, 'other',
+    ['Nothing was moved, because the undo record could not be saved.',
+      'Try again. If it happens again, copy the details from About and report a problem.', 'Try again']],
+  ['another run is now the latest one', 409, 'newer_run', 'Another run is now the latest one. Check it and press Undo again.', { doing: 'undo' }, null,
+    ['Another run is now the latest one.', 'Check it in History, then press Undo again.', 'Open History']],
+];
+
+test('each row of section 6.1 by its code, and by its words alone', () => {
+  for (const [name, status, code, message, ctx, cause, words] of ROWS) {
+    assert.deepEqual(shown(coded(status, code, message, ctx, cause)), words, name);
+    assert.deepEqual(shown(reply(status, message, ctx)), words, `${name}, without a code`);
+  }
+  // No answer has no code at all, and a refused connection shows the same, whatever its code
+  assert.equal(coded(0, null, 'No answer from http://127.0.0.1:19542/api/config: Failed to fetch').kind, 'service');
+  assert.equal(coded(401, 'http_error', 'Not authenticated').kind, 'service');
+  assert.equal(coded(403, 'http_error', 'Not allowed').kind, 'service');
+});
+
+test('the code decides, whatever the words beside it say', () => {
+  // The engine may reword a message. The code stays.
+  assert.equal(coded(409, 'busy', 'Reworded: this plan is out of date.').kind, 'busy');
+  assert.equal(coded(403, 'protected_folder', 'Reworded refusal', { doing: 'look', folder: 'C:\\Windows' }).text,
+    'C:\\Windows holds files your computer needs. Choose another folder.');
+  // The cause decides too: here the message says the disk is full, the cause that permission is missing
+  assert.equal(coded(500, 'journal_write_failed', `${JOURNAL}[Errno 28] No space left on device`, PLAN, 'no_permission').text,
+    'FrostSweep cannot write to its settings folder. Check its permissions, then try again.');
+  // Something other than a folder has the name: it is there, so it is not "no longer there"
+  assert.deepEqual(shown(coded(400, 'not_a_folder', 'Invalid folder path', { doing: 'look', folder: 'E:\\notes.txt' })),
+    ['E:\\notes.txt is not a folder.', 'Choose another folder.', 'Choose another folder…']);
+  // A code from a later engine is read by its words, as a reply without one
+  assert.equal(coded(409, 'a_code_from_later', 'This plan is out of date. Review a new plan.').kind, 'out-of-date');
+  assert.equal(coded(500, 'a_code_from_later', 'Internal Server Error', { doing: 'look', folder: 'C:\\in' }).title,
+    'FrostSweep could not look through in.');
+});
+
+test('every code of the engine has its words, and none shows the engine\'s own text', () => {
+  const CODES = [
+    [400, 'no_folder', 'missing'], [400, 'folder_missing', 'missing'], [400, 'not_a_folder', 'missing'],
+    [400, 'reserved_name', 'folder-name'], [400, 'bad_destination', 'destination'], [400, 'bad_category_name', 'rule-name'],
+    [400, 'catch_all_category', 'rule-name'], [400, 'plan_with_dry_run', 'other'], [400, 'nothing_to_export', 'receipt'],
+    [400, 'export_folder_missing', 'receipt'], [400, 'export_file_type', 'receipt'], [403, 'protected_folder', 'protected'],
+    [409, 'busy', 'busy'], [409, 'plan_out_of_date', 'out-of-date'], [409, 'categories_changed', 'out-of-date'],
+    [409, 'newer_run', 'newer-run'], [500, 'journal_write_failed', 'journal'], [403, 'export_failed', 'receipt'],
+    [500, 'export_failed', 'receipt'], [422, 'invalid_request', 'other'], [404, 'not_found', 'other'],
+    [405, 'method_not_allowed', 'other'], [500, 'internal_error', 'other'], [418, 'http_error', 'other'],
+  ];
+  for (const [status, code, kind] of CODES) {
+    for (const doing of ['plan', 'move', 'receipt']) {
+      const p = coded(status, code, 'TECHNICAL TEXT', { doing, folder: 'C:\\Users\\me\\Downloads' });
+      assert.equal(p.kind, kind, `${code} while ${doing}`);
+      assert.ok(p.title && p.text, code);
+      assert.doesNotMatch(`${p.title} ${p.text} ${p.action?.label ?? ''}`, /TECHNICAL|_/, code);
+      assert.match(p.detail, /TECHNICAL TEXT/);
+    }
+  }
+});
+
+test('the other codes by their words: folders, rules and receipts', () => {
+  assert.deepEqual(shown(coded(400, 'no_folder', 'Choose a folder')), ['No folder is chosen.', 'Choose a folder, then try again.', 'Choose another folder…']);
+  assert.equal(coded(400, 'reserved_name', "Windows reads this folder's name as another name. Rename it first.",
+    { doing: 'look', folder: 'C:\\Users\\me\\photos.' }).title, 'Windows reads the name of C:\\Users\\me\\photos. as another name.');
+  // A rule's folder: the names come from the words, and words this page cannot read still say "rule"
+  assert.equal(coded(400, 'bad_destination', "The destination of 'Images' must be a full path. 'pics' is not one.").text,
+    'Change the folder of the Images rule to a full path, then try again.');
+  assert.deepEqual(shown(coded(400, 'bad_destination', 'Reworded', { doing: 'move' })),
+    ['The folder of a rule cannot be used.', 'Nothing has moved. Choose another folder for it in Rules, then try again.', null]);
+  assert.equal(coded(400, 'bad_category_name', "There are two categories named 'Images'.").title, 'There are two rules called "Images".');
+  assert.equal(coded(400, 'bad_category_name', 'Please enter a category name.').title, 'A rule has no name.');
+  assert.equal(coded(400, 'bad_category_name', 'Reworded').title, 'A rule name cannot be used.');
+  assert.equal(coded(400, 'catch_all_category', "'other_files' is reserved as a catch-all.").title, 'The Other Files rule cannot be deleted.');
+  // A refused run moved nothing, and the plan may be used up
+  assert.equal(coded(400, 'plan_with_dry_run', 'x', { doing: 'move' }).action.label, 'Review a new plan');
+  assert.equal(coded(422, 'invalid_request', '[]', { doing: 'move' }).title, 'FrostSweep could not move the files.');
+  assert.equal(coded(500, 'internal_error', 'Something unexpected went wrong in FrostSweep.', { doing: 'move' }).title,
+    'FrostSweep could not finish moving the files.');
+
+  const save = { doing: 'receipt' };
+  assert.equal(coded(400, 'nothing_to_export', 'No log data to export', save).title, 'There is no run to save yet.');
+  assert.equal(coded(400, 'export_folder_missing', 'Parent directory does not exist: E:\\gone', save).title, 'E:\\gone is no longer there.');
+  assert.equal(coded(400, 'export_file_type', 'Export only supports .csv, .json, .txt, .log files', save).text,
+    'Choose a name that ends in .csv.');
+  assert.deepEqual(shown(coded(403, 'export_failed', 'Permission denied writing to: C:\\Windows\\r.csv', save, 'no_permission')),
+    ['FrostSweep cannot save to C:\\Windows\\r.csv.', 'Choose another place to save the receipt.', 'Try again']);
+  // Windows refuses a write to a file another program has open as well
+  assert.equal(coded(403, 'export_failed', 'Permission denied writing to: E:\\r.csv', save, 'other').text,
+    'It may be open in another program. Close it, then try again.');
+  assert.deepEqual(shown(coded(500, 'export_failed', "Failed to export: [Errno 28] No space left on device: 'E:\\r.csv'", save, 'no_space')),
+    ['The receipt could not be saved.', 'There may be no free space on E:. Free some space, or choose another place to save it.', 'Try again']);
+  assert.equal(coded(500, 'export_failed', 'Failed to export: [Errno 30] Read-only file system', save, 'no_permission').text,
+    'FrostSweep cannot write there. Choose another place to save it.');
+  assert.equal(coded(500, 'export_failed', 'Failed to export: [Errno 5] Input/output error', save, 'other').text,
+    'Try again, or choose another place to save it.');
+});
+
+test('the page reads the code and the cause of each error reply', async () => {
+  const saved = { window: globalThis.window, fetch: globalThis.fetch };
+  const answer = (status, body) => async () => ({ ok: false, status, json: async () => body });
+  globalThis.window = {};
+  try {
+    globalThis.fetch = answer(500, { detail: `${JOURNAL}[Errno 28] No space left on device`, code: 'journal_write_failed', cause: 'no_space' });
+    await assert.rejects(runPlan('p1'), e => e instanceof ApiError && e.status === 500
+      && e.code === 'journal_write_failed' && e.writeCause === 'no_space' && e.message.startsWith(JOURNAL));
+    // An older engine sends neither
+    globalThis.fetch = answer(409, { detail: 'This plan is out of date. Review a new plan.' });
+    await assert.rejects(runPlan('p1'), e => e.code === null && e.writeCause === null);
+    // FastAPI's list of what is wrong with a request
+    globalThis.fetch = answer(422, { detail: [{ loc: ['body', 'plan_id'] }], code: 'invalid_request' });
+    await assert.rejects(runPlan('p1'), e => e.code === 'invalid_request' && /plan_id/.test(e.message));
+  } finally {
+    globalThis.window = saved.window;
+    globalThis.fetch = saved.fetch;
+  }
 });

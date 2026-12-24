@@ -271,39 +271,242 @@
     .scroll { flex: none; overflow: visible; }
   }
 
-  /* A file type that can be switched on and off. The check icon and aria-pressed carry the state. */
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    min-height: 1.5rem;
-    padding: 0 0.5rem;
-    border: 1px solid var(--edge);
-    border-radius: 4px;
-    background: var(--surface);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    line-height: 1rem;
-    cursor: pointer;
-    transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-  }
-  .chip:hover { background: var(--raised); }
-  .chip[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
-
-  /* A line shows how far work has got: the filled part is accent on a track of the line colour.
-     Its width follows the work without easing. */
-  .line {
-    height: 0.5rem;
-    border-radius: 9999px;
-    overflow: hidden;
-    background: var(--line);
-  }
-  .line-fill {
-    height: 100%;
-    border-radius: inherit;
+  /* The 2 px line of section 3.9, accent on the line colour: the share of a row, or how far work
+     has got. Its width follows without easing. The track keeps the line colour with more contrast
+     too (see index.css). */
+  .line { position: relative; display: block; height: 2px; background: var(--track); }
+  .line > span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--w, 0%);
     background: var(--accent);
     transition: width var(--t-panel) linear;
+  }
+
+  /* The welcome sentence, and a key as it shows beside a command. */
+  .t-lead { margin: 0; font-size: 1rem; line-height: 1.5rem; }
+  kbd {
+    padding: 0 4px;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text-2);
+    font: 500 0.75rem/1rem var(--font-mono);
+    white-space: nowrap;
+  }
+  /* A section heading with its link at the end, as "Where files will go" with "Edit rules". */
+  .sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .sec-head > .btn-link { margin-left: auto; }
+
+  /* Welcome (section 5.1): the folders are one list of choices in a card, the chosen one filled. */
+  .welcome { display: flex; flex-direction: column; gap: 16px; }
+  .choices { margin: 0; padding: 0; list-style: none; }
+  .choice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+  }
+  .choices > li:first-child > .choice { border-radius: 5px 5px 0 0; }
+  .choices > li:last-child > .choice { border-bottom: 0; border-radius: 0 0 5px 5px; }
+  .choices > li:only-child > .choice { border-radius: 5px; }
+  .choice > input { margin-top: max(0px, (1lh - 1rem) / 2); }
+  .choice:has(> input:checked) { background: var(--accent-soft); }
+  .choice:has(> input:disabled) { color: var(--text-2); cursor: not-allowed; }
+  .choice > .sub { grid-column: 2; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .how {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+  .how > li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 12px;
+    border-top: 2px solid var(--line);
+    counter-increment: step;
+  }
+  .how > li::before { content: counter(step); color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .how b { font-weight: 600; }
+
+  /* The folder card (sections 5.2 to 5.4): the folder and Change folder, then the Options line,
+     which opens the options under it. */
+  .folder-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+  .folder-name { flex: 1; min-width: 0; }
+  .ficon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 4px;
+    background: var(--raised);
+  }
+  .opts-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 10px 16px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 5px 5px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .opts-btn:hover { background: var(--raised); }
+  .opts-btn[aria-expanded=true] { border-radius: 0; }
+  .opts-btn > .grow { min-width: 0; color: var(--text-2); }
+  .opts-btn:disabled { color: var(--text-2); cursor: not-allowed; }
+  .opts-btn:disabled:hover { background: none; }
+  /* The line fills the card, which would cover a ring drawn outside it */
+  .opts-btn:focus-visible { outline-offset: -2px; }
+  .opts-panel { padding: 16px; border-top: 1px solid var(--line); }
+  .opts-fields { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field > label { font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+  .typegrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; }
+
+  /* A switch: 40 x 20, with its state in words beside it, so it never rests on colour alone. */
+  .switch-row { display: flex; align-items: center; gap: 12px; }
+  .switch {
+    position: relative;
+    flex: none;
+    width: 40px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    background: var(--surface);
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease);
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--text-2);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .switch[aria-checked=true] { border-color: var(--accent); background: var(--accent); }
+  .switch[aria-checked=true]::after { background: var(--on-fill); transform: translateX(20px); }
+  .switch:disabled { border-style: dashed; cursor: not-allowed; }
+  .switch-state { min-width: 1.75rem; }
+
+  /* The Change folder menu (section 5.5), under its button. */
+  .menu-anchor { position: relative; flex: none; }
+  .folder-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    min-width: 18rem;
+    max-width: min(28rem, calc(100vw - 32px));
+  }
+  .menu-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 2rem;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  /* The item with the focus is filled too, as the arrow keys move it */
+  .menu-row:hover, .menu-row:focus { background: var(--raised); }
+  .menu-row > kbd { margin-left: auto; }
+  .menu .sep { height: 1px; margin: 4px 0; background: var(--line); }
+  .menu .mlabel { padding: 6px 8px 2px; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; }
+  .menu .sub { display: block; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+
+  /* The summary card (sections 5.2, 5.3 and 5.7): its words, then the main button, the lock line
+     beside it and "Look through again" on the right. While looking through, the spinner and the
+     words are one row, with Stop at its end. */
+  .summary { padding: 16px; }
+  .summary > .acts { align-items: center; justify-content: flex-start; gap: 12px 16px; margin-top: 12px; }
+  .summary > .acts > .again { margin-left: auto; }
+  .summary.looking { display: flex; align-items: center; gap: 12px; }
+  .summary.looking > .words { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; }
+  .lockline { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; }
+  /* The spinner turns once in 900 ms. Until it shows, its place is kept, so nothing moves then. */
+  .spin, .spin-wait {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--track);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+  }
+  .spin { animation: turn 900ms linear infinite; }
+  .spin-wait { visibility: hidden; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+
+  /* Where files will go (section 5.3): a row per folder, most files first, with the 2 px line under
+     it showing its share of the largest row. */
+  .wfg { margin: 0; padding: 0; list-style: none; }
+  .wfg > li {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 12px;
+    align-items: center;
+    padding: 10px 16px 12px;
+  }
+  .wfg > li > svg { grid-row: span 2; }
+  .wfg .name { font-weight: 600; overflow-wrap: anywhere; }
+  .wfg .dest { grid-column: 2; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+  .wfg .cnt { grid-column: 3; grid-row: 1 / span 2; color: var(--text-2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .wfg > li > .line { position: absolute; left: 16px; right: 16px; bottom: 0; }
+  .wfg > li.stay { border-top: 1px solid var(--line); }
+
+  /* The last-run card (section 5.11), over the folder card while the run can be undone. */
+  .lastrun { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; }
+  .lastrun > .lastrun-icon { grid-row: span 3; margin-top: 2px; color: var(--ok); }
+  .lastrun > .acts { justify-content: flex-start; margin-top: 4px; }
+
+  /* The Tidy page in a narrow window: how it works in one column below 44rem, the fields and the
+     counts of where files go under each other below 36rem, and one file type a line below 30rem,
+     where Change folder may go under the folder's name. */
+  @container app (max-width: 44rem) {
+    .how { grid-template-columns: minmax(0, 1fr); }
+    .typegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container app (max-width: 36rem) {
+    .grid2 { grid-template-columns: minmax(0, 1fr); }
+    .summary > .acts > .again { margin-left: 0; }
+    .wfg > li { grid-template-columns: auto minmax(0, 1fr); }
+    .wfg .cnt { grid-column: 2; grid-row: auto; text-align: left; }
+  }
+  @container app (max-width: 30rem) {
+    .typegrid { grid-template-columns: minmax(0, 1fr); }
+    /* The name needs a width of its own, or it shrinks to let Change folder stay beside it and a
+       long path runs down a narrow column. With it, Change folder goes under the name. */
+    .folder-head { flex-wrap: wrap; }
+    .folder-head > .folder-name { flex: 1 1 14rem; }
+    .folder-head > .menu-anchor { margin-left: auto; }
   }
 
   /* Dialogs, menus and the save bar are the only raised things, with the one shadow. */
@@ -337,16 +540,142 @@
   }
   .menu-item:hover { background: var(--raised); }
 
-  /* A row that opens and closes a group, such as a plan group. */
-  .disclosure {
+  /* The plan (section 5.8): 60rem wide at most and 16 px from the edges of the window. Only its
+     body scrolls, so the title and the buttons stay in view. Display is set only while it is open:
+     a closed dialog stays hidden. */
+  .plan-dlg {
+    width: min(60rem, calc(100vw - 2rem));
+    max-width: none;
+    max-height: calc(100vh - 2rem);
+    margin: auto;
+    overflow: hidden;
+  }
+  .plan-dlg[open] { display: flex; flex-direction: column; }
+  .dlg-head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 24px 12px; }
+  .dlg-desc { margin: 4px 0 0; color: var(--text-2); overflow-wrap: anywhere; }
+  /* The groups scroll under the tools. Whatever Tab, See why or Show more brings into view stops
+     below them: the dialog keeps their height in --tools-h, as they wrap and as the find status
+     shows. */
+  .dlg-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 24px 16px;
+    scroll-padding-top: calc(var(--tools-h, 4rem) + 4px);
+  }
+  .dlg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); }
+  .dlg-foot > .msg { margin: 0 auto 0 0; color: var(--text-2); }
+
+  /* The facts over the groups: what is safe, and what stays. */
+  .facts { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; }
+  .facts > p { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+  .facts > p > svg { margin-top: 2px; color: var(--text-2); }
+  .facts > .ok > svg { color: var(--ok); }
+  .facts b { font-weight: 600; }
+
+  /* Find and Expand all stay at the top while the groups scroll under them. */
+  .dlg-tools {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    padding: 4px 0 8px;
+    background: var(--surface);
+  }
+  .find { position: relative; flex: 1; min-width: 12rem; }
+  .find > svg { position: absolute; left: 9px; top: 8px; color: var(--text-2); pointer-events: none; }
+  .find > input { padding-left: 30px; }
+  /* Always on the page, so a screen reader hears it change. Empty, it takes no room. */
+  .find-status { flex-basis: 100%; margin: 0; color: var(--text-2); }
+  .find-status:not(:empty) { margin-top: 6px; }
+
+  /* A group: its header is one button, then the 2 px line, then its rows. */
+  .grp-h { margin: 0; font: inherit; }
+  .grp-h > button {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "chev icon name num" ". . dest dest";
+    align-items: center;
+    gap: 0 8px;
+    width: 100%;
+    padding: 12px 4px 10px;
     border: 0;
     border-radius: 4px;
     background: none;
     color: var(--text);
+    text-align: left;
     cursor: pointer;
     transition: background-color var(--t-fast) var(--ease);
   }
-  .disclosure:hover { background: var(--raised); }
+  .grp-h > button:hover { background: var(--raised); }
+  /* The ring is drawn inside the header, so the tools never cover it. */
+  .grp-h > button:focus-visible { outline-offset: -2px; }
+  .grp-h .chev { grid-area: chev; transition: transform var(--t-fast) var(--ease); }
+  .grp-h > button[aria-expanded=false] .chev { transform: rotate(-90deg); }
+  .grp-h .gi { grid-area: icon; }
+  .grp-h .name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
+  /* With the space before it, 4 px more make the 8 px gap of the design. */
+  .grp-h .name > small { margin-left: 4px; color: var(--text-2); font-size: 0.875rem; font-weight: 400; }
+  .grp-h .num { grid-area: num; color: var(--text-2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .grp-h .dest { grid-area: dest; display: none; }
+
+  /* The files of a group: File, Details and Size. */
+  .rows { width: 100%; margin: 4px 0; border-collapse: collapse; }
+  .rows th {
+    padding: 8px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text-2);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 600;
+    text-align: left;
+  }
+  .rows td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  .rows td:first-child { width: 38%; }
+  .rows .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  /* "Show more" puts the focus on the first new row. The ring is drawn inside it. */
+  .rows tr:focus-visible { outline-offset: -2px; }
+  .det { display: flex; align-items: flex-start; gap: 6px; color: var(--text-2); }
+  .det > svg { margin-top: 2px; }
+  .det.warn { color: var(--warn); }
+  .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 12px; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; }
+
+  /* Stay where they are: a row per reason, with a few names under it. */
+  .reasons { margin: 4px 0 12px; padding: 0; list-style: none; }
+  .reasons > li { position: relative; padding: 8px 8px 8px 32px; border-bottom: 1px solid var(--line); }
+  .reasons > li > svg { position: absolute; left: 8px; top: 10px; color: var(--text-2); }
+  .reasons b { font-weight: 600; }
+  .reasons .ex { color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+
+  /* Below 36rem the plan fills the window. Where files go moves under the group's name, and each
+     file is two lines: its name and size, then its details. */
+  @container app (max-width: 36rem) {
+    .plan-dlg { width: 100%; height: 100%; max-height: none; margin: 0; border: 0; border-radius: 0; }
+    .dlg-head { padding: 16px 16px 12px; }
+    .dlg-body { padding: 0 16px 12px; }
+    .dlg-foot { padding: 12px 16px; }
+    .dlg-foot > .msg { flex-basis: 100%; }
+    .dlg-foot > .btn { flex: 1; }
+    .grp-h .name > small { display: none; }
+    .grp-h .dest { display: block; color: var(--text-2); font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; }
+    .rows thead { display: none; }
+    .rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "n s" "d d"; padding: 6px 0; border-bottom: 1px solid var(--line); }
+    .rows td { width: auto; padding: 0 8px; border: 0; }
+    .rows td:first-child { width: auto; grid-area: n; }
+    .rows td:nth-child(2) { grid-area: d; }
+    .rows td:nth-child(3) { grid-area: s; }
+  }
+  /* Below 20rem high, as at 400% zoom, a fixed title and footer would leave the rows a sliver.
+     There the whole plan scrolls as one, the tools too: kept at the top, they would cover close to
+     half of the window and whatever the focus is on under them. */
+  @media (max-height: 20rem) {
+    .plan-dlg[open] { display: block; overflow: auto; }
+    .dlg-body { overflow: visible; }
+    .dlg-tools { position: static; }
+  }
 
   /* A notice: a 3 px bar on the left, a soft fill and an icon in the colour of its kind, one bold
      sentence, one plain sentence and at most one action. The icon spans the rows beside them. */
@@ -374,16 +703,19 @@
   .notice-danger > .notice-icon { color: var(--danger); }
 
   /* Forced colours: controls keep a visible border, the main and final delete buttons a heavier
-     one, and the current nav item and a chosen file type use the system highlight. */
+     one, and the current nav item and a switch that is on use the system highlight. */
   @media (forced-colors: active) {
-    .btn, .input, .chip { border: 1px solid ButtonText; }
+    .btn, .input { border: 1px solid ButtonText; }
     .btn-main, .btn-del-final { border: 2px solid ButtonText; }
     .btn:disabled, .btn:disabled:hover, .input:disabled { border: 1px dashed GrayText; color: GrayText; }
     .nav-item[aria-current=page]::before, .nav-narrow[aria-current=page]::before { background: Highlight; }
-    .chip[aria-pressed=true] { border: 2px solid Highlight; }
-    /* Forced colours would paint both parts of a line in the window colour. */
+    /* Forced colours would paint the knob of a switch, and both parts of a line, in the window colour. */
+    .switch { forced-color-adjust: none; border: 1px solid ButtonText; background: Canvas; }
+    .switch::after { background: ButtonText; }
+    .switch[aria-checked=true] { border-color: Highlight; background: Highlight; }
+    .switch[aria-checked=true]::after { background: HighlightText; }
     .line { forced-color-adjust: none; background: GrayText; }
-    .line-fill { background: Highlight; }
+    .line > span { background: Highlight; }
     /* The fill is gone, so the bar alone marks a notice. */
     .notice { border-left-color: CanvasText; }
   }

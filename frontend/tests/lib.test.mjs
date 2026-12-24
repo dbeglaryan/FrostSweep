@@ -1,34 +1,44 @@
 // Run with: npm test   (needs Node 22.18 or newer, which reads TypeScript directly)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeFilters, effectiveFilters, parseExtensions } from '../src/lib/filters.ts';
+import { describeFilters, NO_TYPES, parseExtensions, ruleFilters } from '../src/lib/filters.ts';
 import { countFiles, countItems, formatSize } from '../src/lib/format.ts';
 import {
-  categoryKey, categoryNameProblem, describeSkip, groupPlan, leftAloneCounts, planCounts, planFooter, planTitle,
-  reasonsLine, relativeTo, stayLine,
+  categoryKey, categoryNameProblem, leftAloneCounts, moveGroups, planCounts, planFooter, planTitle,
+  reasonsLine, relativeTo, stayLine, stayRows,
 } from '../src/lib/plan.ts';
 
-const exts = ['.jpg', '.pdf', '.txt'];
-const pick = (typed, ...selected) => effectiveFilters(typed, exts, new Set(selected));
+// "File types to sort" ticks whole rules (section 5.4). A type belongs to the first rule that lists
+// it, as the engine sorts, so ".JPG" in documents is image's.
+const RULES = [
+  { name: 'image', extensions: ['.jpg', '.png'], destination: '/d/Image' },
+  { name: 'documents', extensions: ['.pdf', '.txt', '.JPG'], destination: '/d/PDF' },
+];
+const pick = (typed, ...leftOut) => ruleFilters(typed, RULES, new Set(leftOut));
 
 test('extensions are split, lower-cased, dotted and unique', () => {
   assert.deepEqual(parseExtensions('.PDF, jpg;.tmp  .pdf, .'), ['.pdf', '.jpg', '.tmp']);
   assert.deepEqual(parseExtensions(' , '), []);
 });
 
-test('all types selected adds no filter, none selected is a problem', () => {
-  assert.deepEqual(pick({}, ...exts), { filters: {}, problem: null });
-  assert.equal(pick({}).problem, 'No file types are chosen, so nothing would move.');
+test('every rule ticked adds no filter, none ticked is a problem', () => {
+  assert.deepEqual(pick({}), { filters: {}, problem: null });
+  assert.equal(pick({}, 'image', 'documents').problem, NO_TYPES);
+  assert.equal(NO_TYPES, 'No file types are chosen, so nothing would move.');
 });
 
-test('no types to choose from is not a problem', () => {
-  assert.equal(effectiveFilters({}, [], new Set()).problem, null);
+test('no rules to choose from is not a problem', () => {
+  assert.equal(ruleFilters({}, [], new Set()).problem, null);
 });
 
-test('a partial selection and the typed list are both respected', () => {
-  assert.deepEqual(pick({}, '.jpg').filters.ext_whitelist, ['.jpg']);
-  assert.deepEqual(pick({ ext_whitelist: ['.pdf'] }, '.jpg', '.pdf').filters.ext_whitelist, ['.pdf']);
-  assert.match(pick({ ext_whitelist: ['.txt'] }, '.jpg').problem, /Only these/);
+test('a rule left out and the typed lists are both respected', () => {
+  // The files of a rule that is not ticked stay: its types join "Never these file types".
+  assert.deepEqual(pick({}, 'image').filters, { ext_blacklist: ['.jpg', '.png'] });
+  assert.deepEqual(pick({}, 'documents').filters.ext_blacklist, ['.pdf', '.txt']);
+  assert.deepEqual(pick({ ext_blacklist: ['.iso'] }, 'image').filters.ext_blacklist, ['.iso', '.jpg', '.png']);
+  assert.deepEqual(pick({ ext_whitelist: ['.pdf'] }, 'image').filters, { ext_whitelist: ['.pdf'], ext_blacklist: ['.jpg', '.png'] });
+  assert.match(pick({ ext_whitelist: ['.jpg'] }, 'image').problem, /Only these/);
+  assert.equal(pick({ ext_whitelist: ['.jpg', '.pdf'] }, 'image').problem, null);
 });
 
 test('filters are described in one sentence', () => {
@@ -42,11 +52,12 @@ test('filters are described in one sentence', () => {
   assert.equal(describeFilters({ ext_whitelist: [] }), 'No file types.');
 });
 
-test('the plan is grouped by category, largest first', () => {
+test('the plan is grouped by the folder files go into, most files first', () => {
+  // Section 5.8: one group per destination, so one rule with two folders is two groups
   const item = (category, target) => ({ source: 's', target, category, size: 2, renamed: false });
-  const g = groupPlan([item('b', 'C:\\o\\b\\1'), item('a', '/o/x/1'), item('a', '/o/y/2')]);
-  assert.deepEqual(g.map(x => [x.category, x.items.length, x.size, x.folders]), [
-    ['a', 2, 4, ['/o/x', '/o/y']], ['b', 1, 2, ['C:\\o\\b']]]);
+  const g = moveGroups([item('b', 'C:\\o\\b\\1'), item('a', '/o/x/1'), item('a', '/o/y/2'), item('a', '/o/y/3')]);
+  assert.deepEqual(g.map(x => [x.folder, x.categories, x.items.length, x.size]), [
+    ['/o/y', ['a'], 2, 4], ['/o/x', ['a'], 1, 2], ['C:\\o\\b', ['b'], 1, 2]]);
 });
 
 test('paths are shown below the chosen folder, and anything else whole', () => {
@@ -64,15 +75,16 @@ test('sizes and counts read well', () => {
   assert.deepEqual([1, 2].map(n => countItems(n, 'en-US')), ['1 item', '2 items']);
 });
 
-test('a row that stays says why in plain words, and names the other copy when there is one', () => {
-  assert.equal(describeSkip({ source: 'a', reason: 'Hidden', match: null }), 'Hidden or system file. Your computer uses it.');
-  assert.equal(describeSkip({ source: 'a', reason: 'Identical copy', match: 'C:\\o\\a.pdf' }), 'An exact copy is already there: C:\\o\\a.pdf');
-  assert.equal(describeSkip({ source: 'p', reason: 'Project folder, kept whole (package.json)', match: null }),
-    'Project folder (it holds package.json). Kept whole, so what is inside still works.');
-  assert.equal(describeSkip({ source: 'x', reason: "Category 'setup_files' has no destination folder", match: null }),
-    'The Setup Files rule has no folder, so it stays.');
+test('a row that stays says why in plain words', () => {
+  // The rows of "Stay where they are" (5.8), by the engine's sentence when it sends no code
+  const why = reason => stayRows('C:\\in', [{ source: 'C:\\in\\a', reason, match: null }], 0, 'this PC')[0];
+  assert.deepEqual([why('Hidden').label, why('Hidden').why], ['1 hidden or system file', 'Your computer uses it. Moving it could break something.']);
+  assert.equal(why('Identical copy').why, 'The same file is already in the folder it would go to.');
+  assert.deepEqual([why('Project folder, kept whole (package.json)').label, why('Project folder, kept whole (package.json)').why],
+    ['1 project folder', 'Kept whole, so what is inside still works.']);
+  assert.equal(why("Category 'setup_files' has no destination folder").why, 'The Setup Files rule has no folder, so it stays.');
   // A sentence the page does not know yet is shown as the engine wrote it
-  assert.equal(describeSkip({ source: 'x', reason: 'Some new reason', match: null }), 'Some new reason');
+  assert.deepEqual([why('Some new reason').label, why('Some new reason').why], ['1 for another reason', 'Some new reason.']);
 });
 
 // A row of the plan that stays, with the engine's reason.

@@ -1,56 +1,139 @@
-import type { ReactNode } from 'react';
-import type { ActivityEntry, FilterParams, ScanStats, UndoRun } from '../types';
-import SourcePicker from '../components/SourcePicker';
-import ActionBar from '../components/ActionBar';
-import FilterPanel from '../components/FilterPanel';
-import ProgressBar from '../components/ProgressBar';
-import StatsPanel from '../components/StatsPanel';
-import FileTypeGrid from '../components/FileTypeGrid';
+import { useState, type ReactNode } from 'react';
+import { Lock } from 'lucide-react';
+import type { ActivityEntry, CategoryData, UndoRun } from '../types';
+import type { Planner } from '../hooks/usePlan';
+import { baseName, describeError } from '../lib/errors';
+import { optionsLine } from '../lib/filters';
+import type { FolderChoice } from '../lib/folders';
+import { planCounts, planTitle } from '../lib/plan';
+import { keyLabel, keyShortcut } from '../lib/shell';
+import { destinations, itemsLine, nothingLine, summaryState } from '../lib/summary';
 import ActivityLog from '../components/ActivityLog';
+import Notice from '../components/Notice';
+import ChangeFolderMenu from '../components/tidy/ChangeFolderMenu';
+import FolderCard from '../components/tidy/FolderCard';
+import LastRunCard from '../components/tidy/LastRunCard';
+import OptionsPanel from '../components/tidy/OptionsPanel';
+import PlanSummary, { LockLine, LookAgainLink } from '../components/tidy/PlanSummary';
+import Welcome from '../components/tidy/Welcome';
+import WhereFilesGo from '../components/tidy/WhereFilesGo';
 
 interface Props {
   notice: ReactNode;
   status: ReactNode;
-  locked: boolean;  // a request is running
-  ready: boolean;   // the rules have loaded
-  folder: string;
-  recentFolders: string[];
-  onFolderChange: (folder: string) => void;
-  onChooseFolder: () => void;
-  onLook: () => void;
-  onReview: () => void;
-  filterProblem: string | null;
-  undoRun: UndoRun | null;
+  locked: boolean;            // a request is running
+  serviceDown: boolean;       // the file service does not answer
+  planner: Planner;
+  rules: CategoryData[];      // the saved rules, which the plan is made with
+  choices: FolderChoice[];    // Welcome's folders
+  initial: string | null;     // the one chosen at first
+  recent: FolderChoice[];     // the Change folder menu's
+  canDrop: boolean;           // the desktop app takes a folder dropped on the window
+  computer: string;           // "this PC"
+  mac: boolean;
+  undoRun: UndoRun | null;    // the latest run, while it can be undone
   onUndo: () => void;
-  recursive: boolean;
-  onRecursiveChange: (v: boolean) => void;
-  moveUnknown: boolean;
-  onMoveUnknownChange: (v: boolean) => void;
-  dupStrategy: string;
-  onDupStrategyChange: (v: string) => void;
-  filters: FilterParams;
-  onFiltersChange: (f: FilterParams) => void;
-  progress: number;
-  stats: ScanStats | null;
-  extensions: string[];
-  selected: Set<string>;
-  onSelectedChange: (selected: Set<string>) => void;
+  onLook: (folder: string) => void;  // look through this folder now
+  onChooseAnother: () => void;       // the folder picker, then look through what was chosen
+  onClearRecent: () => void;
+  onLookAgain: () => void;
+  onStop: () => void;                // stop looking through, back to what was on screen before
+  onReview: () => void;
+  onEditRules: () => void;
   log: ActivityEntry[];
   onClearLog: () => void;
   onSaveReceipt: () => void;
 }
 
 /**
- * Tidy (section 4.3): the folder, looking through it, the options and the plan. Until the Tidy page
- * of step 4, it holds the controls the app had before, apart from the rules, which have their view.
+ * Tidy (sections 4.6 and 5.1 to 5.7 of the design): Welcome until a folder is chosen, then the
+ * folder card and what its plan says. Choosing a folder makes the plan at once. It reads only, and
+ * nothing moves until the plan dialog's Move.
  */
-export default function TidyView(props: Props) {
-  const { selected, onSelectedChange } = props;
-  const toggle = (ext: string) => {
-    const next = new Set(selected);
-    if (next.has(ext)) next.delete(ext); else next.add(ext);
-    onSelectedChange(next);
-  };
+export default function TidyView(p: Props) {
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const { planner } = p;
+  const folder = planner.folder;
+  const name = baseName(folder);
+  const looking = planner.waiting === 'look';
+  const updating = planner.waiting === 'update';
+  // While a folder is looked through, or nothing can be asked, the folder stays as it is.
+  const cardLocked = p.locked || p.serviceDown || looking;
+  const problem = planner.failure && !p.serviceDown ? describeError(planner.failure.error, { doing: 'look', folder }) : null;
+  const shown = planner.shown;
+  const counts = shown ? planCounts(shown.plan) : null;
+  const ready = planner.plan !== null && !p.locked && !p.serviceDown;
+  // One state at a time decides the summary, the line under it and the rows of where files go.
+  const state = summaryState({
+    serviceDown: p.serviceDown, waiting: planner.waiting, problem: problem !== null,
+    tidied: planner.tidiedWhen !== null, filterProblem: planner.filterProblem !== null, counts,
+  });
+
+  const reviewButton = (
+    <button
+      id="review-plan" type="button" className="btn btn-main" aria-keyshortcuts={keyShortcut('Enter', p.mac)}
+      disabled={!ready || counts === null || counts.move === 0} onClick={p.onReview}
+    >
+      Review the plan
+    </button>
+  );
+  const lookAgain = <LookAgainLink onClick={p.onLookAgain} disabled={p.locked || p.serviceDown} />;
+
+  // The summary card, in the place every state of 5.2 to 5.7 shares, so the page does not jump.
+  // Each state is the same card, so its words stay one live region (see PlanSummary).
+  let summary: ReactNode = null;
+  if (state === 'down') {
+    summary = (
+      <PlanSummary small={name} title="FrostSweep cannot look through folders until the file service is running.">
+        {reviewButton}
+        <LockLine />
+      </PlanSummary>
+    );
+  } else if (state === 'looking') {
+    summary = (
+      <PlanSummary
+        looking title={`Looking through ${name}…`} onStop={p.onStop}
+        text={planner.finishing ? 'Finishing the last look-through…' : undefined}
+      />
+    );
+  } else if (state === 'tidied') {
+    summary = (
+      <PlanSummary title={`${name} was tidied ${planner.tidiedWhen}.`} text="Look through it again to see if anything new needs sorting.">
+        <button id="look-through" type="button" className="btn btn-main" aria-keyshortcuts="F5" disabled={p.locked} onClick={p.onLookAgain}>
+          Look through again
+        </button>
+      </PlanSummary>
+    );
+  } else if (state === 'filters' && planner.filterProblem) {
+    summary = (
+      <PlanSummary small={counts ? itemsLine(folder, counts) : undefined} title={planner.filterProblem}>
+        {reviewButton}
+        <LockLine />
+        {lookAgain}
+      </PlanSummary>
+    );
+  } else if (state === 'nothing' && counts) {
+    summary = (
+      <PlanSummary
+        small={itemsLine(folder, counts)} title={updating ? 'Updating the plan…' : 'Nothing needs to move.'}
+        text={nothingLine(folder, counts)} busy={updating}
+      >
+        <button id="choose-another" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onChooseAnother}>
+          Choose another folder…
+        </button>
+        {lookAgain}
+      </PlanSummary>
+    );
+  } else if (state === 'plan' && counts) {
+    summary = (
+      <PlanSummary small={itemsLine(folder, counts)} title={updating ? 'Updating the plan…' : planTitle(counts)} busy={updating}>
+        {reviewButton}
+        <LockLine />
+        {lookAgain}
+      </PlanSummary>
+    );
+  }
+  // In 'problem', the notice above says why, and a summary of an earlier plan would no longer be true.
 
   return (
     <>
@@ -58,31 +141,60 @@ export default function TidyView(props: Props) {
           but it shows while the keyboard has it, so the focus ring can be seen. Like the other headings,
           the ring fits the word, not the page. */}
       <h1 tabIndex={-1} className="t-title sr-only focus-visible:not-sr-only max-w-fit">Tidy</h1>
-      {props.notice}
-      {/* Everything a request depends on is locked while it runs */}
-      <fieldset disabled={props.locked} className="flex flex-col gap-4 min-w-0">
-        <SourcePicker folder={props.folder} recentFolders={props.recentFolders} onFolderChange={props.onFolderChange}
-          onChoose={props.onChooseFolder} />
-        {/* The log is often below the fold, so the latest line is repeated here */}
-        {props.status}
-        <ActionBar
-          onScan={props.onLook} onReview={props.onReview} problem={props.filterProblem}
-          onUndo={props.onUndo} undoRun={props.undoRun}
-          recursive={props.recursive} onRecursiveChange={props.onRecursiveChange}
-          moveUnknown={props.moveUnknown} onMoveUnknownChange={props.onMoveUnknownChange}
-          dupStrategy={props.dupStrategy} onDupStrategyChange={props.onDupStrategyChange}
-          loading={props.locked || !props.ready}
+      {p.notice}
+      {p.undoRun && <LastRunCard run={p.undoRun} locked={p.locked} onUndo={p.onUndo} />}
+      {/* The log is often below the fold, so the latest line is repeated here */}
+      {p.status}
+      {folder === '' ? (
+        <Welcome
+          choices={p.choices} initial={p.initial} onLook={p.onLook} onChooseAnother={p.onChooseAnother}
+          canDrop={p.canDrop} computer={p.computer} locked={p.locked || p.serviceDown}
         />
-        <FilterPanel filters={props.filters} onChange={props.onFiltersChange} />
-        {props.locked && <ProgressBar value={props.progress} />}
-        {props.stats && <StatsPanel stats={props.stats} />}
-        <FileTypeGrid
-          extensions={props.extensions} selected={selected} onToggle={toggle}
-          onSelectAll={() => onSelectedChange(new Set(props.extensions))}
-          onSelectNone={() => onSelectedChange(new Set())}
-        />
-      </fieldset>
-      <ActivityLog entries={props.log} onClear={props.onClearLog} onExport={props.onSaveReceipt} />
+      ) : (
+        <>
+          <FolderCard
+            folder={folder} isProtected={problem?.kind === 'protected'}
+            optionsLine={optionsLine(planner.options, p.rules)} open={optionsOpen}
+            onToggle={() => setOptionsOpen(!optionsOpen)} locked={cardLocked}
+            menu={(
+              <ChangeFolderMenu
+                recent={p.recent} onChooseAnother={p.onChooseAnother} onChoose={p.onLook} onClear={p.onClearRecent}
+                disabled={cardLocked} shortcut={keyLabel('O', p.mac)} keys={keyShortcut('O', p.mac)}
+              />
+            )}
+          >
+            <OptionsPanel
+              options={planner.options} onChange={planner.setOptions} rules={p.rules} counts={planner.counts}
+              locked={cardLocked}
+            />
+          </FolderCard>
+          {/* A folder that cannot be looked through says why in the summary's place */}
+          {problem && (
+            <Notice tone={problem.tone} title={problem.title} text={problem.text} icon={problem.kind === 'protected' ? Lock : undefined}>
+              {problem.action?.id === 'choose-folder' && (
+                <button id="look-problem" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onChooseAnother}>
+                  {problem.action.label}
+                </button>
+              )}
+              {problem.action?.id === 'try-again' && (
+                <button id="look-problem" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onLookAgain}>
+                  {problem.action.label}
+                </button>
+              )}
+            </Notice>
+          )}
+          {/* The summary's words are read out when it appears, and again when the plan changes. */}
+          {summary}
+          {state === 'looking' && <p className="meta">Looking through never changes anything.</p>}
+          {state === 'plan' && shown && counts && (
+            <WhereFilesGo
+              folder={folder} rows={destinations(shown.plan.items)} counts={counts} updating={updating}
+              onEditRules={p.onEditRules}
+            />
+          )}
+        </>
+      )}
+      <ActivityLog entries={p.log} onClear={p.onClearLog} onExport={p.onSaveReceipt} />
     </>
   );
 }

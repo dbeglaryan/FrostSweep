@@ -9,22 +9,9 @@ export interface FilterParams {
 
 export interface LeftAlone {
   counts: Record<string, number>;
-  items: { path: string; reason: string; kind: 'file' | 'folder'; detail: string }[];
+  // code: why, as a word that never changes (E1). An older file service sends none.
+  items: { path: string; reason: string; kind: 'file' | 'folder'; detail: string; code?: string }[];
   total: number;
-}
-
-export interface ScanResult {
-  left_alone: LeftAlone;
-  extensions: string[];
-  stats: ScanStats;
-}
-
-export interface ScanStats {
-  total_files: number;
-  total_size_bytes: number;
-  total_size_mb: number;
-  breakdown: Record<string, { count: number; size: number; size_mb: number }>;
-  top_5_largest: { name: string; size_mb: number }[];
 }
 
 export interface PlanItem {
@@ -40,6 +27,7 @@ export interface PlanSkip {
   source: string;
   reason: string;
   match: string | null;  // the identical copy, or the name that was taken
+  code?: string;         // why, as a word that never changes (E1). An older file service sends none.
 }
 
 export interface Plan {

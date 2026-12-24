@@ -91,9 +91,18 @@
   --t-panel: 180ms;
 }
 
-/* More contrast: dividers use the control edge, and secondary text uses the main text colour. */
+/* The track of a 2 px line, and the ring of the spinner: the line colour of the theme, which the
+   filled part must stand out from by 3:1 (section 3.2). It is taken on the root, where the themes
+   are, so more contrast below does not change it. */
+:root {
+  --track: var(--line);
+}
+
+/* More contrast: dividers use the control edge, and secondary text uses the main text colour. This
+   is on the body, under the root, so it reaches both themes and leaves the track as it is: on it,
+   the accent would be under 2:1. */
 @media (prefers-contrast: more) {
-  :root, [data-theme=light], [data-theme=dark] {
+  body {
     --line: var(--edge);
     --text-2: var(--text);
   }

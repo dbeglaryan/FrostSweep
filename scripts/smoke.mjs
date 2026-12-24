@@ -1,7 +1,7 @@
 // Launch a packaged FrostSweep twice with a throwaway profile and check that it really works:
 //   node scripts/smoke.mjs [path to the program]
 // It talks to the real window over Chromium's debugging port, so the app needs no test code.
-// It never scans, previews or organizes, so no user file is touched.
+// It never chooses a folder, so nothing is looked through or moved, and no user file is touched.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -96,14 +96,27 @@ async function withApp(check) {
   }
 }
 
+// Ctrl+4 (Cmd+4 on a Mac) opens Rules, as a person would press it. The nav pane's Rules button is
+// the way back if the key did not reach the page.
+const OPEN_RULES = `(() => {
+  const mac = window.electronAPI?.getPlatform() === 'darwin';
+  window.dispatchEvent(new KeyboardEvent('keydown', {
+    key: '4', code: 'Digit4', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true,
+  }));
+  if (!document.querySelector('[data-view="rules"][aria-current]')) {
+    document.querySelector('[data-view="rules"]')?.click();
+  }
+})()`;
+
 async function checkUi(evaluate) {
-  // The category table is filled only from the UI's own request to the backend. It is in the Rules
-  // view, which the window does not open with, so each try opens it from the nav pane as a user does.
-  await until('the UI to show its settings', async () => {
+  // The window opens on Tidy's first question. Nothing here answers it, so no folder is read.
+  await until('the welcome question', async () => /Which folder is messy\?/.test(await evaluate('document.body.innerText')));
+  // The rules come only from the UI's own request to the backend, and the Rules view lists them.
+  await until('the UI to show its rules', async () => {
     const body = await evaluate('document.body.innerText');
     // A failed first try stays in the log after a retry gets through, so success is checked first.
     if (/compressed.files/i.test(body)) return true;
-    await evaluate(`document.querySelector('[data-view="rules"]:not([aria-current])')?.click()`);
+    await evaluate(OPEN_RULES);
     // The notice the page shows when its first request to the file service gets no answer.
     if (body.includes('file service is not running')) {
       throw new Error(body.split('\n').find(l => l.includes('file service is not running')));

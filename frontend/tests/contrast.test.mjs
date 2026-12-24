@@ -1,5 +1,6 @@
 // Checks the colour tokens in src/index.css: every pair of section 3.2 of the design meets its
-// contrast minimum in both themes, and nothing in the app removes the focus ring.
+// contrast minimum in both themes, with and without more contrast, and nothing in the app removes
+// the focus ring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -7,7 +8,8 @@ import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FRONTEND = fileURLToPath(new URL('..', import.meta.url));
-const CSS = readFileSync(join(FRONTEND, 'src', 'index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const read = file => readFileSync(join(FRONTEND, 'src', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const CSS = read('index.css');
 
 const TOKENS = ['bg', 'surface', 'raised', 'line', 'edge', 'text', 'text-2', 'accent', 'accent-hover', 'accent-soft',
   'ok', 'ok-soft', 'warn', 'warn-soft', 'danger', 'danger-hover', 'danger-soft', 'on-fill', 'focus', 'mark'];
@@ -48,7 +50,7 @@ const PAIRS = [
   ['Focus ring on window', 'focus', 'bg', 3],
   ['Focus ring on card', 'focus', 'surface', 3],
   ['Focus ring on selected nav item', 'focus', 'accent-soft', 3],
-  ['Filled line on its track', 'accent', 'line', 3],
+  ['Filled line on its track', 'accent', 'track', 3],
   ['Filled line on card', 'accent', 'surface', 3],
   ['Switch and radio on, on card', 'accent', 'surface', 3],
   ['Notice bar, needs-you', 'warn', 'warn-soft', 3],
@@ -57,20 +59,55 @@ const PAIRS = [
   ['Mark bars on mark tile', '#FFFFFF', 'mark', 3],
 ];
 
-/** The custom properties set by the rule whose selector is exactly `selector`, with its position. */
+/** The custom properties set in the declarations `text`. */
+function props(text) {
+  return Object.fromEntries([...text.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map(d => [d[1], d[2].trim()]));
+}
+
+/** Every rule whose selector is exactly `selector`: its custom properties and its position. */
+function rules(selector) {
+  return [...CSS.matchAll(/([^{};]+)\{([^{}]*)\}/g)]
+    .filter(m => m[1].trim() === selector)
+    .map(m => ({ props: props(m[2]), at: m.index }));
+}
+
 function rule(selector) {
-  for (const m of CSS.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
-    if (m[1].trim() !== selector) continue;
-    const props = Object.fromEntries([...m[2].matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map(d => [d[1], d[2].trim()]));
-    return { props, at: m.index };
-  }
-  assert.fail(`index.css has no rule for ${selector}`);
+  const [first] = rules(selector);
+  assert.ok(first, `index.css has no rule for ${selector}`);
+  return first;
+}
+
+/** The tokens with each var(--x) replaced by the value of x in the same tokens. */
+function resolved(tokens) {
+  const value = (name, seen) => {
+    const ref = /^var\(--([\w-]+)\)$/.exec(tokens[name] ?? '');
+    if (!ref) return tokens[name];
+    assert.ok(!seen.includes(ref[1]), `--${name} refers back to itself`);
+    return value(ref[1], [...seen, ref[1]]);
+  };
+  return Object.fromEntries(Object.keys(tokens).map(name => [name, value(name, [name])]));
 }
 
 const light = rule(':root, [data-theme=light]');
 const dark = rule('[data-theme=dark]');
+// The tokens set on the root beside the themes, such as the track of a line. The themes are on the
+// root too, so there these take the values of the theme.
+const BESIDE = Object.assign({}, ...rules(':root').map(r => r.props));
+// More contrast is set on an element under the root: what it sets takes the values of the theme,
+// and a token it leaves out keeps the value it had on the root.
+const MORE = /@media \(prefers-contrast: more\)\s*\{\s*([^{}]+?)\s*\{([^{}]*)\}\s*\}/.exec(CSS);
+assert.ok(MORE, 'index.css has a prefers-contrast: more block with one rule');
+const more = tokens => resolved({ ...tokens, ...props(MORE[2]) });
+
 // The dark rule sits on the same element as :root, so a token it leaves out keeps its light value.
-const THEMES = { light: light.props, dark: { ...light.props, ...dark.props } };
+const LIGHT = resolved({ ...light.props, ...BESIDE });
+const DARK = resolved({ ...light.props, ...dark.props, ...BESIDE });
+const THEMES = {
+  light: LIGHT,
+  dark: DARK,
+  'light, more contrast': more(LIGHT),
+  'dark, more contrast': more(DARK),
+};
 
 function luminance(hex) {
   const n = parseInt(hex.slice(1), 16);
@@ -97,9 +134,9 @@ test('the list holds all 41 pairs of the design', () => {
   assert.equal(new Set(PAIRS.map(p => p[0])).size, 41);
 });
 
-for (const theme of ['light', 'dark']) {
+for (const theme of Object.keys(THEMES)) {
   test(`every token is set in the ${theme} theme`, () => {
-    for (const name of TOKENS) colour(theme, name);
+    for (const name of [...TOKENS, 'track']) colour(theme, name);
     assert.ok(THEMES[theme].scrim, `${theme} --scrim`);
   });
 
@@ -128,11 +165,24 @@ test('Tailwind gets every colour token through @theme inline, and dark: follows 
 });
 
 test('more contrast uses the control edge for dividers and the main text for secondary text', () => {
-  const more = CSS.match(/@media \(prefers-contrast: more\)\s*\{([\s\S]*?\})\s*\}/);
-  assert.ok(more, 'a prefers-contrast: more block');
-  assert.match(more[1], /--line:\s*var\(--edge\);/);
-  assert.match(more[1], /--text-2:\s*var\(--text\);/);
-  assert.match(more[1], /\[data-theme=dark\]/, 'it must also reach the dark theme');
+  // data-theme is set on the root, so a rule on the body reaches both themes.
+  assert.equal(MORE[1], 'body');
+  for (const theme of ['light', 'dark']) {
+    const high = THEMES[`${theme}, more contrast`];
+    assert.equal(high.line, THEMES[theme].edge, `${theme} --line`);
+    assert.equal(high['text-2'], THEMES[theme].text, `${theme} --text-2`);
+  }
+});
+
+// On the control edge, the accent of a filled line would be under 2:1 with more contrast.
+test('the track of a line and the ring of the spinner keep the line colour of the theme', () => {
+  for (const theme of ['light', 'dark']) {
+    assert.equal(THEMES[theme].track, THEMES[theme].line, `${theme} --track`);
+    assert.equal(THEMES[`${theme}, more contrast`].track, THEMES[theme].line, `${theme} --track, more contrast`);
+  }
+  const app = read('App.css');
+  assert.match(app, /\.line \{[^}]*background: var\(--track\);/);
+  assert.match(app, /\.spin, \.spin-wait \{[^}]*border: 2px solid var\(--track\);/);
 });
 
 test('reduced motion turns off transitions and animations', () => {

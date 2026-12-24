@@ -1,6 +1,7 @@
-import type { FilterParams } from '../types';
+import type { CategoryData, FilterParams } from '../types';
 // The .ts ending lets the unit tests load this module in Node.
-import { formatDay, formatNumber, joinAnd, sentence } from './format.ts';
+import { formatCount, formatDay, formatNumber, joinAnd, sentence } from './format.ts';
+import { categoryLabel } from './plan.ts';
 
 /** ".PDF, jpg .tmp" -> [".pdf", ".jpg", ".tmp"] */
 export function parseExtensions(text: string): string[] {
@@ -8,22 +9,92 @@ export function parseExtensions(text: string): string[] {
   return [...new Set(parts.map(p => (p.startsWith('.') ? p : `.${p}`)))];
 }
 
-/** Join the typed filters with the file type buttons. `problem` says why no plan can be made. */
-export function effectiveFilters(
-  typed: FilterParams, extensions: string[], selected: Set<string>,
+export const NO_TYPES = 'No file types are chosen, so nothing would move.';
+export const NONE_OF_ONLY = 'None of the chosen file types is in "Only these file types", so nothing would move.';
+
+/**
+ * The typed filters joined with "File types to sort" (section 5.4 of the design). A rule that is
+ * not ticked keeps its files where they are: its file types are added to "Never these file types".
+ * Each type goes to the first rule that lists it, as the engine sorts, so a rule that is not ticked
+ * only gives up the types no earlier rule takes. `problem` says why no plan can be made.
+ */
+export function ruleFilters(
+  typed: FilterParams, rules: CategoryData[], leftOut: ReadonlySet<string>,
 ): { filters: FilterParams; problem: string | null } {
-  const filters = { ...typed };
-  let problem: string | null = null;
-  if (extensions.length > 0 && selected.size === 0) {
-    problem = 'No file types are chosen, so nothing would move.';
-  } else if (selected.size > 0 && selected.size < extensions.length) {
-    const allowed = typed.ext_whitelist;
-    filters.ext_whitelist = extensions.filter(e => selected.has(e) && (!allowed || allowed.includes(e)));
-    if (filters.ext_whitelist.length === 0) {
-      problem = 'None of the chosen file types is in "Only these file types", so nothing would move.';
+  if (rules.length > 0 && rules.every(r => leftOut.has(r.name))) return { filters: { ...typed }, problem: NO_TYPES };
+  const owner = new Map<string, string>();
+  for (const rule of rules) {
+    for (const ext of rule.extensions) {
+      const type = ext.toLowerCase();
+      if (!owner.has(type)) owner.set(type, rule.name);
     }
   }
+  const never = new Set(typed.ext_blacklist ?? []);
+  for (const [type, rule] of owner) if (leftOut.has(rule)) never.add(type);
+  const filters: FilterParams = { ...typed };
+  if (never.size > 0) filters.ext_blacklist = [...never];
+  const only = typed.ext_whitelist;
+  const problem = only && only.length > 0 && only.every(t => never.has(t)) ? NONE_OF_ONLY : null;
   return { filters, problem };
+}
+
+/** How many of the typed filters are set: the dates, the sizes and the two lists of file types. */
+export function filterCount(f: FilterParams): number {
+  return [f.after_date, f.before_date, f.min_size_mb, f.max_size_mb].filter(v => v != null && v !== '').length
+    + (f.ext_whitelist != null ? 1 : 0) + (f.ext_blacklist?.length ? 1 : 0);
+}
+
+/**
+ * The choices behind the Options line, as the page keeps them. What happens to a file whose name
+ * is taken is not one of them (section 5.15): makePlan always asks for the same.
+ */
+export interface TidyOptions {
+  recursive: boolean;
+  filters: FilterParams;     // as typed
+  leftOut: string[];         // the rules that are not ticked in "File types to sort"
+  moveUnknown: boolean;      // the person chose to move files that fit no rule to Other (E9)
+}
+
+// Files that fit no rule stay where they are unless the person says otherwise (E9, the owner's
+// decision), also in a run on one folder. Subfolders are in by default (section 5.4).
+export const DEFAULT_OPTIONS: TidyOptions = { recursive: true, filters: {}, leftOut: [], moveUnknown: false };
+
+/** The rule that files that fit no rule go with, when the person chooses to move them (E9). */
+export const OTHER_RULE = 'other_files';
+
+/**
+ * Whether files that fit no rule move, as the plan is asked for (E9). Only when the person chose
+ * it, never because of another option such as a run on one folder. They go with the Other Files
+ * rule, so they stay when that rule is not ticked.
+ */
+export function moveUnknownFor(o: TidyOptions, ticked: readonly string[]): boolean {
+  return o.moveUnknown && ticked.includes(OTHER_RULE);
+}
+
+/**
+ * The summary on the Options line: "with subfolders, all file types, no filters", or
+ * "without subfolders, 4 of 7 file types, 2 filters". A choice that is not the default is named too.
+ */
+export function optionsLine(o: TidyOptions, rules: CategoryData[], locale?: string): string {
+  const ticked = rules.filter(r => !o.leftOut.includes(r.name)).length;
+  const n = filterCount(o.filters);
+  const parts = [
+    o.recursive ? 'with subfolders' : 'without subfolders',
+    ticked === rules.length ? 'all file types' : `${formatCount(ticked, locale)} of ${formatCount(rules.length, locale)} file types`,
+    n === 0 ? 'no filters' : n === 1 ? '1 filter' : `${formatCount(n, locale)} filters`,
+  ];
+  if (o.moveUnknown) parts.push('files that fit no rule move to Other');
+  return parts.join(', ');
+}
+
+/**
+ * The rules that are not ticked, as a sentence for the plan: "Files of the Image and Setup Files
+ * rules stay where they are." Empty when every rule is ticked.
+ */
+export function leftOutLine(leftOut: string[], rules: CategoryData[]): string {
+  const names = rules.filter(r => leftOut.includes(r.name)).map(r => categoryLabel(r.name));
+  if (names.length === 0) return '';
+  return `Files of the ${joinAnd(names)} ${names.length === 1 ? 'rule stay' : 'rules stay'} where they are.`;
 }
 
 const typeList = (types: string[], joiner: 'and' | 'or') =>
