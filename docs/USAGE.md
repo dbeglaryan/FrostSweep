@@ -49,7 +49,9 @@ your `AppData` folder, `~/Library` on a Mac or `/usr`. It also refuses a drive o
 Windows or your home folder, such as `C:\`, `C:\Users` or `/`. Your home folder itself, Downloads
 and other drives are fine. The system drive is known only by its letter: a network path to it, such
 as `\\localhost\C$`, is accepted, though the Windows and Program Files folders inside it are still
-left alone.
+left alone. On Windows, a folder whose name ends in a dot or a space, or that Windows reads as a
+device such as `NUL` or `CON`, is refused: Windows would open another folder in its place. Rename it
+first.
 
 ## 2) Look through
 Click **Look through**. FrostSweep shows the number of files, their size and the file types it
@@ -68,9 +70,19 @@ Documents, or `Downloads/3D Models` for a new rule named 3D Models. Older versio
 default for a blank folder, so after an upgrade, use **Review the plan** to see where those files go
 now.
 A path that is not full, or that lies in a system, program or app data folder, is refused when you
-save. If an older settings file has one, **Review the plan** stops, names the rule to fix and moves
-nothing. A rule name cannot hold `/`, `\` or `:`, or be only dots, because the default folder is
-named after it. If an older version saved such a name, saving names it: delete that rule.
+save. So is one that Windows reads as another name, such as `D:\Sorted\docs.`, which Windows opens
+as `D:\Sorted\docs`. Saving checks a rule's folder as it is written and never opens a link in it,
+so a folder that reaches a system folder through a link is refused by **Review the plan** instead.
+If an older settings file has a folder like these, **Review the plan** stops, names the rule to fix
+and moves nothing. A rule name cannot hold `/`, `\` or `:`, or be only dots, because the default
+folder is named after it. If an older version saved such a name, saving names it: delete that rule.
+
+A rule's folder inside the folder you tidy must not go through a link or junction in that folder.
+An archive can leave a link named like a rule's folder, such as `Downloads/PDF`, that leads
+anywhere, even to another computer. Then **Review the plan** and **Move** stop, name the rule and
+the link, and move nothing, also when the link appeared while the plan waited on screen. Remove the
+link, or set the rule's folder to the folder it leads to. A link outside the folder you tidy, such
+as one you made to another drive, is fine.
 
 In a run on one folder, files that fit no rule go to **Other Files**, into a folder named after
 their type, or `UNKNOWN` when they have none. Text after the last dot counts as a type only if it
@@ -91,8 +103,11 @@ moves nothing. When nothing would move, the window says "Nothing needs to move."
 
 The move does exactly what the plan says. It never picks another name or folder. A file that
 changed, was removed, or whose new name was taken after the plan was made stays where it is, and
-the Activity log names it. The last line says what happened, for example
-`Moved 40 files. 3 stayed where they were. 1 could not move.` A notice at the top then says why and
+the Activity log names it. So does a file when the folder it is in, or one above it inside the
+folder you tidy, became a link or junction after FrostSweep looked through it, or when its
+destination folder did while files were moving. If the folder you tidy was itself replaced, every
+file stays. FrostSweep does not look through such a link. The last line says what happened,
+for example `Moved 40 files. 3 stayed where they were. 1 could not move.` A notice at the top then says why and
 what to do, for example "1 file stayed where it was. report.pdf is open in another program. Close
 it, then tidy Downloads again." A plan is carried out once. Changing the rules, or reviewing a new
 plan, makes the old one out of date: FrostSweep then says "This plan is out of date." with
@@ -120,7 +135,13 @@ happens with **Include subfolders** when a rule's folder is inside the chosen fo
 - **Apps and bundles.** `node_modules`, `.git`, macOS apps, libraries and documents that are really
   folders (`.app`, `.photoslibrary`, `.logicx`, `.pages` and others), and a subfolder that holds a
   program with its `.dll` files beside the `.exe`.
-- **Links.** Symbolic links and junctions are neither followed nor moved.
+- **Links.** Symbolic links and junctions are neither followed nor moved. FrostSweep does not even
+  look at where a link leads: on Windows, that alone can contact the computer the link names. A
+  folder that is replaced by a link while FrostSweep looks through it is left alone as a link too.
+- **Names Windows cannot use** (Windows only). A name that ends in a dot or a space, holds a
+  character such as `?`, `:` or `*`, or that Windows reads as a device, such as `NUL`, `CON`,
+  `aux.pdf` or `COM1.txt`. Windows would open another file in its place: `invoice.pdf.` opens
+  `invoice.pdf`. On macOS and Linux these are ordinary names.
 - **Hidden items.** Names that start with a dot, and anything marked hidden. Files marked as system
   files too.
 - **Unfinished downloads.** `.crdownload`, `.part`, `.partial`, `.download`, `.tmp` and similar,
@@ -153,6 +174,20 @@ These rules do not cover everything:
 - App data in `~/snap` on Linux is not protected.
 - A saved web page and its `_files` folder, a photo and its RAW copy, or a video and its subtitles
   can end up in different folders.
+- Only links inside the folder you tidy are refused as a way to a rule's folder, because one outside
+  it may be your own. So when you tidy, say, the Desktop with the default folders, a link that an
+  archive left at `Downloads/PDF` is followed.
+- The link check compares paths as they are written. When the folder you tidy and a rule's folder
+  reach one folder by different paths, such as a mapped drive and its network path, or a home
+  folder reached through a link, the check does not see that the rule's folder is inside.
+- A folder that becomes a link in the very moment between FrostSweep's last check and a move is
+  followed. The filters, the figures **Look through** shows and **Look for copies** look at each
+  file by its path, so they look through a folder that became a link after FrostSweep looked
+  through it. **Review the plan** and **Move** still leave such a file where it is.
+- On Windows, Undo cannot put back a file that an older version moved under a name that this
+  version leaves alone, such as `aux.pdf` or `COM1.txt` (ordinary names on Windows 11, devices on
+  Windows 10), or a file from a folder whose name ends in a space. Undo names the file, leaves it
+  where it is and keeps offering that run. Move such a file back by hand.
 
 ## 5) Undo
 **Undo** puts back the files of the latest run. The button shows how many, for example **Undo 12 files**,
@@ -174,7 +209,9 @@ CSV file. It offers a name such as `FrostSweep receipt 2026-12-24 14-02.csv`.
 ## Duplicates
 Open **Duplicates** (Ctrl+3) and click **Look for copies** to list exact copies (files with the same
 content) and files with the same name. It looks in the folder chosen in Tidy. When none is chosen
-yet, **Choose folder…** in Duplicates chooses one. It only reports. It does not delete anything.
+yet, **Choose folder…** in Duplicates chooses one. On Windows and macOS, names that differ only in
+capital letters are the same name, as they are to the system, and on macOS so are the two ways an
+accented letter can be stored. It only reports. It does not delete anything.
 
 ## When something goes wrong
 A notice at the top of the page says what happened and what to do, with at most one button, such

@@ -31,11 +31,12 @@ Thank you for your interest in contributing!
 - **New UI component**: Create in `frontend/src/components/`. Wire into `App.tsx`.
 - **New file type category**: Update `DEFAULT_CONFIG` in `backend/core/config.py`.
 - **What must not be moved**: The rules live in `backend/core/safety.py`, and `scanner.scan_folder` is the one walk that applies them. Scan, the plan and the duplicate search all use that walk, so change a rule there, never in one endpoint. Every skip gets a reason that the app reports. Add a test in `backend/tests/test_leave_alone.py`.
+- **Links and odd names**: Never follow a link, not even to look. Read an entry with `entry.stat(follow_symlinks=False)` or `os.lstat`, and a path the scan returned with `safety.file_stat`. On Windows, check a path with `safety.reserved_part` before any `abspath`, `realpath`, `stat` or `open` of it, because each of them already acts on the name Windows makes of an odd one: to them `invoice.pdf.` is `invoice.pdf`. A destination is checked with `config.link_problem` before anything resolves it. A folder on the way to a file can become a link after the scan, so a step that looks at the file later checks its way first, as the plan and the run do: the folder being sorted against the `folder_id` the scan recorded, and each folder below it with `safety.link_below`. Add a test in `backend/tests/test_names_and_links.py`.
 - **Where a file goes**: `organizer.build_plan` decides every move, name and skip, and moves nothing. `execute_plan` carries out a plan exactly and never picks another name or folder, because the user approved that plan. A file that no longer fits it stays where it is and is reported. Add a test in `backend/tests/test_plan.py`.
 
 ## Tests and your own files
 
-Tests create invented files under pytest's `tmp_path` and nowhere else. Never point a test at a real home, Downloads or system folder. A test about real system folders may call the check only, and must not list or move anything. `backend/tests/conftest.py` gives every test run a throwaway home folder, so a default destination such as `~/Downloads/PDF` never reaches yours.
+Tests create invented files under pytest's `tmp_path` and nowhere else. Never point a test at a real home, Downloads or system folder. A test about real system folders may call the check only, and must not list or move anything. `backend/tests/conftest.py` gives every test run a throwaway home folder, so a default destination such as `~/Downloads/PDF` never reaches yours. On Windows, a test makes and removes a name that Windows reads as another name, such as `invoice.pdf.`, only through the `\\?\` prefix: a normal path to it reaches `invoice.pdf`, so a normal delete would remove that file instead.
 
 ## Reporting Bugs
 
