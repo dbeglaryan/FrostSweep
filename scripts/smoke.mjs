@@ -115,7 +115,7 @@ async function checkUi(evaluate) {
   await until('the UI to show its rules', async () => {
     const body = await evaluate('document.body.innerText');
     // A failed first try stays in the log after a retry gets through, so success is checked first.
-    if (/compressed.files/i.test(body)) return true;
+    if (/\bInstallers\b/.test(body)) return true;  // a rule of a new install
     await evaluate(OPEN_RULES);
     // The notice the page shows when its first request to the file service gets no answer.
     if (body.includes('file service is not running')) {
