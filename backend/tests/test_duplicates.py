@@ -16,6 +16,7 @@ from core import duplicates
 from core.duplicates import file_hash, detect_duplicates
 
 PART = duplicates.PART_SIZE
+SMALL = duplicates.SMALL_FILE  # up to this size, a file is read in full at once, without parts
 
 
 def test_hash_consistency(tmp_path):
@@ -85,6 +86,13 @@ def _one_byte_changed(data, at):
     return data[:at] + bytes([data[at] ^ 1]) + data[at + 1:]
 
 
+def _link_or_skip(target, link):
+    try:
+        os.link(target, link)
+    except OSError as e:
+        pytest.skip(f"this file system makes no hard links: {e}")
+
+
 class _Reads:
     """Every file the duplicate finder opens, and how many bytes it reads of each, however it
     reads them: through os.read, or through a file object as file_hash does."""
@@ -150,7 +158,7 @@ def test_the_same_size_with_other_content_is_no_copy(tmp_path):
 
 
 def test_an_equal_start_with_another_end_or_middle_is_no_copy(tmp_path, monkeypatch):
-    size = 3 * PART + 7  # more than both parts together, so it has a middle that they leave out
+    size = SMALL + 3 * PART + 7  # read through its parts, which leave out its middle
     data = random.Random(1).randbytes(size)
     a, end, middle = _write(tmp_path, a=data, end=_one_byte_changed(data, size - 1),
                             middle=_one_byte_changed(data, size // 2))
@@ -176,16 +184,33 @@ def test_files_of_one_size_that_differ_at_the_start_are_not_read_in_full(tmp_pat
     assert sum(reads.bytes.values()) < size * len(differ + copies) / 2
 
 
+def test_a_copy_is_read_little_more_than_once(tmp_path, monkeypatch):
+    # Above SMALL_FILE, a copy is read in full after its parts, which must add little to that.
+    files = []
+    for size in (SMALL, SMALL + 1, 4 * SMALL):
+        data = random.Random(size).randbytes(size)
+        files += _write(tmp_path / str(size), a=data, b=data)
+    reads = _Reads(monkeypatch)
+    result = detect_duplicates(files)
+    assert sorted(result['content_duplicates'].values()) == sorted(
+        files[i:i + 2] for i in range(0, len(files), 2))
+    assert [p for p in files if reads.bytes[p] > 1.1 * os.path.getsize(p)] == []
+
+
 def test_groups_are_those_of_hashing_every_file_in_full(tmp_path):
     rng = random.Random(6)
-    sizes = [0, 1, 2, 100, PART - 1, PART, PART + 1, 2 * PART, 2 * PART + 1, 3 * PART + 5]
+    # Sizes read in full at once and sizes read through their parts first, around each edge.
+    sizes = [0, 1, 2, 100, PART - 1, PART, PART + 1, 2 * PART, 2 * PART + 1, SMALL - 1, SMALL,
+             SMALL + 1, SMALL + 2 * PART, SMALL + 3 * PART + 5]
     originals = {size: [rng.randbytes(size) for _ in range(2)] for size in sizes}
     files = []
     for i in range(150):
         size = rng.choice(sizes)
         data = rng.choice(originals[size])
         if size and rng.random() < 0.5:
-            data = _one_byte_changed(data, rng.choice([0, size // 2, size - 1]))
+            # At the start, in the middle or at the end, and just inside or outside the parts.
+            at = rng.choice([0, PART - 1, PART, size // 2, size - PART - 1, size - PART, size - 1])
+            data = _one_byte_changed(data, min(max(at, 0), size - 1))
         files += _write(tmp_path / str(i % 7), **{f"f{i}": data})
     by_md5 = {}
     for path in files:
@@ -205,13 +230,12 @@ def test_groups_are_those_of_hashing_every_file_in_full(tmp_path):
     assert result['summary']['files_checked'] == len(files)
 
 
-def test_a_hard_link_is_one_file(tmp_path):
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_a_hard_link_is_one_file(tmp_path, monkeypatch, platform):
     a, copy = _write(tmp_path, a=b"data", copy=b"data")
     link = str(tmp_path / "link.bin")
-    try:
-        os.link(a, link)
-    except OSError as e:
-        pytest.skip(f"this file system makes no hard links: {e}")
+    _link_or_skip(a, link)
+    monkeypatch.setattr(duplicates, 'sys', SimpleNamespace(platform=platform))  # its rule
     result = detect_duplicates([a, link, copy])
     assert list(result['content_duplicates'].values()) == [[a, copy]]
     assert set(result['files']) == {a, copy}
@@ -220,7 +244,17 @@ def test_a_hard_link_is_one_file(tmp_path):
     assert result['summary']['wasted_bytes'] == 4  # removing the link would free nothing
 
 
-def test_a_reused_file_number_does_not_hide_a_copy(tmp_path, monkeypatch):
+@pytest.mark.parametrize('platform, ctime, one_file', [
+    ('linux', 'its own', False),  # a copy gets its own ctime
+    ('win32', 'its own', False),
+    # Windows gives the creation time as the ctime, and robocopy keeps it, but a copy has one
+    # name, and two names of one file make st_nlink 2.
+    ('win32', 'the same', False),
+    # Elsewhere no copy keeps the ctime: this is one file at two paths, as a bind mount shows it.
+    ('linux', 'the same', True),
+])
+def test_a_reused_file_number_does_not_hide_a_copy(tmp_path, monkeypatch, platform, ctime,
+                                                    one_file):
     a, = _write(tmp_path, a=b"data")
     time.sleep(0.1)  # so that the copy's ctime differs from the original's on every system
     b = str(tmp_path / "b.bin")
@@ -230,19 +264,85 @@ def test_a_reused_file_number_does_not_hide_a_copy(tmp_path, monkeypatch):
     real = duplicates.file_stat
 
     def one_number(path, **kwargs):
-        """file_stat as on a file system that gives both files one number."""
+        """file_stat as on a file system that gives both files one number, and, for 'the same',
+        that gives the copy the original's ctime, as a copy by robocopy has on Windows."""
         found = real(path, **kwargs)
         if found is None:
             return None
         fields = {k: getattr(found, k) for k in dir(found) if k.startswith('st_')}
-        return SimpleNamespace(**{**fields, 'st_ino': 7})
+        fields['st_ino'] = 7
+        if ctime == 'the same':
+            fields['st_ctime_ns'] = st.st_ctime_ns
+        return SimpleNamespace(**fields)
 
     monkeypatch.setattr(duplicates, 'file_stat', one_number)
+    monkeypatch.setattr(duplicates, 'sys', SimpleNamespace(platform=platform))
     looks = [one_number(p) for p in (a, b)]
     assert len({(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns) for s in looks}) == 1
-    assert looks[0].st_ctime_ns != looks[1].st_ctime_ns  # only this tells them apart
+    assert [s.st_nlink for s in looks] == [1, 1]
+    if ctime == 'its own':
+        assert looks[0].st_ctime_ns != looks[1].st_ctime_ns  # only this tells them apart
     result = detect_duplicates([a, b])
-    assert list(result['content_duplicates'].values()) == [[a, b]]
+    assert list(result['content_duplicates'].values()) == ([] if one_file else [[a, b]])
+    assert result['summary']['linked_files'] == (1 if one_file else 0)
+    assert result['summary']['files_checked'] == (1 if one_file else 2)
+
+
+@pytest.mark.parametrize('size, at_open, change', [
+    (5000, 1, 'moved away'),
+    (5000, 1, 'replaced by a new version'),
+    (SMALL + 5000, 1, 'moved away'),  # before its parts are read
+    (SMALL + 5000, 2, 'moved away'),  # between its parts and its full read
+    (SMALL + 5000, 2, 'replaced by a new version'),
+])
+def test_another_path_to_a_file_is_compared_when_the_first_cannot_be(
+        tmp_path, monkeypatch, size, at_open, change):
+    data = random.Random(size).randbytes(size)
+    a, copy = _write(tmp_path / "files", a=data, copy=data)
+    link = str(tmp_path / "files" / "link.bin")
+    _link_or_skip(a, link)
+    newer, = _write(tmp_path / "elsewhere", newer=random.Random(size + 1).randbytes(size))
+    st = os.stat(a)
+    os.utime(newer, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))  # saved a second later
+    opened = Counter()
+    real_open = os.open
+
+    def os_open(path, *args, **kwargs):
+        opened[path] += 1
+        if path == a and opened[a] == at_open:  # after every look, before this read
+            if change == 'moved away':
+                os.replace(a, str(tmp_path / "elsewhere" / "a.bin"))
+            else:
+                os.replace(newer, a)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(duplicates.os, 'open', os_open)
+    result = detect_duplicates([a, link, copy])
+    # The link still is the file that was looked at, and a copy of the other.
+    assert list(result['content_duplicates'].values()) == [[link, copy]]
+    assert result['unreadable'] == [a]
+    assert set(result['files']) == {link, copy}
+    assert result['summary']['files_checked'] == 2
+    assert result['summary']['linked_files'] == 0  # the link was used, so it is not counted
+    assert result['summary']['wasted_bytes'] == size
+
+
+def test_every_path_to_a_file_that_cannot_be_read_is_reported(tmp_path, monkeypatch):
+    a, copy = _write(tmp_path, a=b"data", copy=b"data")
+    link = str(tmp_path / "link.bin")
+    _link_or_skip(a, link)
+    real_open = os.open
+
+    def os_open(path, *args, **kwargs):
+        if path in (a, link):
+            raise PermissionError(13, "in use by another program", path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(duplicates.os, 'open', os_open)
+    result = detect_duplicates([a, link, copy])
+    assert result['content_duplicates'] == {}
+    assert result['unreadable'] == [a, link]
+    assert result['summary']['files_checked'] == 1
     assert result['summary']['linked_files'] == 0
 
 
@@ -278,7 +378,7 @@ def test_what_cannot_be_looked_at_or_read_is_reported(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('when', ['before its full read', 'while it is read'])
 def test_a_file_that_changes_is_not_compared(tmp_path, monkeypatch, when):
-    size = 3 * PART
+    size = SMALL + 3 * PART  # read through its parts first
     data = random.Random(3).randbytes(size)
     other = _one_byte_changed(data, size // 2)  # the same parts as data
     # Before its full read, b becomes a copy of a. While it is read, it stops being one.
@@ -315,28 +415,37 @@ def test_a_file_that_changes_is_not_compared(tmp_path, monkeypatch, when):
 
 
 def test_empty_files_are_counted_and_never_grouped(tmp_path, monkeypatch):
-    files = _write(tmp_path, a=b"", b=b"", c=b"")
+    files = _write(tmp_path, a=b"", b=b"", c=b"") + _write(tmp_path / "sub", a=b"")
     reads = _Reads(monkeypatch)
     result = detect_duplicates(files)
     assert result['content_duplicates'] == {} and reads.opened == []
-    assert result['summary']['empty_files'] == 3
-    assert result['summary']['files_checked'] == 3
+    assert result['summary']['empty_files'] == 4
+    assert result['summary']['files_checked'] == 4
+    # No set of copies, but a set of names can hold empty files.
+    assert result['name_duplicates'] == {'a.bin': [files[0], files[3]]}
+    assert result['files'] == {
+        p: {'size': 0, 'modified': os.stat(p).st_mtime} for p in (files[0], files[3])}
 
 
 def test_copies_come_with_the_most_space_first(tmp_path):
     small = _write(tmp_path / "s", a=b"x" * 10, b=b"x" * 10, c=b"x" * 10)
     middle = _write(tmp_path / "m", d=b"y" * 100, e=b"y" * 100, f=b"y" * 100, g=b"y" * 100)
     big = _write(tmp_path / "b", h=b"z" * 1000, i=b"z" * 1000)
+    # 40 bytes of extra copies, before the 30 of two, though they are smaller files, with fewer
+    # bytes in all. So neither the size of a file nor that of a set decides.
+    many = _write(tmp_path / "p", **{f"p{i}": b"p" * 10 for i in range(5)})
+    two = _write(tmp_path / "q", q0=b"q" * 30, q1=b"q" * 30)
     named = _write(tmp_path / "n", a=b"other")  # the name of s/a.bin, other content
-    result = detect_duplicates(small + middle + big + named)
+    result = detect_duplicates(small + two + many + middle + big + named)
     assert list(result['content_duplicates'].items()) == [
-        (_md5(b"z" * 1000), big), (_md5(b"y" * 100), middle), (_md5(b"x" * 10), small)]
-    assert result['summary']['wasted_bytes'] == 1000 + 300 + 20
+        (_md5(b"z" * 1000), big), (_md5(b"y" * 100), middle), (_md5(b"p" * 10), many),
+        (_md5(b"q" * 30), two), (_md5(b"x" * 10), small)]
+    assert result['summary']['wasted_bytes'] == 1000 + 300 + 40 + 30 + 20
     assert result['name_duplicates'] == {'a.bin': [small[0], named[0]]}
     # Every path in a group, and only those, with its size and modified time.
     assert result['files'] == {
         p: {'size': os.path.getsize(p), 'modified': os.stat(p).st_mtime}
-        for p in small + middle + big + named}
+        for p in small + two + many + middle + big + named}
 
 
 def test_the_api_gives_sizes_and_what_could_not_be_compared(tmp_path, monkeypatch):
@@ -366,3 +475,15 @@ def test_the_api_gives_sizes_and_what_could_not_be_compared(tmp_path, monkeypatc
         'linked_files': 0}
     assert body['name_duplicates'] == {}
     assert body['left_alone']['counts'] == {'hidden': 1}
+
+
+def test_the_api_lists_the_copies_with_the_most_space_first(tmp_path):
+    src = tmp_path / "src"
+    # Extra copies of 200, 40 and 30 bytes. By the size of a file, the bytes of a set or the
+    # number of copies, or as listed by name, the order would be another.
+    _write(src, a1=b"q" * 30, a2=b"q" * 30, **{f"b{i}": b"p" * 10 for i in range(5)},
+           c1=b"r" * 100, c2=b"r" * 100, c3=b"r" * 100)
+    r = TestClient(app_module.app).post('/api/duplicates', json={'folder': str(src)})
+    assert r.status_code == 200, r.text
+    assert list(r.json()['content_duplicates']) == [
+        _md5(b"r" * 100), _md5(b"p" * 10), _md5(b"q" * 30)]

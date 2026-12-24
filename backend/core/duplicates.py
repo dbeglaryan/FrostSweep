@@ -2,8 +2,8 @@
 
 Copies are found in steps, so that a folder of large videos is not read end to end. Files of
 different sizes cannot be copies, so only files that share a size with another file are read.
-Of those, a small part of each is read first, and a file is read in full only when its parts
-match another file's. The md5 of all of a file decides.
+A small one is read in full at once. Of a bigger one, only the start and the end are read
+first, and all of it only when those match another file's. The md5 of all of a file decides.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import hashlib
 import logging
 import os
 import stat
+import sys
 from collections.abc import Iterator
 from typing import Any
 
@@ -25,11 +26,17 @@ logger = logging.getLogger(__name__)
 _OPEN_FLAGS = (os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
                | getattr(os, 'O_NONBLOCK', 0))
 
-# What is read of a file first: its start and its end. Two files of one size that are not
-# copies usually differ there, in a header, or in an index or a tag that many formats keep at
-# the end. A file no bigger than both parts together is read in full at once.
-PART_SIZE = 64 * 1024
-_CHUNK = 1024 * 1024  # how much a read of a whole file takes at a time
+# A file of up to SMALL_FILE bytes is read in full at once: reading parts of it first would save
+# little, and would cost a copy a second open, a large share of the time its full read takes.
+# Of a bigger file, the first and the last PART_SIZE bytes are read first. Two files of one
+# size that are not copies usually differ there, in a header, or in an index or a tag that many
+# formats keep at the end. 4 KiB is a block on most file systems, so a disk reads no less, and
+# a copy, read in full after its parts, is read hardly more than once.
+SMALL_FILE = 128 * 1024
+PART_SIZE = 4 * 1024
+# How much a read of a whole file takes at a time. Each piece is a new bytes object, and md5
+# took longer over pieces of 512 KiB or 1 MiB than over 64 or 256 KiB (measured on Windows).
+_CHUNK = 256 * 1024
 
 
 def file_hash(filepath: str, block_size: int = 65536) -> str | None:
@@ -51,11 +58,14 @@ def file_hash(filepath: str, block_size: int = 65536) -> str | None:
 
 
 def detect_duplicates(files: list[str]) -> dict[str, Any]:
-    # Each file once: its first path, and what the one look at it saw.
-    looked: dict[str, os.stat_result] = {}
+    # Each file once, as the list of the paths to it in the order given. Its first path is the
+    # one compared and listed. Another path to it, such as a hard link, is only counted, since
+    # removing it would free nothing. It takes the first one's place only when the paths before
+    # it cannot be read, so that the file is still compared.
+    paths_of: list[list[str]] = []
+    looked: dict[str, os.stat_result] = {}  # what the one look at each path saw
+    file_of: dict[tuple[int, int, int, int, int], list[str]] = {}  # by what its paths share
     unreadable: list[str] = []
-    seen: set[tuple[int, int, int, int, int]] = set()
-    linked = 0
 
     def cannot_compare(path: str, e: OSError) -> None:
         logger.warning(f"Cannot compare {path}: {e}")
@@ -69,51 +79,55 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
             continue
         if st is None:
             continue  # a link or a folder took the file's place, so it is not compared
-        if st.st_ino:  # 0: the file system gives its files no number
-            # Another path to a file already seen, such as a hard link: removing it would free
-            # nothing, so only the first path counts. Two paths to one file share its ctime,
-            # and a copy gets its own, so a file system that reuses file numbers cannot make a
-            # real copy look like this.
-            same_file = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            if same_file in seen:
-                linked += 1
-                continue
-            seen.add(same_file)
         looked[path] = st
+        same_file = _identity(st)
+        if same_file is not None and same_file in file_of:
+            file_of[same_file].append(path)
+            continue
+        paths_of.append([path])
+        if same_file is not None:
+            file_of[same_file] = paths_of[-1]
 
     # Names the file system takes for one name are one group, shown as first spelled.
     by_name: dict[str, list[str]] = {}
     spelled: dict[str, str] = {}
-    for path in looked:
-        name = os.path.basename(path)
-        by_name.setdefault(spelled.setdefault(fold(name), name), []).append(path)
+    for paths in paths_of:
+        name = os.path.basename(paths[0])
+        by_name.setdefault(spelled.setdefault(fold(name), name), []).append(paths[0])
     name_dupes = {k: v for k, v in by_name.items() if len(v) > 1}
 
-    by_size: dict[int, list[str]] = {}
-    for path, st in looked.items():
-        by_size.setdefault(st.st_size, []).append(path)
+    by_size: dict[int, list[list[str]]] = {}
+    for paths in paths_of:
+        by_size.setdefault(looked[paths[0]].st_size, []).append(paths)
     # Empty files are all alike, which tells the user nothing, so they are only counted.
     empty_files = len(by_size.pop(0, []))
 
-    def alike(paths: list[str], whole: bool) -> list[tuple[str, list[str]]]:
-        """The paths whose content (whole) or first and last parts have one md5, as (md5,
-        paths), for each md5 that two or more share. A file that cannot be read is reported."""
-        by_digest: dict[str, list[str]] = {}
-        for path in paths:
+    def md5_of(paths: list[str], whole: bool) -> str | None:
+        """The md5 of all of a file (whole), or of its parts, read through the first of its
+        paths. One that cannot be read is reported and dropped, and the next takes its place."""
+        while paths:
             try:
-                digest = _digest(path, looked[path], whole)
+                return _digest(paths[0], looked[paths[0]], whole)
             except OSError as e:
-                cannot_compare(path, e)
-                continue
-            by_digest.setdefault(digest, []).append(path)
-        return [(digest, same) for digest, same in by_digest.items() if len(same) > 1]
+                cannot_compare(paths.pop(0), e)
+        return None
 
-    copies: list[tuple[str, list[str]]] = []
+    def alike(group: list[list[str]], whole: bool) -> list[tuple[str, list[list[str]]]]:
+        """The files of group whose content (whole) or parts have one md5, as (md5, files), for
+        each md5 that two or more share."""
+        by_md5: dict[str, list[list[str]]] = {}
+        for paths in group:
+            md5 = md5_of(paths, whole)
+            if md5 is not None:
+                by_md5.setdefault(md5, []).append(paths)
+        return [(md5, same) for md5, same in by_md5.items() if len(same) > 1]
+
+    copies: list[tuple[str, list[list[str]]]] = []
     for size, same_size in by_size.items():
         if len(same_size) < 2:
             continue  # no other file has this size, so it cannot have a copy: it is not opened
-        if size <= 2 * PART_SIZE:
-            copies += alike(same_size, whole=True)  # both parts would be all of it
+        if size <= SMALL_FILE:
+            copies += alike(same_size, whole=True)
         else:
             for _, same_parts in alike(same_size, whole=False):
                 copies += alike(same_parts, whole=True)
@@ -122,11 +136,12 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
         """The space the copies beyond the first use."""
         return looked[paths[0]].st_size * (len(paths) - 1)
 
-    # The most space first. Each group stays keyed by the md5 of its content.
-    content_dupes = dict(sorted(copies, key=lambda c: wasted(c[1]), reverse=True))
+    # The most space first. Each set stays keyed by the md5 of its content, and lists each file
+    # by the path it was compared through.
+    sets = [(md5, [paths[0] for paths in same]) for md5, same in copies]
+    content_dupes = dict(sorted(sets, key=lambda s: wasted(s[1]), reverse=True))
 
     listed = {path for group in (*name_dupes.values(), *content_dupes.values()) for path in group}
-    not_compared = set(unreadable)
     return {
         'name_duplicates': name_dupes,
         'content_duplicates': content_dupes,
@@ -138,13 +153,33 @@ def detect_duplicates(files: list[str]) -> dict[str, Any]:
             'name_dupe_groups': len(name_dupes),
             'content_dupe_files': sum(len(v) for v in content_dupes.values()),
             'content_dupe_groups': len(content_dupes),
-            'files_checked': sum(1 for path in looked if path not in not_compared),
+            # Each path given counts once: here, in linked_files or in unreadable, unless it is
+            # no plain file. A file whose every path went to unreadable is not checked.
+            'files_checked': sum(1 for paths in paths_of if paths),
             # Up to: copies can share their blocks on the disk (APFS, Btrfs, XFS, ReFS).
             'wasted_bytes': sum(wasted(v) for v in content_dupes.values()),
             'empty_files': empty_files,
-            'linked_files': linked,
+            'linked_files': sum(len(paths) - 1 for paths in paths_of if paths),
         }
     }
+
+
+def _identity(st: os.stat_result) -> tuple[int, int, int, int, int] | None:
+    """What all paths to the one file st describes have in common, or None when st cannot tell
+    its file from another.
+
+    Two paths to one file share its ctime. Outside Windows that is the time of the last change
+    of the file, which no copy keeps, so a file system that gives two files one number cannot
+    make a copy look like this. Windows gives the creation time instead, and robocopy or a
+    restore keeps it. There, though, two names of one file always make st_nlink 2 or more, and
+    the scan follows no link, so a file with one name is never reached twice. Elsewhere a bind
+    mount can show one file at two paths with st_nlink 1.
+    """
+    if not st.st_ino:
+        return None  # the file system gives its files no number
+    if sys.platform == 'win32' and st.st_nlink < 2:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
 def _open(path: str) -> tuple[int, os.stat_result] | None:
