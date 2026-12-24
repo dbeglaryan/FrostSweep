@@ -25,13 +25,13 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core import config as cfg
-from core import duplicates, families, journal, safety, scanner
+from core import duplicates, families, journal, safety, scanner, syncroots
 from core.config import ConfigDict
 from core.families import Families
 from core.filters import apply_filters
 from core.organizer import (
-    ContentTypes, DestinationError, Plan, build_plan, check_destinations, dry_run_result,
-    execute_plan, folder_replaced, match_details, plan_families, undo_run,
+    ContentTypes, DestinationError, Plan, build_plan, check_destinations, download_origins,
+    dry_run_result, execute_plan, folder_replaced, match_details, plan_families, undo_run,
 )
 from core.rules import RuleTable, compile_rules
 from version import VERSION
@@ -82,6 +82,9 @@ _state_lock = threading.Lock()
 
 JOB_WAIT_SECONDS = 2.0
 STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron's 2 second limit
+# The most files /api/origins reads in one call. Each is read, and the plan shows its rows 200
+# at a time, so the UI asks for the rows on screen.
+MAX_ORIGINS = 200
 
 
 def _categories() -> list[str]:
@@ -257,6 +260,10 @@ class PreviewRequest(BaseModel):
     filters: FilterParams = Field(default_factory=FilterParams)
     dup_strategy: DupStrategy = "Rename"
     move_unknown: bool | None = None  # None: yes for one folder, no for subfolders
+
+class OriginsRequest(BaseModel):
+    plan_id: str
+    sources: list[str] = Field(max_length=MAX_ORIGINS)  # sources of the plan's items
 
 class DuplicatesRequest(BaseModel):
     folder: str
@@ -434,9 +441,12 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
     table = compile_rules(config)  # one per request: the split and the plan agree on every file
     files, found, filtered_out, content, kept = _collect(
         folder, req.recursive, req.filters, req.move_unknown, config, table)
+    # Found again for each plan, so a service set up while FrostSweep runs counts too: a few
+    # registry values and small settings files.
+    roots = syncroots.find_sync_roots()
     plan = build_plan(files, config, cfg.get_categories(config), req.dup_strategy, found.left_alone,
                       folder=folder, folder_id=found.folder_id, table=table, content=content,
-                      families=kept)
+                      families=kept, sync_roots=roots)
     plan_id = uuid.uuid4().hex
     left_alone = found.summary()
     with _state_lock:
@@ -444,12 +454,18 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
             why = "The categories changed while the plan was being made. Review a new plan."
             raise ApiError(409, 'categories_changed', why)
         _plan = (plan_id, folder, plan, left_alone)
+    leaving = syncroots.count_services(i.leaves_sync for i in plan.items)
+    synced = syncroots.sync_root_of(folder, roots)
     return {
         "plan_id": plan_id,
         "folder": folder,
         "total": len(plan.items),
         "total_size_bytes": sum(i.size for i in plan.items),
         "filtered_out": filtered_out,
+        # The plan's notice about synced folders: how many files leave each, most first.
+        "leaving_sync": leaving,
+        "sync_warning": syncroots.leaving_warning(leaving),
+        "synced": {"service": synced.service, "folder": synced.folder} if synced else None,
         "items": [
             {"source": i.source, "target": i.target, "category": i.category,
              "size": i.size, "renamed": i.renamed, **match_details(i)}
@@ -457,6 +473,27 @@ def preview(req: PreviewRequest) -> dict[str, Any]:
         ],
         "skipped": [asdict(s) for s in plan.skipped],
         "left_alone": left_alone,
+    }
+
+
+@app.post("/api/origins")
+def origins(req: OriginsRequest) -> dict[str, Any]:
+    """The site each of these files of the newest plan was downloaded from, as a host name.
+
+    For the rows the plan shows: only files the plan moves are read, at most MAX_ORIGINS in a
+    call. Nothing is kept: a host goes into no plan, journal, export or log.
+    """
+    with _state_lock:
+        if _plan is None or _plan[0] != req.plan_id:
+            raise ApiError(409, 'plan_out_of_date',
+                           "This plan is out of date. Review a new plan.")
+        folder, plan = _plan[1], _plan[2]
+    # Reading takes a moment for each file, so it happens outside the lock, as planning does.
+    found = download_origins(plan, folder, req.sources)
+    return {
+        "plan_id": req.plan_id,
+        "items": [{"source": s, "origin_domain": host} for s, host in found.items()],
+        "not_in_plan": [s for s in dict.fromkeys(req.sources) if s not in found],
     }
 
 

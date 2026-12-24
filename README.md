@@ -136,6 +136,7 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 | PUT | `/api/config` | Update configuration |
 | POST | `/api/scan` | Scan a directory. The window no longer uses it: choosing a folder makes its plan |
 | POST | `/api/preview` | Make a plan. Nothing moves |
+| POST | `/api/origins` | The site each file of the newest plan was downloaded from |
 | POST | `/api/organize` | Carry out a plan by its id, or plan a folder and move in one step |
 | GET | `/api/undo` | What Undo would restore now |
 | POST | `/api/undo` | Undo the latest run that still has moved files |
@@ -261,6 +262,55 @@ Files belong together when they are in one folder and their names are the same b
 - **Saved web pages.** A page saved with its folder, such as `page.html` beside `page_files` or `page.files`, stays where it is, with `saved_page`, and its folder stays whole: a run with subfolders lists it as one row with `saved_page_folder` and lists nothing inside it, and a run on one folder lists no folders. When the folder being sorted is itself the folder of a saved page, every file in it stays with `saved_page_folder`, also one of a type no category takes. Only then does a plan list the folder above the one being sorted, to find the page, so a folder inside a page's folder is sorted as any other. Moving a page with its folder needs folder moves in Undo, which this version does not have.
 
 `left_alone` counts these by `reason` as `family`, `saved web page` and `saved web page folder`, with the codes `family`, `saved_page` and `saved_page_folder`. A file that moves with the file it is kept together with is counted with the files that move, and nowhere else.
+
+### Synced folders
+
+OneDrive, Dropbox, iCloud Drive and similar services keep a folder in sync with the cloud and with the user's other devices. A file moved out of that folder is removed from both. The plan says so, and never stops the move: the run, its record, the export and Undo are as before, and Undo brings the files back into the synced folder, which uploads them again.
+
+- `leaves_sync`, on each item, names the service whose synced folder the move takes the file out of, such as `OneDrive`, or is `null`. A file in a synced folder inside another one, such as a Dropbox folder inside OneDrive, is in the inner one. A move within a synced folder, or into one, leaves none.
+- `leaving_sync` counts those items for each service, most first, then by name, such as `{"OneDrive": 12, "Dropbox": 3}`, and is `{}` when no file leaves a synced folder. Each file kept together with another counts as one.
+- `sync_warning` is the line for the plan's header, or `null` when no file leaves one: "12 files will move out of your OneDrive folder. OneDrive will remove them from the cloud and your other devices." With two services: "15 files will move out of your OneDrive and Dropbox folders. OneDrive and Dropbox will remove them from the cloud and your other devices."
+- `synced` is the innermost synced folder that holds the folder being sorted, as `{"service": "OneDrive", "folder": "C:\\Users\\me\\OneDrive"}`, and is `null` when none does. `folder` is spelled as the service gives it.
+
+The folders are looked for each time a plan is made, so a service set up while FrostSweep runs counts too:
+
+| System | Where |
+|--------|-------|
+| Windows | Each OneDrive account's `UserFolder` in the registry, under `HKEY_CURRENT_USER\Software\Microsoft\OneDrive\Accounts`. The variables `OneDrive`, `OneDriveConsumer` and `OneDriveCommercial`. Dropbox's `info.json` in `%APPDATA%\Dropbox` and `%LOCALAPPDATA%\Dropbox`. `iCloudDrive` in the home folder |
+| macOS | Each folder in `~/Library/CloudStorage`, named by the part of its name before the dash: OneDrive for `OneDrive-Personal`, Google Drive for `GoogleDrive-someone@example.com`. iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`), and the folders its `Desktop` and `Documents` links lead to, when iCloud Drive keeps those. `~/.dropbox/info.json`, for Dropbox versions from before File Provider |
+| Linux | `~/.dropbox/info.json` |
+
+All of it is only read: registry keys are opened for reading, an `info.json` is read up to 64 KB, never through a link and never when it is cloud-only, and nothing is written or made. A source that is missing or broken is skipped without a word, and so is a folder that is not there, a relative path, or a name Windows reads as another.
+
+Paths are compared as written, with the system's rules for capital letters, and on macOS for how an accented letter is stored, at folder boundaries: `C:\OneDrive2` is not inside `C:\OneDrive`. Nothing in the plan is resolved for this: the API resolves the folder being sorted, and the scan enters no link. A synced folder counts by each way it is reached instead: as the service names it, with the links above it resolved, and, when it is itself a link, as the link says where it leads, which is never looked at. A destination inside the synced folder that a link inside it is on the way to leaves the folder, because the services do not follow links: the way is looked at with lstat, from the synced folder down. A destination outside the synced folder counts as outside, even when a link there leads back in, because telling would mean following the link. Then the note is one too many, never one too few. A plan looks at each folder once, not at each file, and without a synced folder it looks at nothing.
+
+Not found: Google Drive and Box on Windows, SharePoint and Teams libraries synced outside the OneDrive folder, Nextcloud, ownCloud, Syncthing, MEGA and pCloud on Windows and Linux, the old standalone OneDrive on macOS (`~/OneDrive`), and a synced folder on a drive that is not connected. A folder that is not found only means a missing note.
+
+### Where a download came from
+
+`POST /api/origins` with `{"plan_id": "...", "sources": [...]}` gives the site each of these files of the newest plan was downloaded from, for the note "from example.com" on its row. `sources` are items' `source` paths, as the plan gives them, at most 200 in one call, so the UI asks only for the rows on screen:
+
+```json
+{"plan_id": "...",
+ "items": [{"source": "C:\\Users\\me\\Downloads\\report.pdf", "origin_domain": "example.com"}],
+ "not_in_plan": []}
+```
+
+- `items` has each source that is an item of the plan, once, in the order asked. `origin_domain` is a host name: lower case, without `www.`, a port, a user or a password, and a name in another script in its ASCII form (`xn--...`), so a look-alike cannot pass for a known site. It is `null` when the system recorded no site, or the file is not read. Many downloads have none: private windows, many programs and files taken out of archives record nothing.
+- `not_in_plan` lists, once each, the sources that are no item of the plan, such as files the plan leaves alone. They are never read.
+- An id that is not the newest plan's gives 409 `plan_out_of_date`, and so does a plan that has run or was made before the categories changed. More than 200 sources, or no `plan_id` or `sources`, gives 422 `invalid_request`.
+
+The site is read from what the browser recorded, and only the host leaves the backend, never the address, which can hold private tokens such as signed download links:
+
+| System | Record | Order |
+|--------|--------|-------|
+| Windows | The `Zone.Identifier` stream, at most 8 KB of it. A line the limit cuts is dropped, so half a host is never shown | `HostUrl` (the file), then `ReferrerUrl` (the page that linked it) |
+| macOS | The `kMDItemWhereFroms` attribute. One of more than 64 KB is not read | The file, then the page |
+| Linux | The attributes `user.xdg.origin.url` and `user.xdg.referrer.url` | The file, then the page |
+
+Only a regular file whose content is on this computer is read, as its own lstat shows it: never a cloud-only file (reading it would download it), a link, a name Windows reads as another, or a file below a folder that became a link, or was replaced, since the plan was made. On Windows the stream that is opened must have the number of the file the lstat saw. Nothing is written: the record also carries the system's "this came from the internet" warning, and stays as it is. Nothing is kept either. A host is part of the user's browsing history, so it goes into no plan, run record, export or log, and asking again reads the file again. Any program can write such a record, so the site is a hint for the screen, never a reason to trust a file.
+
+The record goes with the file when it moves within a drive. A move to another drive copies the file: on Windows, Python 3.12 and later copy the stream too, and the installers CI builds use 3.12. A backend run on Python 3.10 or 3.11 leaves such a copy without it.
 
 ### Warnings about the categories
 

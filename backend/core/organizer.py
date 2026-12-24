@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Literal, NamedTuple
 
-from . import duplicates, families, journal, safety, sniff
+from . import duplicates, families, journal, origin, safety, sniff, syncroots
 from .config import ConfigDict, destination_problems, link_problem
 from .families import CUE, TWINS, Families, family_kind
 from .mover import (
@@ -155,6 +155,10 @@ class PlanItem:
     # The family the file is kept together with, or None for a file on its own. A family's
     # items come one after the other in a plan, the leader first.
     unit: Unit | None = None
+    # The service whose synced folder the move takes the file out of, such as 'OneDrive'. The
+    # service then removes it from the cloud and from the user's other devices. None when no
+    # synced folder holds it, or it stays inside the one that does.
+    leaves_sync: str | None = None
 
 
 @dataclass(frozen=True)
@@ -468,6 +472,7 @@ def build_plan(
     table: RuleTable | None = None,
     content: ContentTypes | None = None,
     families: Families | None = None,
+    sync_roots: Iterable[syncroots.SyncRoot] = (),
 ) -> Plan:
     """Decide the fate of every file. Moves nothing.
 
@@ -489,6 +494,10 @@ def build_plan(
     with its followers, which may be files it does not list: all go to the leader's folder,
     under names with one suffix, or all stay. A follower in files is planned with its leader.
     Without it, each file is planned on its own.
+
+    sync_roots are the folders a cloud service keeps in sync (syncroots.find_sync_roots). Each
+    item whose move takes it out of one names that service in leaves_sync. Without them, no
+    item does, and nothing is looked up.
     """
     if folder_id is None and folder:
         folder_id = _entry_id(folder)
@@ -508,6 +517,8 @@ def build_plan(
     source_folders: dict[str, tuple[int, int] | str | None] = {}
     hashes: dict[str, str | None] = {}
     promised: dict[str, str] = {}  # source to target, for the files this plan moves
+    # One check for the plan, by folders: a plan's files share a few, and none is opened.
+    leaves = syncroots.leaving_check(sync_roots)
 
     def digest(path: str) -> str | None:
         if path not in hashes:
@@ -586,8 +597,9 @@ def build_plan(
     def item(fp: str, source: str, st: os.stat_result, spot: _Spot, name: str,
              unit: Unit | None = None) -> PlanItem:
         m = spot.match
+        target = os.path.join(spot.destination, name)
         return PlanItem(
-            source=source, target=os.path.join(spot.destination, name), category=m.category,
+            source=source, target=target, category=m.category,
             size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != os.path.basename(source),
             how=m.how, suffix=m.suffix, subfolder=m.subfolder,
             folder_renamed=m.folder_renamed, compound=two_part_type(fp, m),
@@ -595,18 +607,21 @@ def build_plan(
             # The file's own lstat against the destination's: by device, which a move can
             # rename within and must copy across.
             cross_drive=spot.dest.other_drive(st.st_dev), unit=unit,
+            leaves_sync=leaves(source, target),
         )
 
     def follower(source: str, st: os.stat_result, spot: _Spot, name: str,
                  unit: Unit) -> PlanItem:
         """An item that goes with its leader: into its folder, whatever its own type says."""
         m = spot.match
+        target = os.path.join(spot.destination, name)
         return PlanItem(
-            source=source, target=os.path.join(spot.destination, name), category=m.category,
+            source=source, target=target, category=m.category,
             size=st.st_size, mtime_ns=st.st_mtime_ns, renamed=name != os.path.basename(source),
             how='family', suffix=os.path.splitext(source)[1].lower(), subfolder=m.subfolder,
             folder_renamed=m.folder_renamed,
             cross_drive=spot.dest.other_drive(st.st_dev), unit=unit,
+            leaves_sync=leaves(source, target),
         )
 
     def promise(new: PlanItem, spot: _Spot) -> None:
@@ -1008,15 +1023,46 @@ def _log_entry(item: PlanItem, time: str, dry_run: bool) -> dict[str, Any]:
 
 
 def match_details(item: PlanItem) -> dict[str, Any]:
-    """How the rule table matched the item, whether its move crosses drives and the family it
-    is kept together with, as the plan sends them for its notes. detected_kind is the plain
-    words for detected_type: 'a PDF'."""
+    """How the rule table matched the item, whether its move crosses drives, the family it is
+    kept together with and the synced folder it leaves, as the plan sends them for its notes.
+    detected_kind is the plain words for detected_type: 'a PDF'."""
     kind = sniff.describe(item.detected_type) if item.detected_type else None
     return {'how': item.how, 'suffix': item.suffix, 'subfolder': item.subfolder,
             'folder_renamed': item.folder_renamed, 'compound': item.compound,
             'detected_type': item.detected_type, 'detected_kind': kind,
             'cross_drive': item.cross_drive,
-            'unit': asdict(item.unit) if item.unit is not None else None}
+            'unit': asdict(item.unit) if item.unit is not None else None,
+            'leaves_sync': item.leaves_sync}
+
+
+def download_origins(plan: Plan, folder: str, sources: Iterable[str]) -> dict[str, str | None]:
+    """The site each of these files of the plan was downloaded from, by source: a host name
+    such as 'example.com', or None when the system recorded none or the file is not read.
+
+    Only files the plan moves count, each read once; any other source is left out of the
+    result. folder is the folder the plan sorts. A file is read only while the way to it is
+    as the scan saw it, never through a link that took a folder's place since then, and
+    origin never follows a link or opens a cloud-only file. The hosts are for the screen
+    alone: a host is part of the user's browsing history, so none goes into a journal, an
+    export or a log, and PlanItem holds none.
+    """
+    planned = {item.source for item in plan.items}
+    ways: dict[str, str | None] = {}
+    found: dict[str, str | None] = {}
+    for source in sources:
+        if source in found or source not in planned:
+            continue
+        host = None
+        # Before any look at the disk, which would read the file Windows makes of such a name.
+        # A plan leaves such files alone, so this guards only a plan made some other way.
+        if not safety.reserved_part(source):
+            parent = os.path.dirname(source)
+            if parent not in ways:
+                ways[parent] = _way_changed(folder, plan.folder_id, parent)
+            if ways[parent] is None:
+                host = origin.download_origin(source)
+        found[source] = host
+    return found
 
 
 def build_preview(

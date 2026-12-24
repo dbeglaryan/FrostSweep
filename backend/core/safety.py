@@ -324,6 +324,13 @@ def is_system_file(st: os.stat_result) -> bool:
     return bool(getattr(st, 'st_file_attributes', 0) & _ATTR_SYSTEM)
 
 
+def is_cloud_only(st: os.stat_result) -> bool:
+    """True when the content of the file st describes is only in the cloud: OneDrive, iCloud
+    and similar services download it as soon as it is opened."""
+    return bool(getattr(st, 'st_file_attributes', 0) & _ATTR_CLOUD
+                or getattr(st, 'st_flags', 0) & _SF_DATALESS)
+
+
 def file_skip_reason(name: str, st: os.stat_result, siblings: frozenset[str]) -> str | None:
     """Why this file must stay where it is, or None. siblings holds lower-case names."""
     low = name.lower()
@@ -334,7 +341,7 @@ def file_skip_reason(name: str, st: os.stat_result, siblings: frozenset[str]) ->
         return 'unfinished'  # Firefox keeps an empty 'x.zip' beside 'x.zip.part'
     if name.startswith('.') or attrs & (_ATTR_HIDDEN | _ATTR_SYSTEM):
         return 'hidden'
-    if attrs & _ATTR_CLOUD or getattr(st, 'st_flags', 0) & _SF_DATALESS:
+    if is_cloud_only(st):
         return 'cloud-only'
     if not stat.S_ISREG(st.st_mode):
         return 'special'
