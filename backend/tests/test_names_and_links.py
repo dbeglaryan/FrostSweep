@@ -13,17 +13,19 @@ import os
 import posixpath
 import stat
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
 
 import main as app_module
-from core import journal, mover, organizer, safety, scanner
+from core import duplicates, journal, mover, organizer, safety, scanner
 from core.config import (
     DEFAULT_CONFIG, get_categories, get_default_config, load_config, save_config,
 )
-from core.duplicates import detect_duplicates, file_hash
+from core.duplicates import detect_duplicates
 from core.filters import apply_filters
+from core.jobs import UNWATCHED
 from core.organizer import build_preview
 from core.scanner import compute_scan_stats, scan_extensions
 from tests.client import api_client
@@ -737,7 +739,9 @@ def test_later_steps_skip_a_link_that_replaced_a_scanned_file(
     preview = build_preview(files, default_config, default_categories)
     assert [p['current_path'] for p in preview] == [str(other)]
     assert detect_duplicates(files)['summary']['content_dupe_groups'] == 0
-    assert file_hash(str(mine)) is None
+    then = os.lstat(other)  # as if the link had come after the look at the file
+    with pytest.raises(OSError):
+        duplicates._digest(str(mine), then, True, UNWATCHED, threading.Lock())
 
 
 # --- Names Windows reads as other names ---

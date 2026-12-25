@@ -35,7 +35,7 @@ from core import duplicates, families, history, journal, parent, safety, scanner
 from core.config import ConfigDict
 from core.families import Families
 from core.filters import apply_filters
-from core.jobs import JobBusy, JobSlot, Kind, Stopped, Watch
+from core.jobs import JobBusy, JobSlot, Kind, LookingFirst, Stopped, Watch
 from core.organizer import (
     ContentTypes, DestinationError, Plan, build_plan, check_destinations, download_origins,
     dry_run_result, execute_plan, folder_replaced, match_details, plan_families, undo_run,
@@ -922,7 +922,7 @@ def _carry_out(req: OrganizeRequest, folder: str, job: Watch) -> dict[str, Any]:
             if not folder_replaced(folder, plan.folder_id):
                 check_destinations(config, folder)
         else:
-            plan, left_alone = _plan_in_one_step(req, folder, job)
+            plan, left_alone = _plan_in_one_step(req, folder, LookingFirst(job))
         try:
             result = execute_plan(plan, journal_dir=_runs_dir(), folder=folder, job=job)
         except OSError as e:

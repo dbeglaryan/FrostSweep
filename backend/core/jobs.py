@@ -61,6 +61,27 @@ class Watch:
 UNWATCHED = Watch()
 
 
+class LookingFirst(Watch):
+    """A run in one step, while it still makes its plan. Its job is one that moves files, so a count
+    of compared files with their total would read as files that moved. The count of the files that
+    were looked at stays instead, with no total."""
+
+    def __init__(self, job: Watch) -> None:
+        self._job = job
+
+    def at(self, current: int, total: int | None, file: str) -> None:
+        if total is None:
+            self._job.at(current, total, file)
+        else:
+            self._job.look(file)
+
+    def look(self, file: str) -> None:
+        self._job.look(file)
+
+    def stopping(self) -> bool:
+        return self._job.stopping()
+
+
 class Job(Watch):
     """A running job. One thread works and others look, so where it is is one tuple, replaced
     whole: nobody sees the count of one file with the name of another, and no lock is needed

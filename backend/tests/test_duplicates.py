@@ -3,6 +3,7 @@ import hashlib
 import os
 import random
 import shutil
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -12,30 +13,37 @@ import pytest
 
 import main as app_module
 from core import duplicates
-from core.duplicates import file_hash, detect_duplicates
+from core.duplicates import detect_duplicates
+from core.jobs import UNWATCHED
 from tests.client import api_client
 
 PART = duplicates.PART_SIZE
 SMALL = duplicates.SMALL_FILE  # up to this size, a file is read in full at once, without parts
 
 
+def _digest(path, then=None, whole=True):
+    return duplicates._digest(str(path), then or os.lstat(path), whole, UNWATCHED,
+                              threading.Lock())
+
+
 def test_hash_consistency(tmp_path):
     (tmp_path / "a.txt").write_text("hello")
     (tmp_path / "b.txt").write_text("hello")
-    h1 = file_hash(str(tmp_path / "a.txt"))
-    h2 = file_hash(str(tmp_path / "b.txt"))
-    assert h1 == h2
-    assert h1 is not None
+    assert _digest(tmp_path / "a.txt") == _digest(tmp_path / "b.txt") == _md5(b"hello")
 
 
 def test_hash_different(tmp_path):
     (tmp_path / "a.txt").write_text("hello")
     (tmp_path / "b.txt").write_text("world")
-    assert file_hash(str(tmp_path / "a.txt")) != file_hash(str(tmp_path / "b.txt"))
+    assert _digest(tmp_path / "a.txt") != _digest(tmp_path / "b.txt")
 
 
-def test_hash_missing_file():
-    assert file_hash("/nonexistent/file.txt") is None
+def test_hash_missing_file(tmp_path):
+    (tmp_path / "a.txt").write_text("hello")
+    then = os.lstat(tmp_path / "a.txt")
+    (tmp_path / "a.txt").unlink()
+    with pytest.raises(OSError):
+        _digest(tmp_path / "a.txt", then)
 
 
 def test_detect_name_dupes(tmp_path):
@@ -95,7 +103,8 @@ def _link_or_skip(target, link):
 
 class _Reads:
     """Every file the duplicate finder opens, and how many bytes it reads of each, however it
-    reads them: through os.read, or through a file object as file_hash does."""
+    reads them: through os.read, or through a file object. Several threads read, so nothing says
+    which file is opened first."""
 
     def __init__(self, monkeypatch):
         self.opened = []
@@ -145,7 +154,7 @@ def test_unique_sizes_are_never_opened(tmp_path, monkeypatch):
     files = _write(tmp_path, one=b"a", two=b"bb", three=b"ccc", same1=b"dddd", same2=b"dddd")
     reads = _Reads(monkeypatch)
     result = detect_duplicates(files)
-    assert reads.opened == files[3:]
+    assert sorted(reads.opened) == files[3:]
     assert list(result['content_duplicates'].values()) == [files[3:]]
     assert result['summary']['files_checked'] == 5
 

@@ -74,6 +74,11 @@ class Gate:
         assert self.reached.wait(30), 'the job never came to the gate'
 
 
+def readers():
+    """The threads that read files to compare them."""
+    return [t.name for t in threading.enumerate() if t.name.startswith('compare')]
+
+
 class Call(threading.Thread):
     """A request on a thread of its own. result() waits for the reply."""
 
@@ -332,6 +337,30 @@ def test_looking_for_copies_counts_each_file_once(tmp_path):
     counts = [current for current, _ in seen]
     assert counts == sorted(counts) and counts[0] == 1 and counts[-1] == 7
     assert len(counts) == 9  # b1 and b2 were read twice, and counted once
+
+
+@pytest.mark.parametrize('path, body, total', [
+    ('/api/preview', {}, 4), ('/api/organize', {'dry_run': True}, 4),
+    # This job moves files, so a total would read as files that move.
+    ('/api/organize', {}, None),
+])
+def test_a_plan_says_how_many_files_it_has_compared(box, monkeypatch, path, body, total):
+    src, _ = box
+    put(src, {'a.pdf': 'same', 'b.pdf': 'same', 'c.pdf': 'else', 'd.pdf': 'more',
+              'e.pdf': 'a size of its own', 'f.jpg': 'same'})
+    seen = []
+    real = duplicates._digest
+
+    def digest(*args):
+        seen.append(job())
+        return real(*args)
+    monkeypatch.setattr(duplicates, '_digest', digest)
+    monkeypatch.setattr(duplicates, 'READERS', 1)
+    Call('POST', path, {'folder': str(src), 'dup_strategy': 'Skip duplicates', **body}).result()
+    assert len(seen) == 4
+    # It may be read just before the job hears of the first file, so only the last one is sure.
+    assert seen[-1]['total'] == total
+    assert (seen[-1]['current'] == 6) if total is None else (1 <= seen[-1]['current'] <= 4)
 
 
 def test_a_name_that_is_no_valid_text_does_not_break_the_status():
@@ -672,7 +701,7 @@ def test_a_plan_stopped_when_it_was_nearly_done_is_not_kept(box, monkeypatch):
 def test_stop_need_not_wait_for_the_end_of_a_large_file(box, monkeypatch, path):
     src, _ = box
     put(src, {'a.pdf': b'x' * 3_000_000, 'b.pdf': b'x' * 3_000_000})
-    pieces = []
+    pieces = []  # of files that are read in full, not their first and last parts
     real = duplicates.hashlib.md5
 
     class Slow:
@@ -680,9 +709,10 @@ def test_stop_need_not_wait_for_the_end_of_a_large_file(box, monkeypatch, path):
             self._h = real()
 
         def update(self, data):
-            pieces.append(len(data))
-            if len(pieces) == 3:
-                stop(job()['id'])
+            if len(data) > duplicates.PART_SIZE:
+                pieces.append(len(data))
+                if len(pieces) == 3:
+                    stop(job()['id'])
             self._h.update(data)
 
         def hexdigest(self):
@@ -691,6 +721,7 @@ def test_stop_need_not_wait_for_the_end_of_a_large_file(box, monkeypatch, path):
     body = {'folder': str(src), 'dup_strategy': 'Skip duplicates'}
     assert Call('POST', path, body).result(409)['code'] == 'stopped'
     assert len(pieces) == 3
+    assert readers() == []
 
 
 # --- The newest plan wins ---

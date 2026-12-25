@@ -374,11 +374,11 @@ def test_identical_copies_are_never_looked_for_in_files_the_scan_leaves_alone(bo
         monkeypatch.setattr(safety, "file_skip_reason", lambda name, st, siblings: (
             "cloud-only" if name == "cloud.pdf" else real(name, st, siblings)))
     read = []
-    real_hash = duplicates.file_hash
-    monkeypatch.setattr(duplicates, "file_hash", lambda p, *a: (read.append(p), real_hash(p, *a))[1])
+    real_open = duplicates.os.open
+    monkeypatch.setattr(duplicates.os, "open", lambda p, *a: (read.append(p), real_open(p, *a))[1])
     plan = make_plan(client, src, dup_strategy="Skip duplicates")
     assert [os.path.basename(i["target"]) for i in plan["items"]] == ["a.pdf"]
-    assert read == []
+    assert [p for p in read if os.fspath(p).endswith(".pdf")] == []
 
 
 def test_a_plan_writes_down_its_new_folders_and_removes_those_left_empty(box, monkeypatch):

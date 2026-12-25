@@ -474,6 +474,8 @@ def settle(run: Run, runs: Sequence[Run], only: Collection[int] | None = None) -
     """
     if run not in runs:
         return
+    if only is not None:
+        only = frozenset(only)  # asked for each item, and a run can have 100,000
     others = {r.id: r for r in runs}
     touched: set[Run] = set()
     names: dict[str, str] = {}  # where files went back to, and when

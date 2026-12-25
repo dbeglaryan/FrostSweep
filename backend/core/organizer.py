@@ -346,6 +346,10 @@ class _Destination:
         self.taken = {_name_key(entry.name) for entry in self._entries}
         self._next: dict[str, int] = {}
         self._by_size: dict[int, list[str]] | None = None
+        # The md5 of each file that has a copy among those here and those that may come here, as
+        # duplicates.compare found it. A file with no copy, or that cannot be read, is not in it.
+        self.md5s: dict[str, str] = {}
+        self._first: dict[tuple[int, str], str] = {}
         self._drive: tuple[int, str] | None = None
         self._drive_looked = False
         self._drive_name: str | None = None
@@ -376,16 +380,18 @@ class _Destination:
         self.taken.add(_name_key(name))
         return name
 
-    def files_of_size(self, size: int) -> list[str]:
-        """Files of this size that are here now or that this plan sends here.
+    def files_of_size(self, size: int, job: Watch = UNWATCHED) -> list[str]:
+        """Files of this size that are here now, in the order of the listing.
 
         Only files the scan would move count. A link may lead to the only real copy, and
-        reading a cloud-only file downloads it.
+        reading a cloud-only file downloads it. The first call looks at each file here, and
+        job can stop that.
         """
         if self._by_size is None:
             self._by_size = {}
             siblings = frozenset(entry.name.lower() for entry in self._entries)
             for entry in self._entries:
+                job.check()
                 try:
                     # On Windows this uses data the listing already returned, which is also
                     # the only place RECALL_ON_OPEN is reported. It describes a link itself.
@@ -397,7 +403,19 @@ class _Destination:
                         or safety.file_skip_reason(entry.name, st, siblings)):
                     continue
                 self._by_size.setdefault(st.st_size, []).append(entry.path)
-        return self._by_size.setdefault(size, [])
+        return self._by_size.get(size, [])
+
+    def holds(self, path: str, size: int) -> None:
+        """This file is here, or this plan sends it here. Call it for the files here now first,
+        and then in the order of the plan."""
+        md5 = self.md5s.get(path)
+        if md5 is not None:
+            self._first.setdefault((size, md5), path)
+
+    def copy_of(self, path: str, size: int) -> str | None:
+        """The first file this folder holds that has the same content as this one, or None."""
+        md5 = self.md5s.get(path)
+        return None if md5 is None else self._first.get((size, md5))
 
 
 def left_alone_rows(entries: Iterable[dict[str, str]]) -> list[PlanSkip]:
@@ -472,7 +490,6 @@ class _Spot(NamedTuple):
     match: Match
     destination: str  # full path of the folder
     dest: _Destination
-    same_size: list[str] | None  # files there of its size, when copies are left behind
 
 
 def build_plan(
@@ -515,6 +532,7 @@ def build_plan(
     item does, and nothing is looked up.
 
     job hears which file the plan is at, and can stop it, by jobs.Stopped: there is no plan then.
+    While files are compared, to leave copies behind, it hears how many of them are done.
     """
     if folder_id is None and folder:
         folder_id = _entry_id(folder)
@@ -532,19 +550,18 @@ def build_plan(
     link_checked: set[str] = set()
     ways: dict[str, str | None] = {}  # each source folder: why the scan's look no longer holds
     source_folders: dict[str, tuple[int, int] | str | None] = {}
-    hashes: dict[str, str | None] = {}
+    # What compare_ahead found out about each source: its look, and where it goes.
+    looks_ahead: dict[str, os.stat_result | PlanSkip | None] = {}
+    spots_ahead: dict[str, _Spot | PlanSkip] = {}
     promised: dict[str, str] = {}  # source to target, for the files this plan moves
     # One check for the plan, by folders: a plan's files share a few, and none is opened.
     leaves = syncroots.leaving_check(sync_roots)
 
-    def digest(path: str) -> str | None:
-        if path not in hashes:
-            hashes[path] = duplicates.file_hash(path, 65536, job.check)
-        return hashes[path]
-
     def look(fp: str, source: str) -> os.stat_result | PlanSkip | None:
         """The file's own lstat, or the row that keeps it where it is. None if it is gone, or
         no longer the plain file the scan found."""
+        if source in looks_ahead:
+            return looks_ahead[source]
         parent = os.path.dirname(source)
         if parent not in ways:
             # Before any look at the file: through a link put in place of a folder the scan
@@ -567,6 +584,19 @@ def build_plan(
 
     def place(fp: str, source: str, st: os.stat_result) -> _Spot | PlanSkip:
         """Where the file goes, or the row that keeps it where it is. Hands out nothing."""
+        spot = spots_ahead[source] if source in spots_ahead else find_spot(fp, source, st)
+        if isinstance(spot, PlanSkip):
+            return spot
+        match = spot.dest.copy_of(source, st.st_size)
+        if match is None:
+            return spot
+        # A copy this plan moves is named where it will be, which is where to look for it.
+        where = os.path.normpath(promised.get(match, match))
+        says = IDENTICAL_MOVES if match in promised else _SAYS['identical']
+        return PlanSkip(source, says, where, code='identical')
+
+    def find_spot(fp: str, source: str, st: os.stat_result) -> _Spot | PlanSkip:
+        """place, before the file is compared with those that go to the same folder."""
         m = match_file(fp)  # reads the first bytes only if the name gives no listed type
         destination, category = m.destination, m.category
         if destination is None:
@@ -597,20 +627,75 @@ def build_plan(
             source_folders[parent] = _folder_id(parent)
         if dest.folder_id is not None and dest.folder_id == source_folders[parent]:
             return PlanSkip(source, _SAYS['in_place'], code='in_place')
+        return _Spot(m, destination, dest)
 
+    def may_open(path: str) -> bool:
+        """Whether a file can still be read to compare it: a plain file on the disk, with no link
+        put on its way. Asked right before each is opened, as reading them all takes a while.
+        Called from several threads."""
+        if safety.reserved_part(path) or _way_changed(folder, folder_id, os.path.dirname(path)):
+            return False
+        if os.path.islink(path):
+            return False  # never a copy: it may lead to the only real file
+        st = safety.file_stat(path)
+        return st is not None and not safety.is_cloud_only(st)  # reading one downloads it
+
+    def compare_ahead() -> None:
+        """Find the files that have a copy where they go, before the first one is planned, so that
+        several are read at a time. Only files that can have one are read: another file of the
+        same size is there, or goes there too. Those already there are read only until each file
+        that goes there has met its first copy, so a full destination costs little."""
+        # The files that may go to one folder and have one size. Each is compared with the ones
+        # before it, except the followers of a family: only the file that leads is compared.
         # Empty files are all equal, which says nothing, so they are never treated as copies.
-        # A link is never a copy either: it may lead to the only real file.
-        same_size = None
-        if dup_strategy == SKIP_IDENTICAL and st.st_size > 0 and not os.path.islink(source):
-            same_size = dest.files_of_size(st.st_size)
-            own = digest(source) if same_size else None
-            match = next((c for c in same_size if own is not None and digest(c) == own), None)
-            if match is not None:
-                # A copy this plan moves is named where it will be, which is where to look for it.
-                where = os.path.normpath(promised.get(match, match))
-                says = IDENTICAL_MOVES if match in promised else _SAYS['identical']
-                return PlanSkip(source, says, where, code='identical')
-        return _Spot(m, destination, dest, same_size)
+        may_match: dict[tuple[_Destination, int], list[str]] = {}
+        compared: set[tuple[_Destination, int]] = set()
+        looked: dict[str, os.stat_result] = {}
+        follows: set[str] = set()
+        for fp in order:
+            job.look(fp)
+            members = [fp, *groups.get(fp, ())]
+            if any(map(safety.reserved_part, members)):
+                continue  # none of them moves, and this comes before any look, as below
+            sources = [full(m) for m in members]
+            try:
+                looks = [look(m, source) for m, source in zip(members, sources)]
+                looks_ahead.update(zip(sources, looks))
+                lead = looks[0]
+                if not isinstance(lead, os.stat_result) or any(
+                        isinstance(found, PlanSkip) for found in looks):
+                    continue
+                spot = spots_ahead[sources[0]] = find_spot(fp, sources[0], lead)
+            except (DestinationError, Stopped):
+                raise
+            except Exception:
+                continue  # its row says why, once it is planned
+            if isinstance(spot, PlanSkip):
+                continue
+            if lead.st_size > 0:
+                compared.add((spot.dest, lead.st_size))
+            follows.update(sources[1:])
+            for source, st in zip(sources, looks):
+                if isinstance(st, os.stat_result) and st.st_size > 0:
+                    looked[source] = st
+                    may_match.setdefault((spot.dest, st.st_size), []).append(source)
+
+        shared: list[tuple[_Destination, int]] = []
+        to_read: list[duplicates.Group] = []
+        for (dest, size), sources in may_match.items():
+            if (dest, size) not in compared:
+                continue
+            # Each of these is looked at when its turn to be read comes, and not all of them here,
+            # where a slow drive would keep Stop waiting.
+            here = dest.files_of_size(size, job)
+            if len(here) + len(sources) > 1:
+                shared.append((dest, size))
+                to_read.append(duplicates.Group([[path] for path in sources], here, follows))
+        found = duplicates.compare(to_read, looked, job, may_open)
+        for (dest, size), result in zip(shared, found):
+            dest.md5s.update((path, md5) for md5, same in result.copies for [path] in same)
+            for path in dest.files_of_size(size):
+                dest.holds(path, size)
 
     def item(fp: str, source: str, st: os.stat_result, spot: _Spot, name: str,
              unit: Unit | None = None) -> PlanItem:
@@ -643,8 +728,7 @@ def build_plan(
         )
 
     def promise(new: PlanItem, spot: _Spot) -> None:
-        if spot.same_size is not None:
-            spot.same_size.append(new.source)  # a copy of a later file may be this one
+        spot.dest.holds(new.source, new.size)  # a later file may be a copy of this one
         promised[new.source] = new.target
         items.append(new)
 
@@ -685,11 +769,7 @@ def build_plan(
         if spot is not None:
             for new in made:
                 spot.dest.taken.add(_name_key(os.path.basename(new.target)))
-                if dup_strategy == SKIP_IDENTICAL and new.size > 0:
-                    # Each by its own size: a copy of a later file may be any of them.
-                    spot.dest.files_of_size(new.size).append(new.source)
-                promised[new.source] = new.target
-                items.append(new)
+                promise(new, spot)  # a later file may be a copy of any of them
 
     def family_plan(
         lead: str, members: list[str], kept: Families,
@@ -754,9 +834,10 @@ def build_plan(
     # Each leader brings its followers, so a follower is planned with it and not on its own.
     groups = families.groups() if families is not None else {}
     carried = {f for followers in groups.values() for f in followers}
-    for fp in _originals_first(files):
-        if fp in carried:
-            continue
+    order = [fp for fp in _originals_first(files) if fp not in carried]
+    if dup_strategy == SKIP_IDENTICAL:
+        compare_ahead()
+    for fp in order:
         job.look(fp)
         if fp in groups and families is not None:
             plan_family(fp, groups[fp], families)
@@ -1234,6 +1315,8 @@ def undo_run(
     failures: list[dict[str, Any]] = []
     conflicts: list[dict[str, str]] = []
     record = history.History(runs or [run])
+    if only is not None:
+        only = frozenset(only)  # asked for each item, and a run can have 100,000
 
     def fail(n: int, code: str, sentence: str, by: journal.Run | None = None) -> None:
         item = run.items[n]
