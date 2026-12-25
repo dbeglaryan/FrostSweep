@@ -18,9 +18,10 @@ import {
   type Doing, type ErrorContext, type Problem, type RestartState,
 } from './lib/errors';
 import {
-  addDraft, changedDrafts, commitTyped, deleteText, draftsOf, firstProblem, isEmptyDraft, prepareSave,
-  readMoveUnknown, renamedLeftOut, savedName, saveMoveUnknown, unsavedLine, type ProblemMap, type RuleDraft, type RuleField,
-  type RuleProblems,
+  addDraft, afterReading, changedDrafts, commitTyped, deleteText, draftsOf, fileNotices, firstProblem, isEmptyDraft,
+  isUnreadable, newNotices, prepareSave, readMoveUnknown, readWords, renamedLeftOut, savedName, savedRulesText, saveMoveUnknown,
+  sendRules, toCategories, unsavedLine,
+  type FileNotice, type FileState, type ProblemMap, type RuleDraft, type RuleField, type RuleProblems,
 } from './lib/rules';
 import {
   changedFolder, doneShare, lookedLine, readRunMark, readUndoMark, receiptFromRecord, receiptOf, saveRunMark, saveUndoMark,
@@ -80,17 +81,12 @@ interface RunState {
 }
 
 /** A problem as it is read out. */
-const spokenWords = ({ title, text }: Problem) => `${title} ${text}`;
+const spokenWords = ({ title, text }: Pick<Problem, 'title' | 'text'>) => `${title} ${text}`;
 /** What is said of a file service that does not run. The first is as report() says it. */
 const SERVICE_WORDS = ([null, 'failed', 'moving'] as const).map(state => spokenWords(restartProblem(state)));
 
-function toCategories(cfg: ConfigResponse): CategoryData[] {
-  return cfg.categories.map(name => ({
-    name,
-    extensions: (cfg.config[name] as string[]) || [],
-    destination: (cfg.config[`${name}_location`] as string) || '',
-  }));
-}
+/** The button of a notice that asks the file service for the rules once more. */
+const READ_AGAIN_ID = 'read-rules-again';
 
 /** What the record says of this run now: from `latest` when that is the one, else from the history. */
 async function recordOf(id: string | undefined, latest: UndoRun | null): Promise<UndoRun | null | undefined> {
@@ -122,6 +118,17 @@ export default function App() {
   const [known, setKnown] = useState<KnownFolders | null>(null);
   const [savedCategories, setSavedCategories] = useState<CategoryData[] | null>(null); // null = not loaded yet
   const [ruleWarnings, setRuleWarnings] = useState<RuleWarning[]>([]);
+  // The settings file, when something was wrong with it: what the page did about it, and the
+  // notices that were on Rules when the person left it, so Tidy does not show them any more.
+  const [fileState, setFileState] = useState<FileState>('');
+  const [seenFile, setSeenFile] = useState<string[]>([]);
+  // The saved rules, while the page asks whether they may take the place of changes. `saving`: a save
+  // found them, so the changes can also be saved over them.
+  const [readable, setReadable] = useState<{ cfg: ConfigResponse; saving: boolean } | null>(null);
+  // Set while the file service does not run: a new one reads the settings file anew, and can find
+  // something else in it.
+  const readBack = useRef(false);
+  const rulesCount = useRef(0);  // goes up with every reply that has the rules
   // The rules as they are on Rules, with the changes that are not saved yet, the one that is being
   // edited, and the messages under its fields.
   const [drafts, setDrafts] = useState<RuleDraft[]>([]);
@@ -208,8 +215,11 @@ export default function App() {
   const focusRules = useRef<string | null>(null);
 
   // quiet: another region reads these words, so the status region leaves them out (see statusFor).
+  // It does not take away what was said a moment ago about no view, which may not have been read yet: a
+  // file service that is back brings news of the rules and a new look, which ends right after.
   const say = useCallback((message: string, where: View | null, quiet = false) => {
-    setSaid({ id: ++sayId, message, view: where, quiet });
+    const next = { id: ++sayId, message, view: where, quiet };
+    setSaid(prev => (quiet && prev && prev.view === null ? prev : next));
   }, []);
 
   // Every request tells whether the file service answered it.
@@ -274,6 +284,11 @@ export default function App() {
   const configReady = savedCategories !== null;
   const changedRules = changedDrafts(drafts, savedCategories ?? NO_RULES);
   const dirty = configReady && changedRules.length > 0;
+  const unreadable = isUnreadable(ruleWarnings);
+  // The rules on the page may not be the saved ones, so nothing is written before those are read
+  const unsure = unreadable || fileState === 'apart';
+  // Not `deleting` itself: a rule that is no longer on the page asks nothing
+  const toDelete = drafts.find(d => d.id === deleting);
   const recentList = recent ?? [];
 
   // The folder looked through goes first in "Recent folders", on this computer.
@@ -418,6 +433,7 @@ export default function App() {
     focusHeading.current = true;
     setFindFocus(0);
     setSettingsNotes({});
+    if (view === 'rules') setSeenFile(ruleWarnings.map(w => w.detail));
     setView(next);
     // A rule that was opened and not changed is one row again the next time.
     closeRules();
@@ -501,10 +517,13 @@ export default function App() {
         setSavedCategories(cats);
         setDrafts(draftsOf(cats));
         setRuleWarnings(cfg.warnings ?? []);
+        readBack.current = false;
+        const about = fileNotices(cfg.warnings ?? []).map(spokenWords);
         if (!firstTry) {
-          say('Connected to the file service.', null);
+          about.unshift('Connected to the file service.');
           setShown(prev => (prev?.doing === 'connect' ? null : prev));
         }
+        if (about.length > 0) say(about.join(' '), null);
       } catch (e) {
         if (stopped) return;
         // The notice stays up while the retries go on, so it is shown once.
@@ -737,11 +756,132 @@ export default function App() {
   // again with them.
   const rulesCame = (cfg: ConfigResponse): CategoryData[] => {
     const cats = toCategories(cfg);
+    rulesCount.current += 1;
     planner.planUsed();
     setSavedCategories(cats);
     setRuleWarnings(cfg.warnings ?? []);
+    setFileState('');
     return cats;
   };
+  // The same, and what is on Rules goes: nothing there was changed, or the person gave the changes up.
+  const showRules = (cfg: ConfigResponse) => {
+    const cats = rulesCame(cfg);
+    setDrafts(draftsOf(cats));
+    setRuleProblems(new Map());
+    setEditing(prev => (cats.some(c => c.name === prev) ? prev : null));
+  };
+
+  // The rules were read again. Changes that are kept keep their rules too, so only the warnings are new.
+  const takeRules = (cfg: ConfigResponse, found: 'same' | 'replace' | 'keep') => {
+    if (found === 'replace') showRules(cfg);
+    else if (found === 'same') rulesCame(cfg);
+    else {
+      rulesCount.current += 1;
+      planner.planUsed();
+      setRuleWarnings(cfg.warnings ?? []);
+      setFileState('');
+    }
+  };
+  // The saved rules are others than those on the page, which has changes: the person decides.
+  const askAbout = (cfg: ConfigResponse, saving = false) => {
+    planner.planUsed();  // the file service sorts by the saved rules now
+    setFileState('apart');
+    setReadable({ cfg, saving });
+  };
+  const sayRead = (cfg: ConfigResponse, found: 'same' | 'replace' | 'keep', more = '') => {
+    const { text, noticed } = readWords(ruleWarnings, cfg, found === 'replace');
+    const words = [text, more].filter(Boolean).join(' ');
+    if (!words) return;
+    say(words, view === 'rules' && !noticed ? view : null);
+    if (noticed) setNoticeLine({ id: sayId, danger: false });
+  };
+  // Shows what was read. `again` is the rule that was to be deleted before that: the question comes
+  // once more, about the rule as it is saved, if there is one.
+  const showRead = (cfg: ConfigResponse, found: 'same' | 'replace' | 'keep', again: string | null) => {
+    clearProblem();
+    takeRules(cfg, found);
+    const there = again !== null && cfg.categories.includes(again);
+    sayRead(cfg, found, again !== null && !there ? `There is no ${categoryLabel(again)} rule in your saved rules.` : '');
+    if (there) setDeleting(again);
+  };
+
+  // Asks for the rules again. When their file could not be read, only this makes the file service read
+  // it once more.
+  const readRules = async (again: string | null = null) => {
+    lock({ doing: 'load-rules' });
+    try {
+      const cfg = await api.getConfig();
+      const found = afterReading(cfg, savedCategories ?? NO_RULES, dirty);
+      if (found === 'ask') {
+        askAbout(cfg);
+      } else if (isUnreadable(cfg.warnings ?? [])) {
+        takeRules(cfg, found);
+        setFileState('tried');
+        say(`The settings file still cannot be read.${dirty ? ' Your changes are still on screen.' : ''}`, view);
+      } else {
+        showRead(cfg, found, again);
+      }
+    } catch (e) {
+      report(e, { doing: 'connect' }, view);
+    }
+    setBusy(null);
+  };
+  // The question about the saved rules, answered. What is on the page now has a button or a heading for
+  // the focus.
+  const answerReadable = (cfg: ConfigResponse | null) => {
+    setReadable(null);
+    lockedFrom.current = { view, el: document.getElementById(READ_AGAIN_ID) };
+    setFocusTick(t => t + 1);
+    if (!cfg) return;
+    showRead(cfg, 'replace', null);
+  };
+
+  // The rules can change without this page: the program that held the settings file is done with it, or
+  // the file service started again and read something else. So the page asks by itself when the person
+  // comes back to the window or goes to Rules, and when the file service is back. It locks nothing, says
+  // nothing when all is as it was, and leaves alone what the person is doing: changes, a new rule, a
+  // question or a plan. Only for a file service that is back does it look at changes too, and then
+  // it asks about them.
+  const idle = configReady && !loading && !dialogOpen && !serviceDown && !toDelete && leavingFor === null && readable === null;
+  const mayRead = idle && !dirty && !drafts.some(isEmptyDraft);
+  const mayReadBack = idle && panel === null;
+  const readQuietly = useRef<(why: 'view' | 'window' | 'back') => void>(() => {});
+  const cameQuietly = useRef<(cfg: ConfigResponse, back: boolean) => void>(() => {});
+  useEffect(() => {
+    readQuietly.current = why => {
+      const back = why === 'back';
+      if (!(back ? mayReadBack : mayRead) || (why === 'view' && view !== 'rules' && !unsure)) return;
+      const count = rulesCount.current;
+      // A reply that comes after a save has the rules from before it
+      api.getConfig().then(cfg => { if (count === rulesCount.current) cameQuietly.current(cfg, back); }, () => {});
+    };
+    cameQuietly.current = (cfg, back) => {
+      if (!(back ? mayReadBack : mayRead)) {
+        if (back) readBack.current = true;  // once the person is done with what opened meanwhile
+        return;
+      }
+      const found = afterReading(cfg, savedCategories ?? NO_RULES, dirty);
+      if (found === 'ask') { askAbout(cfg); return; }
+      if (found === 'same' && JSON.stringify(cfg.warnings ?? []) === JSON.stringify(ruleWarnings)) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) lockedFrom.current = { view, el: active };
+      takeRules(cfg, found);
+      setFocusTick(t => t + 1);
+      sayRead(cfg, found);
+    };
+  });
+  useEffect(() => { readQuietly.current('view'); }, [view, dirty]);
+  useEffect(() => {
+    const read = () => readQuietly.current('window');
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, []);
+  useEffect(() => {
+    if (serviceDown) readBack.current = true;
+    if (!mayReadBack || !readBack.current) return;
+    readBack.current = false;
+    readQuietly.current('back');
+  }, [serviceDown, mayReadBack]);
 
   // Open the plan on screen. Nothing moves here.
   const handleReview = async () => {
@@ -1089,6 +1229,13 @@ export default function App() {
       return { words: `${problem.title} ${problem.text}`, problem };
     }
   };
+  // A settings file that cannot be written has its notice at the top of Rules, and the button that was
+  // pressed can be far below it. So the focus goes to Try again there, which brings it into sight.
+  const reportNotSaved = (e: unknown, doing: 'save-rules' | 'delete-rule') => {
+    report(e, { doing }, 'rules');
+    if (e instanceof api.ApiError && e.code === 'settings_not_saved') focusInRules(READ_AGAIN_ID);
+  };
+
   // Shows the messages at their fields: the first rule with one opens, with the focus in that field.
   const showRuleProblems = (rules: RuleDraft[], problems: ProblemMap) => {
     setDrafts(rules);
@@ -1100,8 +1247,13 @@ export default function App() {
     focusInRules(ruleFieldId(first.id, first.field));
   };
 
+  // What was read before a change was written: only the warnings can be other than on the page.
+  const readFirst = (cfg: ConfigResponse) => takeRules(cfg, 'keep');
+
   // Saves every rule on the page. What cannot be saved says so at its field and changes nothing.
-  const saveRules = async (): Promise<boolean> => {
+  // 'again': after a save that was refused, so the saved rules are read first. 'over': the person knows
+  // that these rules take the place of other saved ones.
+  const saveRules = async (how: 'first' | 'again' | 'over' = 'first'): Promise<boolean> => {
     clearProblem();
     const ready = prepareSave(drafts);
     if (firstProblem(ready.drafts, ready.problems)) {
@@ -1111,7 +1263,16 @@ export default function App() {
     lock({ doing: 'save-rules' });
     let saved = false;
     try {
-      const cats = rulesCame(await api.updateConfig(ready.rules));
+      const { sent, cfg } = await sendRules({
+        first: how === 'again' || (how === 'first' && unsure), saved: savedCategories ?? NO_RULES, dirty: true,
+        read: api.getConfig, write: () => api.updateConfig(ready.rules), onRead: readFirst,
+      });
+      if (!sent) {
+        setBusy(null);
+        askAbout(cfg, true);
+        return false;
+      }
+      const cats = rulesCame(cfg);
       saved = true;
       const at = ready.drafts.findIndex(d => d.id === editing);
       setDrafts(draftsOf(cats));
@@ -1119,7 +1280,8 @@ export default function App() {
       setRuleProblems(new Map());
       const leftOut = renamedLeftOut(planner.options.leftOut, ready.drafts);
       if (leftOut.join() !== planner.options.leftOut.join()) planner.setOptions({ ...planner.options, leftOut });
-      say('Rules saved.', 'rules');
+      // Its notice is new on the page then, and may be out of sight
+      say(['Rules saved.', ...newNotices(ruleWarnings, cfg.warnings ?? []).map(n => n.title)].join(' '), 'rules');
       focusInRules(at < 0 ? '' : ruleEditId(ready.rules[at].name));
     } catch (e) {
       // The file service names the rules it would not save, by their names on the page.
@@ -1134,7 +1296,7 @@ export default function App() {
         console.warn('FrostSweep could not save the rules:', e);
         showRuleProblems(ready.drafts, problems);
       } else {
-        report(e, { doing: 'save-rules' }, 'rules');
+        reportNotSaved(e, 'save-rules');
       }
     }
     setBusy(null);
@@ -1200,6 +1362,7 @@ export default function App() {
     setDrafts(prev => prev.filter(d => d.id !== id));
     focusInRules(ADD_RULE_ID);
   };
+  const notDeleted = useRef<string | null>(null);  // the saved name of the rule that could not be deleted, for Try again
   // Only this rule goes. Changes to other rules stay on the page as they are, not saved.
   const deleteRule = async (rule: RuleDraft) => {
     setDeleting(null);
@@ -1210,15 +1373,26 @@ export default function App() {
       // A name with a slash, which an older version could save, does not fit in the address of the
       // rule, so then the other rules are saved as they are, without it.
       const inAddress = !/[/\\]|^\.+$/.test(rule.saved);
-      rulesCame(inAddress ? await api.deleteRule(rule.saved)
-        : await api.updateConfig((savedCategories ?? NO_RULES).filter(r => r.name !== rule.saved)));
+      const name = rule.saved;
+      const { sent, cfg } = await sendRules({
+        first: unsure, saved: savedCategories ?? NO_RULES, dirty, read: api.getConfig, onRead: readFirst,
+        write: () => (inAddress ? api.deleteRule(name) : api.updateConfig((savedCategories ?? NO_RULES).filter(r => r.name !== name))),
+      });
+      if (!sent) {
+        // The question was about the rule on the page, and the saved one of that name can be another
+        setBusy(null);
+        if (dirty) askAbout(cfg); else showRead(cfg, 'replace', name);
+        return;
+      }
+      rulesCame(cfg);
       setDrafts(prev => prev.filter(d => d.id !== rule.id));
       setEditing(null);
       setRuleProblems(prev => new Map(prev).set(rule.id, {}));
       say(`Deleted the ${categoryLabel(rule.saved)} rule.`, 'rules');
       focusInRules('');
     } catch (e) {
-      report(e, { doing: 'delete-rule' }, 'rules');
+      notDeleted.current = rule.saved;
+      reportNotSaved(e, 'delete-rule');
     }
     setBusy(null);
   };
@@ -1321,7 +1495,7 @@ export default function App() {
 
   // The items of the menu bar do what their keys do, and only while those can be pressed. The desktop
   // app greys out the others.
-  const items = menuActions(keys, () => setPanel('about'), dialogOpen || panel !== null || deleting !== null || leavingFor !== null);
+  const items = menuActions(keys, () => setPanel('about'), dialogOpen || panel !== null || toDelete !== undefined || leavingFor !== null || readable !== null);
   const menuNow = useRef(items);
   useEffect(() => { menuNow.current = items; });
   useEffect(() => window.electronAPI?.onMenu?.(command => {
@@ -1342,6 +1516,10 @@ export default function App() {
     if (id === 'choose-folder') return chooseFolderHere;
     if (id === 'review-again') return handleReview;
     if (id === 'try-again') {
+      // The saved rules are read first, as the file service saves nothing before that if it could not read them
+      if (s.problem.kind === 'settings') {
+        return () => { if (s.doing === 'delete-rule') readRules(notDeleted.current); else saveRules('again'); };
+      }
       if (s.doing === 'check-undo') {
         return () => {
           clearProblem();
@@ -1352,6 +1530,7 @@ export default function App() {
       // A plan runs once, so trying a move again starts from a new plan, which needs approval.
       const again: Partial<Record<Doing, () => void>> = {
         look: handleScan, plan: handleReview, move: handleReview,
+        connect: configReady ? () => { readRules(); } : undefined,
         copies: handleDetectDuplicates, 'clear-history': () => setPanel('clear-history'), 'save-rules': () => { saveRules(); },
       };
       return again[s.doing] ?? null;
@@ -1367,6 +1546,19 @@ export default function App() {
   const noticeAction = here ? actionFor(here) : null;
   const otherWords = otherVersion && `${otherVersion.title} ${otherVersion.text}`;
   useEffect(() => { if (otherWords) say(otherWords, 'tidy'); }, [otherWords, say]);
+  // About the settings file: on Rules, and on Tidy, where files are sorted by the rules. There it goes
+  // once the person has seen it on Rules, unless the default rules are still in use.
+  const aboutFile = serviceDown ? [] : view === 'rules' ? fileNotices(ruleWarnings, fileState)
+    : view === 'tidy' ? fileNotices(ruleWarnings.filter(w => w.code === 'settings_unreadable' || !seenFile.includes(w.detail)), fileState) : [];
+  const fileAction = ({ code }: FileNotice) => {
+    // One Try again is enough: that of a save that was refused does the same
+    if (code === 'settings_unreadable' || code === 'other_rules') return shownProblem?.kind === 'settings' ? null : (
+      <button id={READ_AGAIN_ID} type="button" onClick={() => { readRules(); }} disabled={loading} className="fr-button">
+        {code === 'other_rules' ? 'Show saved rules…' : 'Try again'}
+      </button>
+    );
+    return view === 'rules' ? null : <button type="button" onClick={() => chooseView('rules')} className="fr-button">Open Rules</button>;
+  };
   const notice = (
     <>
       {serviceDown && (
@@ -1376,10 +1568,11 @@ export default function App() {
       {shownProblem && (
         <Notice tone={shownProblem.tone} title={shownProblem.title} text={shownProblem.text}>
           {noticeAction && shownProblem.action && (
-            <button onClick={noticeAction} disabled={loading} className="fr-button">{shownProblem.action.label}</button>
+            <button id={shownProblem.kind === 'settings' ? READ_AGAIN_ID : undefined} onClick={noticeAction} disabled={loading} className="fr-button">{shownProblem.action.label}</button>
           )}
         </Notice>
       )}
+      {aboutFile.map(n => <Notice key={n.code} tone="warn" title={n.title} text={n.text}>{fileAction(n)}</Notice>)}
     </>
   );
   const status = statusFor({
@@ -1429,7 +1622,7 @@ export default function App() {
         onMoveUnknown={moveUnknown => setOptions({ ...planner.options, moveUnknown })}
         onEdit={id => openRule(id, id === OTHER_RULE ? 'folder' : 'name')} onClose={closeRule} onChange={changeRule}
         onAddTypes={addTypes} onChooseFolder={chooseRuleFolder} onAdd={addRule} onDelete={askDelete}
-        onDiscard={discardRules} onSave={saveRules}
+        onDiscard={discardRules} onSave={() => { saveRules(); }}
       />
     );
   } else if (view === 'settings') {
@@ -1456,7 +1649,6 @@ export default function App() {
       />
     );
   }
-  const toDelete = drafts.find(d => d.id === deleting);
   // What the plan dialog says the filters are: the typed ones, and the rules left out.
   const planFilters = [describeFilters(planner.options.filters), leftOutLine(planner.options.leftOut, rules)]
     .filter(Boolean).join(' ');
@@ -1538,6 +1730,16 @@ export default function App() {
             actions={[
               { label: 'Discard changes', onClick: () => leaveRules(leavingFor, false) },
               { label: 'Save rules', look: 'main', onClick: () => leaveRules(leavingFor, true) },
+            ]}
+          />
+        )}
+        {readable && (
+          <ConfirmDialog
+            title="Show your saved rules?" cancel="Keep editing" onCancel={() => answerReadable(null)}
+            text={savedRulesText(unreadable, changedRules, readable.saving)}
+            actions={[
+              { label: 'Show saved rules', onClick: () => answerReadable(readable.cfg) },
+              ...(readable.saving ? [{ label: 'Save these rules', onClick: () => { setReadable(null); saveRules('over'); } }] : []),
             ]}
           />
         )}

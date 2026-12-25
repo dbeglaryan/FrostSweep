@@ -37,6 +37,7 @@ function loadMain({ isPackaged = false, python = {}, dialog = {}, menu = {}, dis
     on(event, fn) { (this.events[event] ??= []).push(fn); }
     loadURL(address) { (this.loaded ??= []).push(address); return Promise.resolve(); }
     setBackgroundColor() {}
+    setAccentColor() {}
     setProgressBar(value) { (this.bar ??= []).push(value); }
     flashFrame(on) { (this.flashes ??= []).push(on); }
     isFocused() { return this.focused !== false; }

@@ -6,7 +6,7 @@
 import type { JobStatus } from '../api/client.ts';
 import type { FolderCount, OrganizeResult, Plan, PlanItem, UndoResult, UndoRun } from '../types';
 import { baseName, describeNotDone, movedApart, notMoved, undoNotDone, type NotDone, type Problem } from './errors.ts';
-import { countFiles, countFolders, formatCount, formatWhen } from './format.ts';
+import { countFiles, countFolders, formatCount, formatWhen, fullStop } from './format.ts';
 import { folderOf, moveGroups, planCounts, reasonsLine, type MoveGroup, type PlanCounts } from './plan.ts';
 
 /**
@@ -286,7 +286,7 @@ export function receiptTitle(r: Receipt, locale?: string): string {
 /** Under the title: when, from where, and what Stop left behind. */
 export function receiptText(r: Receipt, now: Date = new Date(), locale?: string): string {
   if (r.moved === null) return 'Another window started this run, so this one cannot say how each file went.';
-  const from = `${formatWhen(r.started, now, { start: true })}${r.folder ? `, from ${r.folder}` : ''}.`;
+  const from = fullStop(`${formatWhen(r.started, now, { start: true, locale })}${r.folder ? `, from ${r.folder}` : ''}`);
   if (!r.stopped) {
     // From the record of the run, only the number of the files that stayed is known
     const lost = r.left > 0 ? ` ${countFiles(r.left, locale)} did not move.` : '';

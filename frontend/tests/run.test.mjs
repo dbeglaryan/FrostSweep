@@ -170,6 +170,7 @@ test('the receipt has the counts of the reply: moved, could not move, stopped an
   assert.deepEqual(done.groups.map(g => [g.categories[0], g.items.length]), [['images', 3], ['documents', 1]]);
   assert.equal(receiptTitle(done), 'Moved 4 files');
   assert.equal(receiptText(done, NOW, 'en-GB'), `Today at 14:02, from ${IN}. Nothing was replaced or deleted.`);
+  assert.equal(receiptText({ ...done, folder: '' }, NOW, 'en-CA'), 'Today at 2:02 p.m. Nothing was replaced or deleted.');
   assert.deepEqual(done.missed.map(d => d.path), [ITEMS[3].source]);
   assert.equal(stayedLine(done.stay), '1 stayed where it was, as the plan said: 1 project folder.');
 

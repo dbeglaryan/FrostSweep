@@ -6,11 +6,13 @@
 // end give each row with its code as well.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { ApiError, runPlan } from '../src/api/client.ts';
 import {
   causeOf, causesSentence, describeError, describeNotDone, movedApart, notMoved, notMovedProblem, notPutBackProblem,
   restartProblem, serviceProblem, undoNotDone, versionProblem, windowErrorDetails, WINDOW_PROBLEM,
 } from '../src/lib/errors.ts';
+import { formatWhen } from '../src/lib/format.ts';
 
 const PLAN = { doing: 'plan', folder: 'C:\\Users\\me\\Downloads' };
 const reply = (status, message, ctx = PLAN) => describeError(new ApiError(status, message), ctx);
@@ -487,8 +489,8 @@ test('a file that did not go back says why by its code, and names the run that h
     ['gone', 'moved-again', 'way', 'together', 'open']);
   const again = list(file('moved_again', { later_run: { run_id: 'r2', started: '2026-12-18T09:15:00' } }));
   const { text } = notPutBackProblem(again, { remaining: 0, locale: 'en-US' });
-  assert.match(text, /^a\.pdf was moved again by the run of 18 December 2026, .*, or changed before that\. Undo that run first, then press Put back again\.$/);
-  assert.match(describeNotDone(again[0], true), /^C:\\in\\Documents\\a\.pdf was moved again by the run of 18 December 2026/);
+  assert.match(text, /^a\.pdf was moved again by the run of December 18, 2026, 9:15 AM, or changed before that\. Undo that run first, then press Put back again\.$/);
+  assert.ok(describeNotDone(again[0], true).startsWith(`C:\\in\\Documents\\a.pdf was moved again by the run of ${formatWhen('2026-12-18T09:15:00')}, or`));
   // Closing a program helps none of these, and they are not gone
   const mixed = notPutBackProblem([...again, ...list(file('family'))], { remaining: 0, locale: 'en-US' }).text;
   assert.equal(mixed, '1 stayed with a file it is kept together with and 1 was moved again by a later run.');
@@ -545,11 +547,25 @@ test('the other codes by their words: folders, rules and receipts', () => {
   assert.equal(coded(500, 'internal_error', 'Something unexpected went wrong in FrostSweep.', { doing: 'move' }).title,
     'FrostSweep could not finish moving the files.');
 
+  const saving = cause => shown(coded(500, 'settings_not_saved', "Nothing was changed, because the settings could not be saved: [Errno 28] x: 'E:\\s\\c.json'", { doing: 'save-rules' }, cause));
+  assert.deepEqual(saving('no_space'), ['The rules were not saved.',
+    'Your changes are still on screen. There may be no free space on E:. Free some space, then try again.', 'Try again']);
+  // Windows gives this cause for a file another program has open too, so both reasons are named
+  assert.equal(saving('no_permission')[1], 'Your changes are still on screen. FrostSweep cannot write to its settings file. '
+    + "Another program may have it open, or its folder does not allow changes. Close that program or check the folder's permissions, then try again.");
+  assert.match(saving('other')[1], /still on screen\. .*Another program may have it open\./);
+  assert.deepEqual(shown(coded(500, 'settings_not_saved', 'x', { doing: 'delete-rule' }, 'other')).slice(0, 2),
+    ['The rule was not deleted.', 'It is still in your rules. FrostSweep could not use its settings file. Another program may have it open. Close that program, then try again.']);
+
   const save = { doing: 'receipt' };
   assert.equal(coded(400, 'nothing_to_export', 'No log data to export', save).title, 'There is no run to save yet.');
   assert.equal(coded(400, 'export_folder_missing', 'Parent directory does not exist: E:\\gone', save).title, 'E:\\gone is no longer there.');
-  assert.equal(coded(400, 'export_file_type', 'Export only supports .csv, .json, .txt, .log files', save).text,
-    'Choose a name that ends in .csv.');
+  // The types are those the engine takes
+  const [, types] = /if ext not in \(([^)]*)\):/.exec(readFileSync(new URL('../../backend/main.py', import.meta.url), 'utf8'));
+  const [first, ...rest] = types.match(/\.\w+/g);
+  const wrongType = coded(400, 'export_file_type', 'Export only supports .csv, .txt, .log files', save);
+  assert.equal(wrongType.title, `A receipt can only be saved as ${[first, ...rest.slice(0, -1)].join(', ')} or ${rest.at(-1)}.`);
+  assert.equal(wrongType.text, 'Choose a name that ends in .csv.');
   assert.deepEqual(shown(coded(403, 'export_failed', 'Permission denied writing to: C:\\Windows\\r.csv', save, 'no_permission')),
     ['FrostSweep cannot save to C:\\Windows\\r.csv.', 'Choose another place to save the receipt.', 'Try again']);
   // Windows refuses a write to a file another program has open as well

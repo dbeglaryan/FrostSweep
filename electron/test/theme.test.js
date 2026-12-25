@@ -12,12 +12,16 @@ const theme = require(path.join(DIST, 'theme.js'));
 
 // The window colours must be those of the page, or the window flashes a different colour.
 const { color } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'frost', 'tokens.json'), 'utf8'));
-const LIGHT = { bg: color.clear.light, text: color.text.light };
-const DARK = { bg: color.clear.dark, text: color.text.dark };
+const LIGHT = { bg: color.clear.light, text: color.text.light, shell: color.shell.light };
+const DARK = { bg: color.clear.dark, text: color.text.dark, shell: color.shell.dark };
 
 let root;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-theme-')); });
-afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); Object.defineProperty(process, 'platform', PLATFORM); });
+
+// The platform until the end of the test. main.js asks for it when it paints the window.
+const PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform');
+const onPlatform = value => Object.defineProperty(process, 'platform', { ...PLATFORM, value });
 
 test('only system, light and dark are accepted', () => {
   for (const ok of ['system', 'light', 'dark']) assert.ok(theme.isThemeChoice(ok), ok);
@@ -42,6 +46,11 @@ test('the window background is the page background of each theme', () => {
   assert.equal(theme.windowBackground(true).toLowerCase(), DARK.bg.toLowerCase());
 });
 
+test('the title bar has the colour of the top bar of the page in each theme', () => {
+  assert.equal(theme.titleBarColor(false).toLowerCase(), LIGHT.shell.toLowerCase());
+  assert.equal(theme.titleBarColor(true).toLowerCase(), DARK.shell.toLowerCase());
+});
+
 test('the starting page uses the tokens of both themes, the mark and no script', () => {
   const url = theme.startingPage();
   assert.ok(url.startsWith('data:text/html;charset=utf-8,'));
@@ -55,7 +64,7 @@ test('the starting page uses the tokens of both themes, the mark and no script',
 });
 
 // main.js with stand-ins for Electron and for the backend, which never starts here.
-function loadMain({ saved, systemDark = false } = {}) {
+function loadMain({ saved, systemDark = false, contrast = false } = {}) {
   const userData = path.join(root, 'userData-dev');
   fs.mkdirSync(userData, { recursive: true });
   if (saved) fs.writeFileSync(path.join(userData, 'theme.json'), JSON.stringify({ theme: saved }));
@@ -65,6 +74,7 @@ function loadMain({ saved, systemDark = false } = {}) {
   const listeners = {};
   const nativeTheme = {
     themeSource: 'system',
+    get shouldUseHighContrastColors() { return contrast; },
     get shouldUseDarkColors() { return this.themeSource === 'dark' || (this.themeSource === 'system' && systemDark); },
     on: (event, fn) => { listeners[event] = fn; },
   };
@@ -72,6 +82,7 @@ function loadMain({ saved, systemDark = false } = {}) {
     constructor(options) {
       this.options = options;
       this.backgrounds = [];
+      this.bars = [];
       this.loaded = [];
       this.sourceAtCreate = nativeTheme.themeSource;
       this.webContents = { on() {}, setWindowOpenHandler() {} };
@@ -80,6 +91,7 @@ function loadMain({ saved, systemDark = false } = {}) {
     on() {}
     loadURL(url) { this.loaded.push(url); return Promise.resolve(); }
     setBackgroundColor(colour) { this.backgrounds.push(colour); }
+    setAccentColor(colour) { this.bars.push(colour); }
     isDestroyed() { return false; }
     static getAllWindows() { return windows; }
   }
@@ -115,7 +127,7 @@ function loadMain({ saved, systemDark = false } = {}) {
   } finally {
     Module._load = realLoad;
   }
-  return { handlers, windows, listeners, nativeTheme, setDark: v => { systemDark = v; }, file: path.join(userData, 'theme.json') };
+  return { handlers, windows, listeners, nativeTheme, setDark: v => { systemDark = v; }, setContrast: v => { contrast = v; }, file: path.join(userData, 'theme.json') };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -170,6 +182,49 @@ test('with "system" the window follows when the system switches', async () => {
   main.setDark(true);
   main.listeners.updated();
   assert.equal(win.backgrounds.at(-1), DARK.bg);
+});
+
+test('the title bar of Windows opens in the colour of the page and follows every change of theme', async () => {
+  onPlatform('win32');
+  const main = loadMain({ saved: 'dark' });
+  await settle();
+  const [win] = main.windows;
+  assert.equal(win.options.accentColor, DARK.shell);
+  assert.equal(win.options.frame, undefined, 'the frame and its buttons stay those of the system');
+  assert.equal(win.options.titleBarStyle, undefined);
+  await main.handlers['theme:set']({}, 'light');
+  assert.equal(win.bars.at(-1), LIGHT.shell);
+  await main.handlers['theme:set']({}, 'system');
+  main.setDark(true);
+  main.listeners.updated();
+  assert.equal(win.bars.at(-1), DARK.shell);
+});
+
+test('a contrast theme of Windows keeps its own title bar', async () => {
+  onPlatform('win32');
+  const main = loadMain({ contrast: true });
+  await settle();
+  const [win] = main.windows;
+  assert.equal(win.options.accentColor, undefined);
+  main.setContrast(false);
+  main.listeners.updated();
+  assert.equal(win.bars.at(-1), LIGHT.shell);
+  main.setContrast(true);
+  main.listeners.updated();
+  assert.equal(win.bars.at(-1), null, 'back to what the system does');
+});
+
+test('only Windows is asked to colour a title bar', async () => {
+  for (const platform of ['darwin', 'linux']) {
+    onPlatform(platform);
+    const main = loadMain({ saved: 'dark' });
+    await settle();
+    const [win] = main.windows;
+    assert.ok(!('accentColor' in win.options), platform);
+    await main.handlers['theme:set']({}, 'light');
+    assert.deepEqual(win.bars, [], platform);
+    fs.rmSync(path.join(root, 'userData-dev'), { recursive: true, force: true });
+  }
 });
 
 test('the page reaches setTheme through the preload bridge on the same channel', async () => {

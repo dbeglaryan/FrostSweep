@@ -65,9 +65,11 @@ export default function PlanDialog({ phase = 'review', problem = null, job = nul
   // throws on an open dialog.
   useEffect(() => {
     if (dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
-    // In a very low window the whole dialog scrolls. A run begins at its top, where the squares are.
-    if (phase === 'moving') dialogRef.current?.scrollTo(0, 0);
-    dialogRef.current?.querySelector<HTMLElement>('[data-first]')?.focus();
+    // In a very low window the whole dialog scrolls. The plan opens at its top, not at Cancel, which is
+    // at its end. A run begins there too, where the squares are.
+    const opens = phase === 'review' || phase === 'moving';
+    dialogRef.current?.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: opens });
+    if (opens) dialogRef.current?.scrollTo(0, 0);
   }, [phase]);
 
   const save = async () => {

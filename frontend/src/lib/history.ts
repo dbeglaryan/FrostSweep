@@ -32,7 +32,7 @@ export function runState(run: HistoryRun, now: Date = new Date(), locale?: strin
   }
   if (run.back === run.moved) {
     // Records of earlier versions do not say when
-    return { kind: 'back', words: run.put_back ? `Put back ${formatWhenOn(run.put_back, now)}` : 'Put back', button: null };
+    return { kind: 'back', words: run.put_back ? `Put back ${formatWhenOn(run.put_back, now, locale)}` : 'Put back', button: null };
   }
   return {
     kind: 'partly',
@@ -41,10 +41,10 @@ export function runState(run: HistoryRun, now: Date = new Date(), locale?: strin
   };
 }
 
-// "on 10 December 2026, 18:52", but "today at 18:52"
-function formatWhenOn(when: string, now: Date): string {
-  const words = formatWhen(when, now);
-  return /^\d/.test(words) ? `on ${words}` : words;
+// "on December 10, 2026, 6:52 PM", but "today at 6:52 PM"
+function formatWhenOn(when: string, now: Date, locale?: string): string {
+  const words = formatWhen(when, now, { locale });
+  return /^(today|yesterday) /.test(words) ? words : `on ${words}`;
 }
 
 /** "Downloads · 211 moved, 1 stayed" */
@@ -59,12 +59,12 @@ export function foundLine(query: string, total: number, more: boolean, locale?: 
 }
 
 /** The lines under the name of a moved file: where it is now, and where it was. */
-export function fileLines(file: HistoryFile, now: Date = new Date()): [PathWords, PathWords] {
-  const moved = formatWhen(file.started, now);
+export function fileLines(file: HistoryFile, now: Date = new Date(), locale?: string): [PathWords, PathWords] {
+  const moved = formatWhen(file.started, now, { locale });
   const was = (after = ''): PathWords => ({ before: 'Was in ', path: folderOf(file.was), after: ` · moved ${moved}${after}` });
   // Its name can have changed, when the old one was taken
   const named = file.now && baseName(file.now) !== file.name ? `, called ${baseName(file.now)}` : '';
-  const later = file.later_run ? formatWhen(file.later_run.started, now) : '';
+  const later = file.later_run ? formatWhen(file.later_run.started, now, { locale }) : '';
   switch (file.state) {
     case 'moved': return [{ before: 'Now in ', path: folderOf(file.now!), after: named }, was()];
     case 'back': return [{ before: 'Back in ', path: folderOf(file.now!), after: named }, { before: `Moved ${moved}, then put back` }];

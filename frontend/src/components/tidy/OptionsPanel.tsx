@@ -16,6 +16,10 @@ interface Props {
   locked: boolean;
 }
 
+// The file service takes no year after 9999, and without a limit the field has room for one. No file is
+// older than the first day that computers count from.
+const DAYS = { min: '1970-01-01', max: '9999-12-31' };
+
 /**
  * The options of Tidy. Each change makes the plan again, 300 ms after the last one, so there is
  * nothing to apply. What to do with files that fit no rule is the same choice as on Rules. A name
@@ -75,12 +79,12 @@ export default function OptionsPanel({ options, onChange, rules, folder, counts,
       <div className="field-grid">
         <div>
           <label className="fr-label" htmlFor={`${id}-after`}>Changed after</label>
-          <input id={`${id}-after`} type="date" className="fr-field" value={filters.after_date ?? ''}
+          <input id={`${id}-after`} type="date" {...DAYS} className="fr-field" value={filters.after_date ?? ''}
             onChange={e => setFilter({ after_date: e.target.value || null })} />
         </div>
         <div>
           <label className="fr-label" htmlFor={`${id}-before`}>Changed before</label>
-          <input id={`${id}-before`} type="date" className="fr-field" value={filters.before_date ?? ''}
+          <input id={`${id}-before`} type="date" {...DAYS} className="fr-field" value={filters.before_date ?? ''}
             onChange={e => setFilter({ before_date: e.target.value || null })} />
         </div>
         <div>

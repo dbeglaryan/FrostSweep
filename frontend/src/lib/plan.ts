@@ -182,7 +182,7 @@ export function stayReasonOf(reason: string, code?: string | null): StayReason {
   return KIND_REASONS[stayKindOf({ reason, code: code ?? undefined })];
 }
 
-// The words the scan counts what it leaves alone by (FS-T3). They are the keys of its counts.
+// The words the scan counts what it leaves alone by. They are the keys of its counts.
 const LEFT_ALONE_REASONS: Record<string, StayReason> = {
   project: 'project', app: 'app', link: 'shortcut', system: 'protected', hidden: 'hidden', special: 'hidden',
   unfinished: 'unfinished', 'cloud-only': 'cloud', unreadable: 'unreadable', 'unknown type': 'no_rule',

@@ -23,7 +23,7 @@ Enter. In a narrow window, the magnifying glass at the top right opens the same 
 
 The strip under the page says "Nothing moves until you approve a plan. Every run can be
 undone, even after a restart." In Duplicates, Rules and Settings it names the last run instead, for
-example "Last run today at 14:02: moved 40 files out of Downloads. Every run can be undone.", with
+example "Last run today at 2:02 PM: moved 40 files out of Downloads. Every run can be undone.", with
 **Undo all…**. When the file service that moves the files is not running, the
 strip says so in every view.
 
@@ -441,7 +441,7 @@ These rules do not cover everything:
 
 ## 5) Undo
 **Undo all…** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
-was and what it moved, for example "Last run: today at 14:02" and "Moved 12 files out of Downloads into 3
+was and what it moved, for example "Last run: today at 2:02 PM" and "Moved 12 files out of Downloads into 3
 folders." **See what moved** on that card opens the receipt again, also after a restart. **History**
 (Ctrl+2) has **Undo all…** for every run that can be undone, not only the latest (see
 [History](#history)). The receipt and the strip at the bottom of **Duplicates**, **Rules** and **Settings** have **Undo all…** too. It works after FrostSweep is
@@ -472,7 +472,7 @@ settings folder, it says "FrostSweep could not check which files can be put back
 No file has moved because of that, and **Try again** checks once more.
 
 ## 6) The receipt
-The window of the move ends as its receipt, for example "Moved 211 files" and "Today at 14:02, from
+The window of the move ends as its receipt, for example "Moved 211 files" and "Today at 2:02 PM, from
 C:\Users\you\Downloads. Nothing was replaced or deleted." After **Stop** it says, for example, "Stopped
 after 121 files", and how many did not move.
 
@@ -486,7 +486,7 @@ after 121 files", and how many did not move.
 - **Save receipt…** (Ctrl+S) saves the moves of the run as a CSV file. It offers a name such as
   `FrostSweep receipt 2026-12-24 14-02.csv`.
 
-**Done** closes the receipt. **Tidy** then says, for example, "Downloads was tidied today at 14:02." and the
+**Done** closes the receipt. **Tidy** then says, for example, "Downloads was tidied today at 2:02 PM." and the
 focus goes to the card that names the run, with **Undo all…**. **Look through again** looks for anything new.
 
 **See what moved** on that card, and **Receipt** in **History**, open it again later. After a restart it comes
@@ -566,14 +566,30 @@ the page goes on where it was: rules you changed and did not save are still ther
 A file service that no longer answers, but may still be moving files, is never ended for this. The
 notice then says so, and what to do.
 
+If something is wrong with the file that holds your rules, **Tidy** and **Rules** say so at the top:
+- **Your saved rules were damaged.** FrostSweep started with its default rules. The damaged file is kept
+  in the settings folder, and the notice names it.
+- **Your own rules are not in use.** The file cannot be read now, for example because another program has
+  it open. FrostSweep uses its default rules and saves nothing until it can read yours again. **Try again**
+  does that, and so does opening **Rules** or coming back to the window. If you changed a rule meanwhile,
+  FrostSweep asks before your saved rules take the place of your changes, and before your changes take
+  the place of your saved rules. If you keep editing, a notice says that the page does not show your saved
+  rules, and **Show saved rules…** asks again.
+- **A copy of your earlier rules is kept.** You saved rules that were made while yours could not be read.
+  The notice names the copy, which is in the settings folder.
+
+**Open settings folder** in **Settings** opens that folder. If a change to a rule cannot be saved, a notice
+says why, your changes stay on screen, and **Try again** saves them once the file can be used.
+
 If the window itself fails, it shows "Something went wrong in this window" with **Reload window** and
 **Copy details**, which copies what went wrong for a problem report. It leaves out where FrostSweep is
 installed, as that can hold your name.
 
 ## Numbers and dates
 Sizes count in steps of 1,024 and show one decimal below 10, such as 4.2 MB and 18 MB. Counts use
-the digit grouping of your system, such as 1,204 files. A time is "today at 14:02", "yesterday at
-09:15" or "18 December 2026, 09:15", always with a 24-hour clock.
+the digit grouping of your system, such as 1,204 files. Dates and
+times follow the format of your computer too: "today at 2:02 PM" and "December 18, 2026, 9:15 AM" in the
+United States, "today at 14:02" and "18 December 2026, 09:15" in Britain. The month is always a word.
 
 ## Settings
 **Settings** (Ctrl+,) has:
@@ -607,6 +623,7 @@ again with the same rules.
 - **Light** and **Dark** stay as you chose them.
 
 The choice is saved on this computer, not in `frostsweep_config.json`. FrostSweep applies it before
-the window is drawn, so it never flashes the other theme. Text and controls meet the WCAG AA contrast
+the window is drawn, so it never flashes the other theme. On Windows the title bar has the colour of
+the page too. Text and controls meet the WCAG AA contrast
 minimum in both themes. FrostSweep also follows the system's settings for more contrast, contrast
 themes and reduced motion.

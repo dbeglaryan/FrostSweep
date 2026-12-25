@@ -20,7 +20,7 @@ export type ProblemAction =
 
 export type ProblemKind =
   | 'service' | 'refused' | 'protected' | 'missing' | 'folder-name' | 'busy' | 'stopped' | 'out-of-date' | 'journal' | 'run-missing'
-  | 'destination' | 'rule-name' | 'receipt' | 'not-moved' | 'not-put-back' | 'version' | 'other';
+  | 'destination' | 'rule-name' | 'receipt' | 'not-moved' | 'not-put-back' | 'version' | 'settings' | 'other';
 
 export interface Problem {
   kind: ProblemKind;
@@ -184,6 +184,21 @@ function journalProblem(cause: WriteCause, message: string, doing: Doing, detail
   return problem('journal', 'danger', title, text, 'try-again', detail);
 }
 
+// The rules stay as they were. Another program can hold their file, or the service could not read it
+// before: then it saves nothing until the page has asked for the rules again, which Try again does.
+function settingsProblem(cause: WriteCause, message: string, doing: Doing, detail: string): Problem {
+  const text = {
+    no_space: noSpaceText(message),
+    // Windows says the same of a file that another program has open and only lets others read
+    no_permission: 'FrostSweep cannot write to its settings file. Another program may have it open, or its folder does not allow changes. '
+      + "Close that program or check the folder's permissions, then try again.",
+    other: 'FrostSweep could not use its settings file. Another program may have it open. Close that program, then try again.',
+  }[cause];
+  const [title, kept] = doing === 'delete-rule' ? ['The rule was not deleted.', 'It is still in your rules.']
+    : ['The rules were not saved.', 'Your changes are still on screen.'];
+  return problem('settings', 'danger', title, `${kept} ${text}`, 'try-again', detail);
+}
+
 // The bold sentence for each kind of problem with the folder of a rule. A path that is not full
 // can be typed again; any other folder has to be another one.
 const DESTINATION_TITLES: Record<string, string> = {
@@ -276,7 +291,7 @@ function saveFolderGoneProblem(message: string, detail: string): Problem {
 }
 
 function saveTypeProblem(detail: string): Problem {
-  return problem('receipt', 'warn', 'A receipt can only be saved as .csv, .json, .txt or .log.',
+  return problem('receipt', 'warn', 'A receipt can only be saved as .csv, .txt or .log.',
     'Choose a name that ends in .csv.', 'try-again', detail);
 }
 
@@ -339,7 +354,7 @@ export type ErrorCode =
   | 'no_folder' | 'folder_missing' | 'not_a_folder' | 'reserved_name' | 'bad_destination' | 'bad_category_name'
   | 'unknown_category' | 'wrong_token' | 'wrong_host' | 'wrong_origin' | 'catch_all_category' | 'plan_with_dry_run' | 'nothing_to_export' | 'export_folder_missing' | 'export_file_type'
   | 'protected_folder' | 'busy' | 'stopped' | 'plan_out_of_date' | 'categories_changed' | 'run_missing' | 'unknown_items' | 'journal_write_failed'
-  | 'export_failed' | 'invalid_request' | 'not_found' | 'method_not_allowed' | 'internal_error' | 'http_error';
+  | 'settings_not_saved' | 'export_failed' | 'invalid_request' | 'not_found' | 'method_not_allowed' | 'internal_error' | 'http_error';
 
 type Handler = (err: ApiError, ctx: ErrorContext, detail: string) => Problem;
 
@@ -378,6 +393,7 @@ const BY_CODE: Record<ErrorCode, Handler> = {
   run_missing: (_err, _ctx, detail) => runMissingProblem(detail),
   unknown_items: unexplained,
   journal_write_failed: (err, ctx, detail) => journalProblem(writeCauseOf(err), err.message, ctx.doing, detail),
+  settings_not_saved: (err, ctx, detail) => settingsProblem(writeCauseOf(err), err.message, ctx.doing, detail),
   export_failed: (err, _ctx, detail) => saveFailedProblem(err.status, writeCauseOf(err), err.message, detail),
   invalid_request: unexplained,
   not_found: unexplained,
@@ -551,7 +567,8 @@ export function undoNotDone(errors: string[], listed?: UndoResult['not_put_back'
   });
 }
 
-const laterRun = (d: NotDone) => (d.laterRun ? ` by the run of ${formatWhen(d.laterRun)}` : ' by a later run');
+const laterRun = (d: NotDone, locale?: string) =>
+  (d.laterRun ? ` by the run of ${formatWhen(d.laterRun, undefined, { locale })}` : ' by a later run');
 
 /** One line for a file that did not move, or with `undo`, did not go back. */
 export function describeNotDone(d: NotDone, undo = false): string {
@@ -617,7 +634,7 @@ export function causesSentence(list: NotDone[], locale?: string): string {
   }), true);
 }
 
-/** The notice after a run when some files did not move (6.1 and 5.10), or null when all moved. */
+/** The notice after a run when some files did not move, or null when all moved. */
 export function notMovedProblem(list: NotDone[], folder: string, locale?: string): Problem | null {
   if (list.length === 0) return null;
   if (list.length === 1) {
@@ -632,7 +649,7 @@ export function notMovedProblem(list: NotDone[], folder: string, locale?: string
 }
 
 /**
- * The notice after Undo when some files could not go back (6.1), from the list of undoNotDone.
+ * The notice after Undo when some files could not go back, from the list of undoNotDone.
  * `remaining` is how many files of the run can still go back, as the file service counts them.
  * A file that is no longer where FrostSweep moved it cannot go back, so for it the notice offers
  * nothing to try again. The engine does not say where the others are, so without a folder the
@@ -661,7 +678,7 @@ export function notPutBackProblem(
     // Closing a program does not help these. "Show which" says it for each file.
     const [one] = stuck;
     text = list.length > 1 ? `${causesSentence(list, locale)}.`
-      : one.cause === 'moved-again' ? `${one.name} was moved again${laterRun(one)}, or changed before that. Undo that run first, ${again}`
+      : one.cause === 'moved-again' ? `${one.name} was moved again${laterRun(one, locale)}, or changed before that. Undo that run first, ${again}`
         : one.cause === 'way' ? `A folder on the way to ${one.name} was replaced or is now a link, so it stays where it is.`
           : `${one.name} stays with a file it is kept together with, which cannot go back.`;
     if (list.length > 1 && stuck.every(d => d.cause === 'moved-again')) text += ` Undo the later runs first, ${again}`;

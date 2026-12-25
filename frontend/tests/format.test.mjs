@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   countFiles, countFileTypes, countFolders, countItems, countRuns, extraCopiesUse, formatCount, formatDate,
-  formatDay, formatNumber, formatSize, formatTimeLeft, formatWhen, joinAnd, plural, receiptName, sentence,
+  formatDay, formatNumber, formatSize, formatTimeLeft, formatWhen, fullStop, joinAnd, plural, receiptName, sentence,
 } from '../src/lib/format.ts';
 
 const size = bytes => formatSize(bytes, 'en-US');
@@ -66,36 +66,73 @@ test('plurals', () => {
 
 test('today, yesterday and other days', () => {
   const now = new Date(2026, 11, 24, 15, 0);
-  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now), 'today at 14:02');
-  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, { start: true }), 'Today at 14:02');
-  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now), 'yesterday at 09:15');
-  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now, { start: true }), 'Yesterday at 09:15');
-  assert.equal(formatWhen(new Date(2026, 11, 18, 9, 15), now), '18 December 2026, 09:15');
+  const gb = { locale: 'en-GB' };
+  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, gb), 'today at 14:02');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, { ...gb, start: true }), 'Today at 14:02');
+  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now, gb), 'yesterday at 09:15');
+  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now, { ...gb, start: true }), 'Yesterday at 09:15');
+  assert.equal(formatWhen(new Date(2026, 11, 18, 9, 15), now, gb), '18 December 2026, 09:15');
   // Two days ago is a date, even at the same time of day
-  assert.equal(formatWhen(new Date(2026, 11, 22, 15, 0), now), '22 December 2026, 15:00');
+  assert.equal(formatWhen(new Date(2026, 11, 22, 15, 0), now, gb), '22 December 2026, 15:00');
   // Yesterday across a month and a year
-  assert.equal(formatWhen(new Date(2026, 1, 28, 23, 59), new Date(2026, 2, 1, 0, 1)), 'yesterday at 23:59');
-  assert.equal(formatWhen(new Date(2026, 11, 31, 22, 0), new Date(2027, 0, 1, 8, 0)), 'yesterday at 22:00');
+  assert.equal(formatWhen(new Date(2026, 1, 28, 23, 59), new Date(2026, 2, 1, 0, 1), gb), 'yesterday at 23:59');
+  assert.equal(formatWhen(new Date(2026, 11, 31, 22, 0), new Date(2027, 0, 1, 8, 0), gb), 'yesterday at 22:00');
   // The engine writes local times without a zone
-  assert.equal(formatWhen('2026-12-24T14:02:11', now), 'today at 14:02');
-  assert.equal(formatWhen('not a time', now), 'not a time');
+  assert.equal(formatWhen('2026-12-24T14:02:11', now, gb), 'today at 14:02');
+  assert.equal(formatWhen('not a time', now, gb), 'not a time');
 });
 
-test('the clock has 24 hours on every computer', () => {
+test('the clock and the order of a date follow the locale', () => {
   const now = new Date(2026, 11, 24, 15, 0);
-  assert.equal(formatWhen(new Date(2026, 11, 24, 0, 5), now), 'today at 00:05');
-  assert.equal(formatWhen(new Date(2026, 11, 24, 12, 0), now), 'today at 12:00');
-  // Nothing asks the computer how it writes a time
-  assert.doesNotMatch(readFileSync(new URL('../src/lib/format.ts', import.meta.url), 'utf8'), /hourCycle|hour12|toLocale|DateTimeFormat/);
+  const us = { locale: 'en-US' };
+  // An ordinary space before PM, which every font has
+  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, us), 'today at 2:02 PM');
+  assert.equal(formatWhen(new Date(2026, 11, 18, 9, 15), now, us), 'December 18, 2026, 9:15 AM');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 0, 5), now, us), 'today at 12:05 AM');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 12, 0), now, us), 'today at 12:00 PM');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 0, 5), now, { locale: 'de-DE' }), 'today at 00:05');
+  assert.equal(formatWhen(new Date(2026, 11, 18, 17, 28), now, { locale: 'de-DE' }), '18. Dezember 2026, 17:28');
 });
 
-test('months are never numbers alone', () => {
+test('without a locale, the format is that of the computer', () => {
+  const at = new Date(2026, 9, 14, 17, 28);
+  const { locale } = new Intl.DateTimeFormat().resolvedOptions();
+  assert.equal(formatDate(at), formatDate(at, locale));
+  assert.equal(formatWhen(at, at), formatWhen(at, at, { locale }));
+});
+
+test('months are never numbers alone, and digits and years are those of the date fields', () => {
   for (let month = 0; month < 12; month++) {
-    assert.match(formatDate(new Date(2026, month, 1)), /^1 [A-Z][a-z]{2,8} 2026$/);
+    assert.match(formatDate(new Date(2026, month, 1), 'en-GB'), /^1 [A-Z][a-z]{2,8} 2026$/);
+    assert.match(formatDate(new Date(2026, month, 1), 'en-US'), /^[A-Z][a-z]{2,8} 1, 2026$/);
   }
-  assert.equal(formatDate(new Date(2026, 9, 14)), '14 October 2026');
-  assert.equal(formatDay('2026-12-01'), '1 December 2026');
-  assert.equal(formatDay('2026-01-31'), '31 January 2026');
+  for (const locale of ['ar-EG', 'th-TH']) assert.match(formatDate(new Date(2026, 9, 14), locale), /^14 .*2026$/, locale);
+  assert.equal(formatDay('2026-12-01', 'en-GB'), '1 December 2026');
+  assert.equal(formatDay('2026-01-31', 'en-US'), 'January 31, 2026');
+  assert.equal(formatDay('0024-01-31', 'en-US'), 'January 31, 24', 'a year that is still being typed');
+  assert.equal(formatDay('soon', 'en-US'), 'soon');
+});
+
+test('times and filter days follow the time zone of the computer, also when it changes', () => {
+  const was = process.env.TZ;
+  const at = new Date(Date.UTC(2026, 5, 16, 1, 5));
+  const us = { locale: 'en-US' };
+  try {
+    for (const [zone, words] of [['America/New_York', '9:05 PM'], ['America/Los_Angeles', '6:05 PM'], ['Asia/Tokyo', '10:05 AM']]) {
+      process.env.TZ = zone;
+      assert.equal(formatWhen(at, at, us), `today at ${words}`, zone);
+      assert.equal(formatDay('2026-06-15', 'en-US'), 'June 15, 2026', zone);
+    }
+  } finally {
+    if (was === undefined) delete process.env.TZ; else process.env.TZ = was;
+  }
+});
+
+test('a sentence that ends with a time has one full stop', () => {
+  assert.equal(fullStop('Messy was tidied today at 2:02 PM'), 'Messy was tidied today at 2:02 PM.');
+  const at = new Date(2026, 11, 24, 17, 28);
+  assert.equal(fullStop(`Messy was tidied ${formatWhen(at, at, { locale: 'en-CA' })}`), 'Messy was tidied today at 5:28 p.m.');
+  assert.match(readFileSync(new URL('../src/views/TidyView.tsx', import.meta.url), 'utf8'), /fullStop\(`\$\{name\} was tidied \$\{planner\.tidiedWhen\}`\)/);
 });
 
 test('the time left while moving', () => {

@@ -9,10 +9,10 @@ export type ThemeChoice = 'system' | 'light' | 'dark';
 
 const CHOICES: readonly string[] = ['system', 'light', 'dark'];
 
-/** The page and its text in each theme: clear and text in frontend/src/frost/tokens.json. */
+/** The page, its text and the frame around it in each theme: clear, text and shell in frontend/src/frost/tokens.json. */
 export const THEME_COLORS = {
-  light: { bg: '#FFFFFF', text: '#0C181E' },
-  dark: { bg: '#000000', text: '#E8F0F4' },
+  light: { bg: '#FFFFFF', text: '#0C181E', shell: '#E2EBF0' },
+  dark: { bg: '#000000', text: '#E8F0F4', shell: '#000000' },
 } as const;
 
 // The mark is one file, which the page shows as well: from the built page, or from its source in
@@ -52,6 +52,11 @@ export function saveTheme(file: string, choice: ThemeChoice): void {
 /** The window background, so the window never shows white before a dark page. */
 export function windowBackground(dark: boolean): string {
   return dark ? THEME_COLORS.dark.bg : THEME_COLORS.light.bg;
+}
+
+/** The title bar of Windows, in the colour of the top bar right under it. */
+export function titleBarColor(dark: boolean): string {
+  return dark ? THEME_COLORS.dark.shell : THEME_COLORS.light.shell;
 }
 
 /**

@@ -6,6 +6,7 @@ import { syncNotices, togetherLine } from '../lib/details';
 import { baseName, describeError } from '../lib/errors';
 import { optionsLine, type TidyOptions } from '../lib/filters';
 import type { FolderChoice } from '../lib/folders';
+import { fullStop } from '../lib/format';
 import { planCounts, planTitle } from '../lib/plan';
 import type { LastRun } from '../lib/run';
 import { keyLabel, keyShortcut } from '../lib/shell';
@@ -113,7 +114,7 @@ export default function TidyView(p: Props) {
     );
   } else if (state === 'tidied') {
     summary = (
-      <PlanSummary small={`${name} was tidied ${planner.tidiedWhen}.`} title="Look through it again to see if anything new needs sorting.">
+      <PlanSummary small={fullStop(`${name} was tidied ${planner.tidiedWhen}`)} title="Look through it again to see if anything new needs sorting.">
         <button id="look-through" type="button" className="fr-button fr-button-main fr-button-large" aria-keyshortcuts="F5" disabled={p.locked} onClick={p.onLookAgain}>
           <RefreshCw className="fr-icon" aria-hidden="true" /> Look through again
         </button>

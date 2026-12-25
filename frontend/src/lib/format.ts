@@ -1,13 +1,8 @@
 // Sizes, counts, plurals, dates and durations, in one place so that every view writes them the same way.
-// Digit grouping follows the system's locale. The functions that need it take a locale as their last
-// argument, so tests get the same result on any computer. Dates and times are written as English words
-// with a 24-hour clock everywhere, as the app is in English.
+// Digit grouping, dates and the 12 or 24-hour clock follow the system's locale. Every function that
+// needs it takes a locale as its last argument, so tests get the same result on any computer.
 
 const UNITS = ['KB', 'MB', 'GB', 'TB', 'PB'];
-// The words around a date are English, so its month is too. A month is never a number alone.
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
-];
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
@@ -102,42 +97,72 @@ export function sentence(phrase: string): string {
   return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
+/** The text with a full stop, unless it ends with one: "5:28 p.m." is how Canada writes a time. */
+export function fullStop(text: string): string {
+  return text.endsWith('.') ? text : `${text}.`;
+}
+
 const twoDigits = (n: number) => String(n).padStart(2, '0');
 
-/** "14:02", on every computer. */
-export function formatTime(date: Date): string {
-  return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
+// A long date has its month as a word: 10/14/26 is another day in another country. The digits are 0 to 9
+// as in every other number here, and the year is the one the date fields show.
+const STYLES = {
+  time: { timeStyle: 'short' }, date: { dateStyle: 'long', calendar: 'gregory' },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+// A format keeps the time zone it was made in, and the computer's can change while the window is open.
+// So it writes UTC, of a date that has in UTC what the clock on the wall says now.
+function dated(date: Date, style: keyof typeof STYLES, locale?: string): string {
+  const key = `${locale ?? ''}|${style}`;
+  let format = dateFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { ...STYLES[style], numberingSystem: 'latn', timeZone: 'UTC' });
+    dateFormats.set(key, format);
+  }
+  const wall = new Date(Date.UTC(2000, 0, 1, date.getHours(), date.getMinutes()));
+  wall.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());  // Date.UTC(24, …) would be 1924
+  // Some locales put a narrow space before PM, which the app's font does not have
+  return format.format(wall).replace(/[\u00a0\u202f]/g, ' ');
 }
 
-/** "18 December 2026". */
-export function formatDate(date: Date): string {
-  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+/** "2:02 PM" or "14:02", by the locale's clock. */
+export function formatTime(date: Date, locale?: string): string {
+  return dated(date, 'time', locale);
 }
 
-/** A date field's value, "2026-12-01", as "1 December 2026". Read as written, so no time zone moves it. */
-export function formatDay(isoDay: string): string {
+/** "December 18, 2026" or "18 December 2026", in the locale's order. */
+export function formatDate(date: Date, locale?: string): string {
+  return dated(date, 'date', locale);
+}
+
+/** A date field's value, "2026-12-01", as formatDate writes it. Read as written, so no time zone moves it. */
+export function formatDay(isoDay: string, locale?: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
-  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}` : isoDay;
+  if (!m) return isoDay;
+  const day = new Date(2000, 0, 1);
+  day.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));  // new Date(24, …) would be 1924
+  return formatDate(day, locale);
 }
 
 /**
- * When something happened: "today at 14:02", "yesterday at 09:15", otherwise "18 December 2026, 09:15".
- * With start, the first word has a capital: "Today at 14:02". A time the engine wrote without a
+ * When something happened: "today at 2:02 PM", "yesterday at 9:15 AM", otherwise "December 18, 2026, 9:15 AM",
+ * or as the locale writes them. With start, the first word has a capital: "Today at 2:02 PM". A time the engine wrote without a
  * zone, such as "2026-12-24T14:02:11", is read as this computer's time, which is how it was written.
  */
 export function formatWhen(
-  when: Date | string, now: Date = new Date(), { start = false }: { start?: boolean } = {},
+  when: Date | string, now: Date = new Date(), { start = false, locale }: { start?: boolean; locale?: string } = {},
 ): string {
   const date = typeof when === 'string' ? new Date(when) : when;
   if (Number.isNaN(date.getTime())) return typeof when === 'string' ? when : '';
-  const time = formatTime(date);
+  const time = formatTime(date, locale);
   const sameDay = (a: Date, b: Date) =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   if (sameDay(date, now)) return `${start ? 'Today' : 'today'} at ${time}`;
   if (sameDay(date, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) {
     return `${start ? 'Yesterday' : 'yesterday'} at ${time}`;
   }
-  return `${formatDate(date)}, ${time}`;
+  return `${formatDate(date, locale)}, ${time}`;
 }
 
 /**

@@ -58,12 +58,14 @@ test('a type a ticked rule takes as part of a longer one can still move', () => 
 test('filters are described in one sentence', () => {
   assert.equal(describeFilters({}), '');
   assert.equal(describeFilters({ ext_blacklist: ['.tmp'], min_size_mb: 0 }, 'en-US'), 'At least 0 MB and no .tmp files.');
-  assert.equal(describeFilters({ after_date: '2026-12-01', min_size_mb: 1 }, 'en-US'), 'Changed after 1 December 2026 and at least 1 MB.');
+  assert.equal(describeFilters({ after_date: '2026-12-01', min_size_mb: 1 }, 'en-US'), 'Changed after December 1, 2026 and at least 1 MB.');
   assert.equal(
     describeFilters({ before_date: '2026-01-31', max_size_mb: 2.5, ext_whitelist: ['.pdf', '.docx'], ext_blacklist: ['.iso', '.tmp'] }, 'en-US'),
-    'Changed before 31 January 2026, at most 2.5 MB, only .pdf and .docx files and no .iso or .tmp files.');
+    'Changed before January 31, 2026, at most 2.5 MB, only .pdf and .docx files and no .iso or .tmp files.');
   // An empty list of allowed types lets nothing through
   assert.equal(describeFilters({ ext_whitelist: [] }), 'No file types.');
+  // Hungarian ends a date with a full stop of its own
+  assert.equal(describeFilters({ after_date: '2026-12-01' }, 'hu-HU'), 'Changed after 2026. december 1.');
 });
 
 test('the plan is grouped by the folder files go into, most files first', () => {
@@ -90,7 +92,7 @@ test('sizes and counts read well', () => {
 });
 
 test('a row that stays says why in plain words', () => {
-  // The rows of "Stay where they are" (5.8), by the engine's sentence when it sends no code
+  // The rows of "Stay where they are", by the engine's sentence when it sends no code
   const why = reason => stayRows('C:\\in', [{ source: 'C:\\in\\a', reason, match: null }], 0, 'this PC')[0];
   assert.deepEqual([why('Hidden').label, why('Hidden').why], ['1 hidden or system file', 'Your computer uses it. Moving it could break something.']);
   assert.equal(why('Identical copy').why, 'The same file is already in the folder it would go to.');

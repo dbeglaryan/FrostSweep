@@ -46,7 +46,7 @@ export type Busy =
   // file: the one it has come to, once the file service has said so. total can be fewer than count.
   | { doing: 'move' | 'undo'; count: number | null; file?: number; total?: number }
   | { doing: 'done' | 'stopped'; count: number | null }  // the receipt is open
-  | { doing: 'save-rules' | 'clear-history' };
+  | { doing: 'save-rules' | 'load-rules' | 'clear-history' };
 
 /**
  * The window title, which is also the name of the taskbar button. Moving, putting

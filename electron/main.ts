@@ -8,7 +8,7 @@ import { DEV_URL, UI_URL, isAppPage } from './page';
 import { callBackend, getApiInfo, restartPython, startPython, stopPython, type ApiInfo } from './python';
 import { openFolder } from './open';
 import { showInFolder } from './show';
-import { isThemeChoice, readSavedTheme, saveTheme, startingPage, windowBackground, type ThemeChoice } from './theme';
+import { isThemeChoice, readSavedTheme, saveTheme, startingPage, titleBarColor, windowBackground, type ThemeChoice } from './theme';
 
 // Must match the application-name meta tag in frontend/index.html
 const UI_MARKER = '<meta name="application-name" content="FrostSweep"';
@@ -24,8 +24,13 @@ if (!app.isPackaged) {
 
 const themeFile = () => path.join(app.getPath('userData'), 'theme.json');
 
+// Windows can paint title bars in the accent colour of the person, a bright bar over a black page. So
+// the bar gets the colour of the page's own frame, active or not. A contrast theme keeps its own colours.
+const titleBar = () => (nativeTheme.shouldUseHighContrastColors ? null : titleBarColor(nativeTheme.shouldUseDarkColors));
+
 function paintWindow() {
   mainWindow?.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors));
+  if (process.platform === 'win32') mainWindow?.setAccentColor(titleBar());
 }
 
 // The page saves the choice itself and sends it on every start and every change.
@@ -354,6 +359,7 @@ async function createWindow() {
     autoHideMenuBar: true,
     title: 'FrostSweep',
     backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
+    ...(process.platform === 'win32' ? { accentColor: titleBar() ?? undefined } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

@@ -88,6 +88,12 @@ test('"Add a rule" and "Edit rules" each do what they say', async () => {
   assert.match(app, /onEditRule=\{rule => \{ closePlan\(\); editRule\(rule\); \}\}/);
 });
 
+test('the plan opens at its top, though Cancel at its end has the focus', () => {
+  const dialog = readFileSync(new URL('../src/components/PlanDialog.tsx', import.meta.url), 'utf8');
+  assert.match(dialog, /const opens = phase === 'review' \|\| phase === 'moving';\s*dialogRef[^\n]*\[data-first\]'\)\?\.focus\(\{ preventScroll: opens \}\);\s*if \(opens\) dialogRef\.current\?\.scrollTo\(0, 0\);/);
+  assert.match(draw({ items: [move('a.jpg')] }), /<button[^>]*data-first[^>]*>Cancel</);
+});
+
 test('where files were downloaded from is asked for this plan only, and not once it closes', () => {
   const dialog = readFileSync(new URL('../src/components/plan/ReviewView.tsx', import.meta.url), 'utf8');
   assert.match(dialog, /createOrigins\(sources => getOrigins\(plan\.plan_id, sources\)\)/);

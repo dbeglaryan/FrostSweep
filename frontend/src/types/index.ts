@@ -188,12 +188,21 @@ export interface ConfigResponse {
   warnings?: RuleWarning[];
 }
 
-/** A file type that more than one rule lists ('overlap'), or that no file can match ('never_matches'). */
+/**
+ * What was wrong with the settings file: it was damaged, it cannot be read now, or a copy of it was
+ * kept because a save took the place of rules that nobody had seen.
+ */
+export type SettingsFileCode = 'settings_damaged' | 'settings_unreadable' | 'settings_kept';
+
+/**
+ * A file type that more than one rule lists ('overlap'), or that no file can match ('never_matches').
+ * Or a SettingsFileCode, which is about no type and no rule, so those two are empty.
+ */
 export interface RuleWarning {
   code: string;
   extension: string;
   categories: string[];  // the rules that list it, the one that gets its files first
-  detail: string;        // the same as a sentence. The page has words of its own.
+  detail: string;        // the same as a sentence. The page has words of its own for a file type.
 }
 
 export interface CategoryData {

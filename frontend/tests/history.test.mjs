@@ -11,6 +11,7 @@ import { findMoved, getHistory, getRun, undoOrganize } from '../src/api/client.t
 import {
   fileLines, foundLine, putBackWords, receiptOfRecord, runLine, runState, undoRunOf, unreadableNotice,
 } from '../src/lib/history.ts';
+import { formatWhen } from '../src/lib/format.ts';
 import { receiptText, receiptTitle } from '../src/lib/run.ts';
 
 const NOW = new Date(2026, 11, 24, 15, 0);
@@ -53,6 +54,9 @@ test('a run says in words whether its files can go back, with the button that do
   assert.deepEqual(state(), ['undoable', 'Can be undone', 'Undo all…']);
   assert.deepEqual(state({ moved: 23, can_go_back: 0, back: 23, put_back: '2026-12-10T18:52:00' }), ['back', 'Put back on 10 December 2026, 18:52', null]);
   assert.deepEqual(state({ can_go_back: 0, back: 64, put_back: '2026-12-24T14:10:00' }), ['back', 'Put back today at 14:10', null]);
+  // A date can start with its month
+  assert.equal(runState(run({ can_go_back: 0, back: 64, put_back: '2026-12-10T18:52:00' }), NOW, 'en-US').words, 'Put back on December 10, 2026, 6:52 PM');
+  assert.equal(runState(run({ can_go_back: 0, back: 64, put_back: '2026-12-23T18:52:00' }), NOW, 'en-US').words, 'Put back yesterday at 6:52 PM');
   assert.deepEqual(state({ can_go_back: 0, back: 64 }), ['back', 'Put back', null], 'a record of an earlier version');
   assert.deepEqual(state({ moved: 1140, can_go_back: 1128, back: 12 }), ['partly', 'Partly put back: 12 of 1,140', 'Put back the rest…']);
   assert.deepEqual(state({ can_go_back: 0, back: 60, gone: 4 }), ['partly', 'Partly put back: 60 of 64', null], 'nothing is left to put back');
@@ -64,7 +68,7 @@ test('a run says in words whether its files can go back, with the button that do
 });
 
 test('a file says where it is now and where it was, also when nothing proves where a later run put it', () => {
-  const lines = over => fileLines(file(over), NOW).map(w => `${w.before}${w.path ?? ''}${w.after ?? ''}`);
+  const lines = over => fileLines(file(over), NOW, 'en-GB').map(w => `${w.before}${w.path ?? ''}${w.after ?? ''}`);
   assert.deepEqual(fileLines(file(), NOW).map(w => w.path), [`${IN}\\Documents`, IN], 'the paths alone, for the font of paths');
   assert.deepEqual(lines(), [`Now in ${IN}\\Documents`, `Was in ${IN} · moved today at 14:02`]);
   assert.deepEqual(lines({ now: `${IN}\\Documents\\invoice_1.pdf` })[0], `Now in ${IN}\\Documents, called invoice_1.pdf`);
@@ -89,7 +93,7 @@ test('what was found is counted, and said when nothing was', () => {
 test('every run has its receipt, and only one whose files can go back has Undo', () => {
   const html = view({ history: { runs: [run(), run({ id: 'r0', can_go_back: 0, back: 64 }), run({ id: 'ra', can_go_back: 4, back: 60 })] } });
   assert.deepEqual(buttons(html), ['Undo all…', 'Receipt', 'Receipt', 'Put back the rest…', 'Receipt']);
-  assert.match(html, /aria-label="Undo all… 18 December 2026, [^"]*"/, 'each button names its run');
+  assert.ok(html.includes(`aria-label="Undo all… ${formatWhen(run().started)}`), 'each button names its run');
   assert.ok(buttons(view({ locked: true })).length === 2 && !/<button(?![^>]*disabled)/.test(view({ locked: true })));
 });
 

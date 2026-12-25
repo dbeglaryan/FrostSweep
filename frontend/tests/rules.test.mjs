@@ -2,11 +2,12 @@
 // The Rules page without React: what a change is, what stops a save, and the words beside a rule.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { ApiError } from '../src/api/client.ts';
 import { describeError, ruleFieldProblems } from '../src/lib/errors.ts';
 import {
-  addDraft, changedDrafts, cleanType, commitTyped, deleteText, draftsOf, firstProblem, goesTo, prepareSave,
-  protectedExamples, readMoveUnknown, renamedLeftOut, savedName, saveMoveUnknown, typesChange, typesLine, unmatchedFolder,
+  addDraft, afterReading, changedDrafts, cleanType, commitTyped, deleteText, draftsOf, fileNotices, firstProblem, goesTo, isUnreadable, newNotices, prepareSave,
+  protectedExamples, readMoveUnknown, readWords, renamedLeftOut, savedName, savedRulesText, saveMoveUnknown, sendRules, toCategories, typesChange, typesLine, unmatchedFolder,
   unsavedLine, warningLines,
 } from '../src/lib/rules.ts';
 
@@ -138,6 +139,117 @@ test('the words of a row', () => {
   assert.equal(typesLine(many.slice(0, 7)), '.a, .b, .c, .d, .e, .f and .g');
   assert.match(protectedExamples('win32'), /C:\\Windows/);
   assert.match(protectedExamples('darwin'), /\/Applications/);
+});
+
+const FILE = code => ({ code, extension: '', categories: [], detail: `What happened: ${code}.` });
+
+test('each thing that can be wrong with the settings file has a notice, with the words of the file service', () => {
+  const engine = readFileSync(new URL('../../backend/main.py', import.meta.url), 'utf8');
+  const codes = [...engine.matchAll(/_file_warning\('(\w+)'/g)].map(m => m[1]);
+  assert.deepEqual([...codes].sort(), ['settings_damaged', 'settings_kept', 'settings_unreadable']);
+  const type = { code: 'overlap', extension: '.jpg', categories: ['images', 'setup_files'], detail: 'About a type.' };
+  const all = [...codes.map(FILE), type, FILE('constructor')];
+  assert.deepEqual(fileNotices(all).map(n => n.code), codes);
+  assert.deepEqual(fileNotices(all).map(n => n.text), codes.map(c => `What happened: ${c}.`));
+  assert.equal(new Set(fileNotices(all).map(n => n.title)).size, 3);
+  assert.deepEqual(warningLines(draftsOf(SAVED)[0], codes.map(FILE), draftsOf(SAVED)), [], 'it is about no rule');
+  assert.ok(isUnreadable(all) && !isUnreadable([FILE('settings_damaged'), type]));
+  // Try again that did not help says so
+  assert.equal(fileNotices([FILE('settings_unreadable')], 'tried')[0].title, 'The settings file still cannot be read.');
+  assert.deepEqual(fileNotices([FILE('settings_damaged')], 'tried'), fileNotices([FILE('settings_damaged')]));
+  // Once it was read, "cannot be read" is no longer true, but the page still shows other rules
+  assert.deepEqual(fileNotices([FILE('settings_unreadable')], 'apart').map(n => n.code), ['other_rules']);
+});
+
+const reply = (rules, ...warnings) => ({
+  categories: rules.map(r => r.name), warnings,
+  config: Object.fromEntries(rules.flatMap(r => [[r.name, r.extensions], [`${r.name}_location`, r.destination]])),
+});
+
+test('rules that are read again never take the place of changes without asking', () => {
+  assert.deepEqual(toCategories(reply(SAVED)), SAVED);
+  const own = [{ ...SAVED[0], destination: 'D:\\Photos' }, ...SAVED.slice(1)];
+  const unread = FILE('settings_unreadable');
+  assert.equal(afterReading(reply(own), SAVED, false), 'replace');
+  assert.equal(afterReading(reply(own), SAVED, true), 'ask');
+  // The changes were made to these very rules, so they still fit
+  for (const dirty of [false, true]) assert.equal(afterReading(reply(SAVED), SAVED, dirty), 'same');
+  // Nothing to give the changes up for yet
+  assert.equal(afterReading(reply(own, unread), SAVED, true), 'keep');
+  assert.equal(afterReading(reply(own, unread), SAVED, false), 'replace');
+  assert.equal(afterReading(reply(own, FILE('settings_damaged')), SAVED, true), 'keep');
+});
+
+// A file service as the page sees it: it reads its file when it starts, and once more when it is asked
+// for the rules after it could not. It keeps no copy, as one that started again since does not know
+// that the page shows the default rules.
+class Service {
+  file = OWN; held = false; writes = 0;
+  constructor() { this.start(); }
+  start() { this.unread = this.held; this.rules = this.held ? SAVED : this.file; }
+  reply() { return reply(this.rules, ...(this.unread ? [FILE('settings_unreadable')] : [])); }
+  async get() { if (this.unread) this.start(); return this.reply(); }
+  async put(rules) {
+    this.writes += 1;
+    if (this.unread) throw new ApiError(500, 'x', 'settings_not_saved', 'other');
+    this.file = this.rules = rules;
+    return this.reply();
+  }
+}
+const OWN = [{ ...SAVED[0], destination: 'D:\\Own photos' }, ...SAVED.slice(1)];
+
+test('a save made from the default rules never takes the place of the saved ones without asking', async () => {
+  const service = new Service();
+  service.held = true;
+  service.start();
+  const page = toCategories(await service.get());
+  const changed = [{ ...page[0], destination: 'D:\\New' }, ...page.slice(1)];
+  const seen = [];
+  const send = (dirty = true) => sendRules({
+    first: true, saved: page, dirty, read: () => service.get(), write: () => service.put(changed), onRead: cfg => seen.push(cfg),
+  });
+  // Still held: refused, with the reason, and nothing is sent
+  await assert.rejects(send(), e => e.code === 'settings_not_saved' && e.writeCause === 'other');
+  assert.equal(seen.length, 1);
+  // The file is free, and the file service starts again between the load and the save
+  service.held = false;
+  service.start();
+  for (const dirty of [true, false]) {
+    const answer = await send(dirty);
+    assert.equal(answer.sent, false);
+    assert.deepEqual(toCategories(answer.cfg), OWN);
+  }
+  assert.equal(service.writes, 0);
+  assert.deepEqual(service.file, OWN);
+  // Rules that are the same as on the page: the change was made to these very rules
+  service.file = page;
+  service.start();
+  assert.equal((await send()).sent, true);
+  assert.deepEqual(service.file, changed);
+});
+
+test('what is said after reading again is what was found', () => {
+  const unread = [FILE('settings_unreadable')];
+  const words = (before, replaced, ...now) => readWords(before, reply(SAVED, ...now), replaced);
+  assert.equal(words(unread, true).text, 'Your saved rules are in use again.');
+  assert.equal(words(unread, false).text, 'The settings file can be read again.');
+  for (const replaced of [true, false]) {
+    assert.deepEqual(words(unread, replaced, FILE('settings_damaged')),
+      { text: 'Your saved rules were damaged. What happened: settings_damaged.', noticed: true });
+  }
+  // A new file service that cannot read the file says so, and one that is the same says nothing
+  assert.match(words([], true, ...unread).text, /^Your own rules are not in use\./);
+  assert.equal(words(unread, false, ...unread).text, '');
+  assert.equal(words([], false).text, '');
+  assert.equal(words([], true).text, 'Your saved rules changed. The page shows them now.');
+  assert.deepEqual(newNotices(unread, [...unread, FILE('settings_kept')]).map(n => n.code), ['settings_kept']);
+});
+
+test('the question about the saved rules says what a save would do', () => {
+  const drafts = [{ ...draftsOf(SAVED)[0], destination: 'D:\\New' }];
+  assert.match(savedRulesText(true, drafts, false), /^The settings file can be read again\. Your changes to the Images rule are not saved yet\./);
+  assert.doesNotMatch(savedRulesText(true, drafts, false), /take the place of/);
+  assert.match(savedRulesText(false, drafts, true), /^Your saved rules are not the ones on this page\..* they take the place of all your saved rules\.$/);
 });
 
 test('the questions name the rule and say what happens to its files', () => {
