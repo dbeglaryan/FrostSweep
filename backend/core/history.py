@@ -397,8 +397,9 @@ def _maybe_named(run: Run, wanted: str) -> dict[int, dict[str, Any]]:
     takes seconds once there are hundreds of large runs, so this looks for the longest part of
     wanted that JSON writes as it is, and reads only the items of the lines that hold it."""
     parts: list[str] = _PLAIN.findall(wanted)
-    # Without such a part, the name has a character that JSON writes as \u and its number.
-    part = max(parts, key=len).encode() if parts else b'\\u'
+    # Without such a part, the name has a character that JSON writes with a backslash: a letter as
+    # \u and its number. On Windows a name can have no other, and every path has backslashes.
+    part = max(parts, key=len).encode() if parts else b'\\u' if os.name == 'nt' else b'\\'
     lines = run.lines()
     numbers = set()
     for line in lines:

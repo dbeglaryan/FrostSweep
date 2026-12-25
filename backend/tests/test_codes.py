@@ -124,7 +124,7 @@ def protect(monkeypatch, folder):
     if WINDOWS:
         monkeypatch.setenv('PROGRAMFILES', str(folder))
     else:
-        monkeypatch.setattr(safety, 'protected_roots', lambda: [os.path.realpath(folder)])
+        monkeypatch.setattr(safety, 'protected_roots', lambda: [safety._real_key(str(folder))])
 
 
 def mark_cloud_only(monkeypatch, path):

@@ -14,7 +14,7 @@ const DIST = path.join(__dirname, '..', 'dist');
 const page = require(path.join(DIST, 'page.js'));
 
 let root;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-window-')); });
+beforeEach(() => { root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-window-'))); });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
 // main.js with stand-ins for Electron and for the backend, which never starts here.

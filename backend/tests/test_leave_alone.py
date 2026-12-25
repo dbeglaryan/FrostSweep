@@ -408,7 +408,7 @@ def program_folder(tmp_path, monkeypatch):
         monkeypatch.setenv('PROGRAMFILES', str(folder))
     else:
         from core import safety
-        monkeypatch.setattr(safety, 'protected_roots', lambda: [os.path.realpath(folder)])
+        monkeypatch.setattr(safety, 'protected_roots', lambda: [safety._real_key(str(folder))])
     return folder
 
 
