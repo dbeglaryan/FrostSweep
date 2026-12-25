@@ -1,27 +1,91 @@
-# FrostSweep
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/logo-on-light.svg">
+    <img src="docs/images/logo-on-dark.svg" width="320" alt="FrostSweep">
+  </picture>
+</h1>
 
-A cross-platform app that tidies a folder: it looks through the folder, shows a plan of where each file will go, and moves the files only after you approve the plan. Built with React, Electron, and Python.
+<p align="center">Tidy a messy folder: see where every file will go, move nothing until you approve, and undo any run.</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/dbeglaryan/FrostSweep/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dbeglaryan/FrostSweep/ci.yml?branch=main&style=flat&label=CI&labelColor=0C5C75" alt="CI build"></a>
+  <a href="https://github.com/dbeglaryan/FrostSweep/releases/latest"><img src="https://img.shields.io/github/v/release/dbeglaryan/FrostSweep?style=flat&label=release&color=0C5C75" alt="Latest release"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0C5C75?style=flat" alt="Windows, macOS and Linux"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0C5C75?style=flat" alt="MIT licence"></a>
+</p>
 
-- **One window, five views** — The pane on the left opens **Tidy**, **History**, **Duplicates**, **Rules** and, at its bottom, **Settings**. In a narrow window it becomes a bar at the bottom. The strip at the bottom of the window says that nothing moves until you approve a plan, and in Duplicates, Rules and Settings it names the last run. The window title says where you are and what FrostSweep is doing, for example "Looking through Downloads – FrostSweep". The window can be made as small as 400 × 500, and its menu bar shows when you press Alt or F10
-- **Keyboard** — Ctrl+1 to Ctrl+4 open Tidy, History, Duplicates and Rules, Ctrl+, opens Settings (Cmd on a Mac), and F6 moves between the pane, the page and the strip. Ctrl+O chooses a folder, F5 looks through it again, Ctrl+Enter reviews the plan, Ctrl+F finds a moved file, or a file in the plan, Ctrl+S saves the rules, and F1 shows all the keys. No key moves or puts back files on its own. [docs/USAGE.md](docs/USAGE.md#keyboard) lists them
-- **Choose a folder, see the plan** — Tidy asks "Which folder is messy?" and offers Downloads, Desktop, the folders you looked through lately and any other folder. In the desktop app you can also drop a folder on the window. FrostSweep looks through it at once and says how many files can go into how many folders and how many stay where they are, with a row for each folder files go into and the reasons the others stay. The numbers always add up. Looking through never changes anything
-- **Rules** — Each rule names file types and the folder they go to. A new install starts with Images, Documents, Installers, Archives, Music, Video and Other Files. Add, change and delete rules in the Rules view, each in place, with a bar to save or discard the changes. A message under the field says what cannot be saved, and a line beside a rule says when another rule lists the same file type and which one gets the files. Settings from an earlier version keep their rules and folders
-- **Finds the right rule** — `backup.tar.gz` goes by `.tar.gz` before `.gz`, `app.log.1` goes with the `.log` files, and a download saved as `invoice` or `download.php` can go by its first bytes, such as those of a PDF. [docs/USAGE.md](docs/USAGE.md#how-a-file-finds-its-rule) says when
-- **Files kept together** — A Live Photo and its video, a film and its subtitles, a photo and its RAW copy, or a disc image and its cue sheet go to one folder and move together or not at all. The plan lists each set under the file that leads it. [docs/USAGE.md](docs/USAGE.md#files-kept-together) lists them
-- **Review before moving** — **Review the plan** shows a group for each folder files go into, most files first, with every file, its size and, when its name is taken there, the name it will get. It also says which files leave a folder that OneDrive, Dropbox or iCloud Drive keeps in sync, which are copied to another drive, what a file without a type in its name holds, and the site a download came from. A file whose exact copy is already there stays where it is. Find a file with Ctrl+F, open every group with **Expand all**, and see the files of a group 200 at a time. The last group, **Stay where they are**, has a row for each reason a file stays, with a few of the names, and **See why** opens it. Nothing moves until you click **Move**, and the run does exactly what the plan says: a file that changed, or whose new name was taken in the meantime, stays where it is and is reported
-- **Undo** — **Undo all…** puts the files of the last run back, from every view and from the receipt, also after a restart. It asks first, shows how far it is, and can be stopped: the files that are not back yet can go back later. Undo never replaces a newer file: it keeps both. Folders the run created are removed once they are empty
-- **History, and "Where did it go?"** — History lists every run, newest first, with how many files it moved, whether they can still go back, and its receipt. Type any part of a file's old name to see where it is now, open its folder, or put that one file back. Any run can be undone, not only the last one: a file that a later run moved on is followed to where it is now. The records stay on your computer. [docs/USAGE.md](docs/USAGE.md#history) says more
-- **Leaves alone what must not move** — Recognised projects (a folder that holds `.git`, `package.json`, `pyproject.toml` or a similar file), app bundles, and program folders with the `.exe` and `.dll` side by side stay whole, and so does a saved web page with its folder. Links, hidden items, unfinished downloads, cloud-only files and, on Windows, names that Windows reads as another name (such as `invoice.pdf.` or `NUL`) stay where they are. A link is never followed, not even to see where it leads. The plan says what was left alone and why
-- **Protected folders** — System, program and app data folders are refused as a source and as a destination, and left alone inside a subfolder run. A rule's folder must be a full path, and must not go through a link inside the folder being sorted. [docs/USAGE.md](docs/USAGE.md#what-frostsweep-leaves-alone) lists these rules and what they do not cover
-- **Exact copies** — The Duplicates view finds exact copies, files with the same content, in the folder chosen in Tidy. It lists each file with every place a copy is in, the most space first, and says how much the extra copies use. **Show in folder** opens the folder of a copy with the file selected. FrostSweep never deletes a copy
-- **Options** — Include subfolders, the rules to sort by, with the number of files each would move, files changed after or before a date, of a smallest or largest size, only these or never these file types, and what to do with files that fit no rule. The plan updates as you change them
-- **Files that fit no rule stay** — They stay where they are, also in a run on one folder, unless you choose, in Rules or in the options, to move them to a folder called Other. The choice is kept on your computer
-- **Clear words and numbers** — Sizes, counts and times read the same in every view: 4.2 MB, 1,204 files, today at 2:02 PM. Dates and the clock follow the format of your computer. A problem says what happened and what to do, with at most one button, and does not show technical details. If the file service that moves the files stops, **Restart file service** starts it again, and the page goes on where it was. [docs/USAGE.md](docs/USAGE.md#when-something-goes-wrong) shows how
-- **Appearance** — In Settings: Same as Windows (Same as macOS on a Mac, Same as the system on Linux), Light or Dark. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings
-- **Settings and About** — Settings also says how many runs are kept and can clear them, which touches no file, opens the folder with your settings, and opens the project's list of problems in your browser. About shows the version of the app and of its file service, says when they differ, and copies both with the name of your system for a problem report. [docs/USAGE.md](docs/USAGE.md#settings) says more
-- **Cross-Platform** — Windows 10 or later, macOS 13 or later, and Linux
+<p align="center">
+  <a href="https://github.com/dbeglaryan/FrostSweep/releases/latest">Download</a> &nbsp;·&nbsp;
+  <a href="#what-it-does">What it does</a> &nbsp;·&nbsp;
+  <a href="#download">Install</a> &nbsp;·&nbsp;
+  <a href="docs/USAGE.md">Usage guide</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/plan-light.png">
+    <img src="docs/images/plan-dark.png" alt="FrostSweep after looking through a Downloads folder: 129 files can go into 6 folders, 57 will stay where they are">
+  </picture>
+</p>
+
+## What it does
+
+### See the plan before anything moves
+
+Choose a folder. FrostSweep shows where each file will go, its new name if the old one is taken, and why some files stay. Nothing moves until you click **Move**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/review-light.png">
+    <img src="docs/images/review-dark.png" alt="The plan, with a group for each folder. In Video, one file gets a new name and a film is kept with its subtitles">
+  </picture>
+</p>
+
+### Undo any run
+
+Each run ends with a receipt. **Undo all** puts the files back, also after a restart, and never replaces a newer file. FrostSweep remembers the last 500 runs.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/receipt-light.png">
+    <img src="docs/images/receipt-dark.png" alt="The receipt of a run: 129 files moved into 6 folders, with a button to undo all of it">
+  </picture>
+</p>
+
+### Find where a file went
+
+Type any part of its old name. You see where the file is now, and you can put back just that one.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/history-light.png">
+    <img src="docs/images/history-dark.png" alt="A search for invoice in the history, with four files, where each one is now and a button to put it back">
+  </picture>
+</p>
+
+### Find exact copies
+
+FrostSweep compares what is inside the files, not their names, and shows how much space the extra copies use. It never deletes one. That stays your choice.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/duplicates-light.png">
+    <img src="docs/images/duplicates-dark.png" alt="The Duplicates page: 7 files have exact copies, and the extra copies use 318 MB">
+  </picture>
+</p>
+
+### Make the rules yours
+
+A rule says which file types go to which folder. Start with the seven that are there, then change them or add your own.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/rules-light.png">
+    <img src="docs/images/rules-dark.png" alt="The Rules page with the Images rule open: its name, its folder and its file types">
+  </picture>
+</p>
+
+**It also leaves the right things alone.** Projects, programs, shortcuts, hidden files, unfinished downloads and files that are only in the cloud stay where they are. Live Photos, and films with their subtitles, stay together. The [usage guide](docs/USAGE.md) covers every option and [keyboard shortcut](docs/USAGE.md#keyboard).
 
 ## Download
 
@@ -33,7 +97,23 @@ Get the newest version from [Releases](https://github.com/dbeglaryan/FrostSweep/
 | macOS 13 or later, Apple silicon (M1 and newer) | `FrostSweep-2.1.0-arm64.dmg` | Drag FrostSweep to Applications and open it. When macOS blocks it, go to **System Settings > Privacy & Security** and choose **Open Anyway** |
 | Linux, 64-bit | `FrostSweep-2.1.0.AppImage` | Allow it to run as a program (`chmod +x`), then open it. If nothing opens, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later) |
 
-The warnings appear because the files are not signed with a paid certificate. `SHA256SUMS.txt` on the same page holds the checksum of each file, so you can check that yours is the one GitHub built. For an Intel Mac, build it from the code as below.
+The warnings appear because the files are not signed with a paid certificate. `SHA256SUMS.txt` on the same page holds the checksum of each file, so you can check that yours is the one GitHub built. For an Intel Mac, [build it from the code](#building-for-distribution).
+
+## Good to know
+
+- **Try it on a copy of a folder first.** FrostSweep moves real files.
+- **It runs on your computer only.** There is no account, and your files are never uploaded.
+- **Synced folders:** a file that leaves a OneDrive, Dropbox or iCloud Drive folder also leaves the cloud and your other devices. The plan warns you when it knows the folder is synced. It [cannot find every service](#synced-folders).
+- **Undo has limits.** It cannot bring back a file that you deleted or moved yourself. If you clear the history, those runs can no longer be undone.
+- **Not every project or program is recognised.** Read [what is left alone, and what is not covered](docs/USAGE.md#what-frostsweep-leaves-alone).
+- **Tested by hand on Windows only.** Automatic tests also run on macOS and Linux. Network drives and screen readers have not been tried yet.
+
+## For developers
+
+FrostSweep is a React page in an Electron window, with a Python service that moves the files.
+
+<details>
+<summary><b>Run it from the code, test it and build it</b></summary>
 
 ## Quick Start
 
@@ -92,26 +172,6 @@ Port 5173 must be free. If another project uses it, the command stops and says s
 
 To work in a browser instead, run `npm run dev:backend` and `npm run dev:frontend` in two terminals and open `http://localhost:5173`. The backend then runs in development mode, because nobody gave it a secret: any program on this computer can call it while it runs (see [Who may call](#who-may-call)). It prints a line that says so.
 
-### Where settings are stored
-
-| How it runs | Folder |
-|---|---|
-| Installed app | Windows `%APPDATA%\frostsweep`, macOS `~/Library/Application Support/frostsweep`, Linux `~/.config/frostsweep` |
-| `npm run dev` | The same place, in `frostsweep-dev` |
-| Browser mode | `backend/` in the source folder, or the folder given with `--config-dir` |
-
-The files are `frostsweep_config.json` and `recent_folders.json`. To move settings, close the app and copy them. The window keeps its own list of recent folders, in its own storage, and reads `recent_folders.json` only the first time.
-
-The **Appearance** choice is not in them. The page keeps it in its own storage, and the desktop app keeps a copy in `theme.json` in the same folder, so the window opens in the right colours. Choose it again after moving settings to another computer.
-
-`frostsweep_config.json` holds the whole list of rules (the file calls them categories), so a rule you delete stays deleted after a restart. A file you write by hand is used as it is: rules it does not list are not added. Without any rules in it, the defaults are used.
-
-A save writes the file whole or not at all, so a full disk or a power cut never leaves half of one, and a save that fails is an error and changes nothing. If the file is damaged when FrostSweep starts, it is kept beside the new one, as `frostsweep_config.json.damaged-` with the date and time, and FrostSweep starts with the default rules: the new ones, unless what is left in the file, or else the folders its runs moved files to, shows that this install had the earlier ones (see below). If it is there but cannot be read, for example because another program has it open, the default rules are in use, chosen the same way, and nothing is saved until it can be read again. A page that loaded the default rules before that could still send them as the whole list, so the first `PUT /api/config` after it that changes or leaves out one of your own rules keeps a copy of the file first, as `frostsweep_config.json.before-` with the date and time. `warnings` says so in each case (see [Warnings about the categories](#warnings-about-the-categories)).
-
-A new install starts with the rules Images, Documents, Installers, Archives, Music and Video, each moving files into a folder of the same name in Downloads, and Other Files for the files that fit none of them. Settings saved by an earlier version keep their rules, names and folders exactly. An install that has already been used, which shows in `recent_folders.json` or a run in the `runs` folder, but never saved settings keeps the earlier defaults (documents, image, music, video, setup_files and compressed_files, into `Downloads/PDF`, `Image`, `Music`, `Video`, `EXE` and `ZIP`), because its files are already in those folders. The backend saves the settings when it first starts, so a later start never takes a new install for an older one.
-
-A new install's settings also hold `"frostsweep:defaults": 2`, which says that they started with the new defaults. It is no rule, because its value is not a list, and every save keeps it. A folder left blank or out stands for the default folder of the defaults the settings started with. So in settings without that mark, such as those an earlier version saved, Documents gets `Downloads/PDF`, beside the files that version put there, and not a second folder, `Downloads/Documents`. A rule only one of the defaults has, such as `setup_files` or `installers`, gets that one's folder, and any other rule `Downloads/<Name>`, such as `Downloads/3D Models`.
-
 ### Running Tests
 
 Each command works from the top folder, in PowerShell as in a macOS or Linux shell:
@@ -133,6 +193,27 @@ npm run lint --prefix frontend
 npm run build --prefix frontend
 ```
 
+## Building for Distribution
+
+```bash
+# Once: tools for building the backend program, at the versions CI builds with
+python -m pip install -r backend/requirements-build.txt -c backend/constraints.txt
+
+# Build the UI, the desktop shell and the backend, then make the installer
+npm run package
+
+# Check that the packaged app starts, works under its content security policy, reaches its
+# backend, refuses calls without the secret and keeps settings
+npm run smoke
+```
+
+Installers are output to the `release/` directory. Build on the operating system you are building for: the backend program cannot be made on another one. Installers are not signed yet, so Windows and macOS show a warning.
+
+</details>
+
+<details>
+<summary><b>How the code is laid out</b></summary>
+
 ## Architecture
 
 ```
@@ -148,6 +229,58 @@ React (Vite + Tailwind)  <--HTTP/JSON-->  Python (FastAPI)
 - **Communication**: JSON over HTTP between React and Python, only for a caller that has the secret of this start
 - **Content security policy**: the page runs only its own scripts and talks only to this computer. `frontend/csp.ts` writes the policy into the page when it is built. In development it also allows what Vite needs, and inline scripts only by their hashes
 - **Menu and links**: `electron/menu.ts` holds the menu bar. The packaged app has no Reload and no developer tools in it. The two pages that open in the browser have their addresses in `package.json` (`homepage` and `bugs`), and the page can only name one of them
+
+## Project Structure
+
+```
+frostsweep/
+├── backend/          Python FastAPI backend
+│   ├── core/         Business logic modules
+│   ├── tests/        Backend test suite
+│   └── main.py       FastAPI application
+├── frontend/         React + Vite frontend
+│   ├── src/
+│   │   ├── api/      API client
+│   │   ├── components/  UI components, including the nav pane and the bottom strip
+│   │   ├── views/    Tidy, History, Duplicates, Rules and Settings
+│   │   ├── hooks/    The plan, the history, the progress of a job and the keyboard shortcuts
+│   │   ├── lib/      Words, numbers, plans, problems and the shell, without React
+│   │   ├── frost/    The shared Frost look: colours, fonts and parts. A copy, never edited here
+│   │   └── types/    TypeScript types
+│   └── tests/        Frontend unit tests
+├── electron/         Electron main process
+└── package.json      Root project config
+```
+
+</details>
+
+<details>
+<summary><b>Where settings are stored</b></summary>
+
+### Where settings are stored
+
+| How it runs | Folder |
+|---|---|
+| Installed app | Windows `%APPDATA%\frostsweep`, macOS `~/Library/Application Support/frostsweep`, Linux `~/.config/frostsweep` |
+| `npm run dev` | The same place, in `frostsweep-dev` |
+| Browser mode | `backend/` in the source folder, or the folder given with `--config-dir` |
+
+The files are `frostsweep_config.json` and `recent_folders.json`. To move settings, close the app and copy them. The window keeps its own list of recent folders, in its own storage, and reads `recent_folders.json` only the first time.
+
+The **Appearance** choice is not in them. The page keeps it in its own storage, and the desktop app keeps a copy in `theme.json` in the same folder, so the window opens in the right colours. Choose it again after moving settings to another computer.
+
+`frostsweep_config.json` holds the whole list of rules (the file calls them categories), so a rule you delete stays deleted after a restart. A file you write by hand is used as it is: rules it does not list are not added. Without any rules in it, the defaults are used.
+
+A save writes the file whole or not at all, so a full disk or a power cut never leaves half of one, and a save that fails is an error and changes nothing. If the file is damaged when FrostSweep starts, it is kept beside the new one, as `frostsweep_config.json.damaged-` with the date and time, and FrostSweep starts with the default rules: the new ones, unless what is left in the file, or else the folders its runs moved files to, shows that this install had the earlier ones (see below). If it is there but cannot be read, for example because another program has it open, the default rules are in use, chosen the same way, and nothing is saved until it can be read again. A page that loaded the default rules before that could still send them as the whole list, so the first `PUT /api/config` after it that changes or leaves out one of your own rules keeps a copy of the file first, as `frostsweep_config.json.before-` with the date and time. `warnings` says so in each case (see [Warnings about the categories](#warnings-about-the-categories)).
+
+A new install starts with the rules Images, Documents, Installers, Archives, Music and Video, each moving files into a folder of the same name in Downloads, and Other Files for the files that fit none of them. Settings saved by an earlier version keep their rules, names and folders exactly. An install that has already been used, which shows in `recent_folders.json` or a run in the `runs` folder, but never saved settings keeps the earlier defaults (documents, image, music, video, setup_files and compressed_files, into `Downloads/PDF`, `Image`, `Music`, `Video`, `EXE` and `ZIP`), because its files are already in those folders. The backend saves the settings when it first starts, so a later start never takes a new install for an older one.
+
+A new install's settings also hold `"frostsweep:defaults": 2`, which says that they started with the new defaults. It is no rule, because its value is not a list, and every save keeps it. A folder left blank or out stands for the default folder of the defaults the settings started with. So in settings without that mark, such as those an earlier version saved, Documents gets `Downloads/PDF`, beside the files that version put there, and not a second folder, `Downloads/Documents`. A rule only one of the defaults has, such as `setup_files` or `installers`, gets that one's folder, and any other rule `Downloads/<Name>`, such as `Downloads/3D Models`.
+
+</details>
+
+<details>
+<summary><b>API reference</b></summary>
 
 ## API Reference
 
@@ -508,47 +641,22 @@ Every error reply has `detail` and `code`. `detail` is the same text as before: 
 
 A failed write also has `cause`, for the advice to give: `no_space` when the disk or the user's quota is full, `no_permission` when FrostSweep may not write there, and `other` for anything else, such as a file another program holds open.
 
-## Project Structure
+</details>
 
-```
-frostsweep/
-├── backend/          Python FastAPI backend
-│   ├── core/         Business logic modules
-│   ├── tests/        Backend test suite
-│   └── main.py       FastAPI application
-├── frontend/         React + Vite frontend
-│   ├── src/
-│   │   ├── api/      API client
-│   │   ├── components/  UI components, including the nav pane and the bottom strip
-│   │   ├── views/    Tidy, History, Duplicates, Rules and Settings
-│   │   ├── hooks/    The plan, the history, the progress of a job and the keyboard shortcuts
-│   │   ├── lib/      Words, numbers, plans, problems and the shell, without React
-│   │   ├── frost/    The shared Frost look: colours, fonts and parts. A copy, never edited here
-│   │   └── types/    TypeScript types
-│   └── tests/        Frontend unit tests
-├── electron/         Electron main process
-└── package.json      Root project config
-```
+## Contributing
 
-## Building for Distribution
+Ideas and fixes are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md), or [open an issue](https://github.com/dbeglaryan/FrostSweep/issues).
 
-```bash
-# Once: tools for building the backend program, at the versions CI builds with
-python -m pip install -r backend/requirements-build.txt -c backend/constraints.txt
+## Security
 
-# Build the UI, the desktop shell and the backend, then make the installer
-npm run package
-
-# Check that the packaged app starts, works under its content security policy, reaches its
-# backend, refuses calls without the secret and keeps settings
-npm run smoke
-```
-
-Installers are output to the `release/` directory. Build on the operating system you are building for: the backend program cannot be made on another one. Installers are not signed yet, so Windows and macOS show a warning.
+Please report a security problem in private, as [SECURITY.md](SECURITY.md) explains.
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
+
+<details>
+<summary><b>Fonts, icons and other packages</b></summary>
 
 The fonts Figtree and Geist Mono are under the SIL Open Font License 1.1. Their licence texts are in
 [frontend/src/frost/fonts](frontend/src/frost/fonts). The icons are from [Lucide](https://lucide.dev), under
@@ -557,3 +665,5 @@ in its folder `licenses`, with this project's own. `THIRD-PARTY-NOTICES.txt` the
 packages it is built with: Python, OpenSSL, the Python packages of the backend, React and the others of the
 page. `npm run package` writes it from what is installed. The licences of Electron and Chromium are beside
 the program.
+
+</details>
