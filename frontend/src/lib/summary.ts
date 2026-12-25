@@ -5,8 +5,9 @@
 import type { Plan, PlanItem } from '../types';
 import type { RowDetail } from './details.ts';
 import { baseName } from './errors.ts';
-import { countItems, formatCount, formatSize, joinAnd, plural } from './format.ts';
+import { countItems, formatCount, formatSize, fullStop, joinAnd, plural } from './format.ts';
 import { categoryLabel, moveGroups, reasonsLine, relativeTo, type PlanCounts } from './plan.ts';
+import type { Tidied } from './planQueue.ts';
 
 /** A line with a path in it, in its parts: only the path is in the font for paths. */
 export interface PathWords {
@@ -71,6 +72,15 @@ export function shareOfAll(rows: Pick<Destination, 'categories' | 'files'>[], st
   const words = rows.map(r => `${joinAnd(r.categories.map(categoryLabel))} ${formatCount(r.files, locale)}`);
   if (stay > 0) words.push(`staying ${formatCount(stay, locale)}`);
   return { pieces: rows.map(r => r.files), stay, label: words.join(', ') };
+}
+
+/** What the summary says of the folder after a run, until it is looked through again. After Stop it is not done. */
+export function tidiedWords(name: string, { when, left }: Tidied, locale?: string): { small: string; title: string } {
+  if (left === 0) return { small: fullStop(`${name} was tidied ${when}`), title: 'Look through it again to see if anything new needs sorting.' };
+  return {
+    small: fullStop(`You stopped tidying ${name} ${when}`),
+    title: `Look through it again to go on with the ${left === 1 ? 'file that is' : `${formatCount(left, locale)} files that are`} left.`,
+  };
 }
 
 /** The first sentence of a title, which is the answer, and what follows it, which stands quietly under it. */

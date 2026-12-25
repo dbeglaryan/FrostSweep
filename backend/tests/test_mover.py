@@ -161,7 +161,7 @@ organize_files([src], cfg, ['documents', 'other_files'], journal_dir=runs)
     ("claim", True, []),            # name claimed, not yet replaced (POSIX)
     ("copy", True, []),             # half a copy
     ("publish", True, []),          # full copy, not yet named
-    ("unlink", True, ["f.pdf"]),    # both exist, both complete
+    ("unlink", True, []),           # both exist, both complete: the copy goes
     ("record", False, ["f.pdf"]),   # moved, result not written down
 ])
 def test_recovery_after_a_crash_at_each_step(tmp_path, monkeypatch, point, left_in_source, left_in_dest):
@@ -175,7 +175,7 @@ def test_recovery_after_a_crash_at_each_step(tmp_path, monkeypatch, point, left_
 
     [run] = journal.load_all(str(runs))
     assert src.exists() == left_in_source
-    # When nothing reached it, the folder the run made is removed with the run (FS-T3).
+    # When nothing reached it, the folder the run made is removed with the run.
     assert out.exists() == bool(left_in_dest)
     assert left_in_dest == [] or _names(out) == left_in_dest
     assert all((out / n).read_text() == "mine" for n in left_in_dest)
@@ -220,6 +220,69 @@ def test_recovery_keeps_the_only_copy_when_its_name_was_taken(tmp_path):
     assert {p.name: p.read_text() for p in (tmp_path / "out").iterdir()} == {"f.pdf": "theirs", "f_1.pdf": "only copy"}
     assert undo_run(run)["success"] == 1
     assert (tmp_path / "src" / "f.pdf").read_text() == "only copy"
+
+
+def test_recovery_deletes_only_the_copy_that_the_move_made(tmp_path):
+    """The crash came before the original was deleted. What is at the new name may not be the copy."""
+    run, item = _run_with(tmp_path)
+    (tmp_path / "src" / "f.pdf").write_text("mine")
+    (tmp_path / "out" / "f.pdf").write_text("mine")
+    run.mark(0, 'plan', sync=True, copied=True, was=journal.file_id(item['src']), copy=[1, 4, 5])
+    run.close()
+    journal.load_all(str(tmp_path / "runs"))
+    assert (tmp_path / "src" / "f.pdf").exists() and (tmp_path / "out" / "f.pdf").exists()
+
+
+def test_recovery_leaves_both_files_when_the_original_changed_since(tmp_path):
+    run, item = _run_with(tmp_path)
+    (tmp_path / "src" / "f.pdf").write_text("mine, edited since")
+    (tmp_path / "out" / "f.pdf").write_text("mine")
+    run.mark(0, 'plan', sync=True, copied=True, was=[1, 4, 5], copy=journal.file_id(item['dst']))
+    run.close()
+    journal.load_all(str(tmp_path / "runs"))
+    assert (tmp_path / "src" / "f.pdf").exists() and (tmp_path / "out" / "f.pdf").exists()
+
+
+@pytest.mark.parametrize("state", ["moved", "plan"])
+def test_a_record_that_names_another_file_as_its_scratch_copy_deletes_nothing(tmp_path, state):
+    run, item = _run_with(tmp_path)
+    (tmp_path / "out" / "f.pdf").write_text("mine")
+    theirs = [tmp_path / "thesis.docx", tmp_path / "out" / f".frostsweep-{run.id}-7.part"]
+    for path in theirs:
+        path.write_text("not a scratch copy of this file")
+        run.mark(0, state, part=str(path))
+        run.close()
+        [loaded] = journal.load_all(str(tmp_path / "runs"))
+        assert path.exists() and not loaded.items[0].get('part')
+
+
+def test_a_scratch_copy_that_was_left_is_deleted_at_the_next_look(tmp_path):
+    run, item = _run_with(tmp_path)
+    (tmp_path / "out" / "f.pdf").write_text("mine")
+    part = run.part(0, item['dst'])
+    with open(part, 'w') as f:
+        f.write("half")
+    run.mark(0, "moved", part=part)
+    run.close()
+    [loaded] = journal.load_all(str(tmp_path / "runs"))
+    assert _names(tmp_path / "out") == ["f.pdf"] and not loaded.items[0].get('part')
+
+
+def test_a_folder_that_cannot_be_read_now_leaves_the_move_unsettled(tmp_path, monkeypatch):
+    run, item = _run_with(tmp_path)
+    (tmp_path / "out" / "f.pdf").write_text("mine")
+    real = os.lstat
+
+    def denied(path, **kw):
+        if os.path.dirname(os.fspath(path)) == str(tmp_path / "out"):
+            raise PermissionError(errno.EACCES, "access denied")
+        return real(path, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(os, 'lstat', denied)
+        [waiting] = journal.load_all(str(tmp_path / "runs"))
+        assert not waiting.settled()
+    [run] = journal.load_all(str(tmp_path / "runs"))
+    assert run.undoable() == [0]
 
 
 def test_recovery_never_names_an_unfinished_copy(tmp_path):
@@ -301,7 +364,7 @@ def test_a_file_where_the_destination_folder_should_be(tmp_path):
 def test_scratch_copies_are_not_organized(tmp_path):
     part = tmp_path / ".frostsweep-000001-ab-0.part"
     part.write_text("half")
-    # A category with no destination now stops the run (FS-T3), so this one gets one.
+    # A category with no destination stops the run, so this one gets one.
     cfg = {'documents': [], 'documents_location': str(tmp_path / "out"),
            'other_files': [], 'other_files_location': str(tmp_path / "out")}
     assert organize_files([str(part)], cfg, ['other_files'])['total_moved'] == 0
@@ -360,7 +423,7 @@ def test_two_processes_filling_one_folder_lose_nothing(tmp_path):
         w.stdin.write("\n")
         w.stdin.flush()
     # Both may plan the same free names. Each name goes to one of them, and the other leaves its
-    # file where it is: a run never picks a name the user did not approve (FS-T4).
+    # file where it is: a run never picks a name the user did not approve.
     for moved, failed, taken in (map(int, w.communicate()[0].split()) for w in workers):
         assert failed == 0 and moved + taken == count
     files = [p for d in ("one", "two", "out") for p in (tmp_path / d).iterdir()]

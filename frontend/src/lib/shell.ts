@@ -75,7 +75,7 @@ export interface Strip {
   kind: 'promise' | 'last-run' | 'service';
   long: string;   // in a window wider than 47.5rem
   short: string;  // in a narrower one
-  undo: boolean;  // whether it offers "Undo all…"
+  button: string | null;  // what puts files of the last run back, or null when it offers none
 }
 
 /**
@@ -88,7 +88,7 @@ export function stripFor(
 ): Strip {
   if (serviceDown) {
     return {
-      kind: 'service', undo: false,
+      kind: 'service', button: null,
       long: 'The file service is not running. Nothing can move until it restarts.',
       short: 'The file service is not running.',
     };
@@ -96,14 +96,14 @@ export function stripFor(
   if (lastRun && (view === 'duplicates' || view === 'rules' || view === 'settings')) {
     const when = formatWhen(lastRun.started, now);
     return {
-      kind: 'last-run', undo: true,
+      kind: 'last-run', button: lastRun.back ? 'Put back the rest…' : 'Undo all…',
       long: `Last run ${when}: ${moved === null ? `${countFiles(lastRun.count)} from ${baseName(lastRun.folder)} can go back`
-        : `moved ${countFiles(moved)} out of ${baseName(lastRun.folder)}`}. Every run can be undone.`,
+        : `moved ${countFiles(moved)} from ${baseName(lastRun.folder)}`}. Every run can be undone.`,
       short: `Last run ${when}: ${moved === null ? `${formatCount(lastRun.count)} can go back` : `${formatCount(moved)} moved`}.`,
     };
   }
   return {
-    kind: 'promise', undo: false,
+    kind: 'promise', button: null,
     long: 'Nothing moves until you approve a plan. Every run can be undone, even after a restart.',
     short: 'Nothing moves until you approve. Every run can be undone.',
   };

@@ -6,7 +6,7 @@
 import type { JobStatus } from '../api/client.ts';
 import type { FolderCount, OrganizeResult, Plan, PlanItem, UndoResult, UndoRun } from '../types';
 import { baseName, describeNotDone, movedApart, notMoved, undoNotDone, type NotDone, type Problem } from './errors.ts';
-import { countFiles, countFolders, formatCount, formatWhen, fullStop } from './format.ts';
+import { countFiles, countFolders, formatCount, formatWhen, fullStop, visible } from './format.ts';
 import { folderOf, moveGroups, planCounts, reasonsLine, type MoveGroup, type PlanCounts } from './plan.ts';
 
 /**
@@ -340,15 +340,24 @@ export interface LastRun {
   back: number;             // how many of them Undo put back
 }
 
-/** "Moved 211 files out of Downloads into 6 folders. 1 file stayed where it was.", on the last-run card. */
-export function lastRunLine(run: UndoRun, { receipt, moved, back }: LastRun, locale?: string): string {
-  if (moved === null) return `${countFiles(run.count, locale)} moved out of ${baseName(run.folder)} can go back.`;
+/** Whether Stop ended this run before it came to every file, as far as the page or its record knows. */
+export function wasStopped(run: UndoRun, { receipt }: LastRun): boolean {
+  return receipt ? receipt.stopped : (run.not_reached ?? 0) > 0;
+}
+
+/**
+ * "Moved 211 files from Downloads into 6 folders. 1 file did not move.", on the last-run card. What the
+ * plan left alone is not in it: that "stays", as the plan and the receipt say.
+ */
+export function lastRunLine(run: UndoRun, last: LastRun, locale?: string): string {
+  const { receipt, moved, back } = last;
+  if (moved === null) return `${countFiles(run.count, locale)} moved from ${baseName(run.folder)} can go back.`;
   const folders = receipt?.groups ? ` into ${countFolders(receipt.groups.length, locale)}` : '';
-  // Of the files the plan was to move. One that is gone did not stay.
-  const stayed = receipt ? receipt.left + receipt.missed.filter(d => d.cause !== 'gone').length : run.stayed ?? 0;
+  // Of the files the plan was to move. One that is gone is not there to move.
+  const missed = receipt ? receipt.left + receipt.missed.filter(d => d.cause !== 'gone').length : run.stayed ?? 0;
   return [
-    `Moved ${countFiles(moved, locale)} out of ${baseName(run.folder)}${folders}.`,
-    stayed > 0 && `${countFiles(stayed, locale)} stayed where ${stayed === 1 ? 'it was' : 'they were'}.`,
+    `Moved ${countFiles(moved, locale)} from ${baseName(run.folder)}${folders}.`,
+    missed > 0 && `${wasStopped(run, last) ? 'You stopped the run, and ' : ''}${countFiles(missed, locale)} did not move.`,
     back > 0 && `${formatCount(back, locale)} ${back === 1 ? 'is' : 'are'} back, and ${formatCount(run.count, locale)} can still go back.`,
   ].filter(Boolean).join(' ');
 }
@@ -445,7 +454,7 @@ export function undoReport(result: UndoResult, folder: string, locale?: string):
       text: conflicts.length === 1
         ? `A newer ${baseName(first.original_path)} was already in ${baseName(folderOf(first.original_path))}, so the one put back is called ${baseName(first.restored_as)}.`
         : 'Newer files already had the old names, so the ones put back have new names.',
-      list: conflicts.length === 1 ? [] : conflicts.map(c => `${c.original_path} is now called ${baseName(c.restored_as)}.`),
+      list: conflicts.length === 1 ? [] : conflicts.map(c => `${visible(c.original_path)} is now called ${baseName(c.restored_as)}.`),
       path: first.restored_as,
     },
   };

@@ -6,11 +6,10 @@ import { syncNotices, togetherLine } from '../lib/details';
 import { baseName, describeError } from '../lib/errors';
 import { optionsLine, type TidyOptions } from '../lib/filters';
 import type { FolderChoice } from '../lib/folders';
-import { fullStop } from '../lib/format';
 import { planCounts, planTitle } from '../lib/plan';
 import type { LastRun } from '../lib/run';
 import { keyLabel, keyShortcut } from '../lib/shell';
-import { answerAndRest, destinations, folderSize, itemsLine, nothingLine, shareOfAll, summaryState } from '../lib/summary';
+import { answerAndRest, destinations, folderSize, itemsLine, nothingLine, shareOfAll, summaryState, tidiedWords } from '../lib/summary';
 import Notice from '../components/Notice';
 import ChangeFolderMenu from '../components/tidy/ChangeFolderMenu';
 import PlanNotices from '../components/plan/PlanNotices';
@@ -80,7 +79,7 @@ export default function TidyView(p: Props) {
   // One state at a time decides the summary, the line under it and the rows of where files go.
   const state = summaryState({
     serviceDown: p.serviceDown, waiting: planner.waiting, problem: problem !== null,
-    tidied: planner.tidiedWhen !== null, filterProblem: planner.filterProblem !== null, counts,
+    tidied: planner.tidied !== null, filterProblem: planner.filterProblem !== null, counts,
   });
 
   const reviewButton = (
@@ -112,9 +111,9 @@ export default function TidyView(p: Props) {
         text={planner.finishing ? 'Finishing the last look-through…' : undefined} count={planner.finishing ? null : p.looked}
       />
     );
-  } else if (state === 'tidied') {
+  } else if (state === 'tidied' && planner.tidied) {
     summary = (
-      <PlanSummary small={fullStop(`${name} was tidied ${planner.tidiedWhen}`)} title="Look through it again to see if anything new needs sorting.">
+      <PlanSummary {...tidiedWords(name, planner.tidied)}>
         <button id="look-through" type="button" className="fr-button fr-button-main fr-button-large" aria-keyshortcuts="F5" disabled={p.locked} onClick={p.onLookAgain}>
           <RefreshCw className="fr-icon" aria-hidden="true" /> Look through again
         </button>

@@ -14,13 +14,13 @@ import {
   addRecent, firstChoice, isInside, pathLine, readRecent, recentChoices, RECENT_LIMIT, samePath, saveRecent, syncedBy,
   welcomeChoices,
 } from '../src/lib/folders.ts';
-import { planCounts, planTitle, stayReasonOf } from '../src/lib/plan.ts';
+import { planCounts, planTitle } from '../src/lib/plan.ts';
 import {
-  askForPlan, choiceKey, countsKey, endPlanning, failureOf, needsPlan, planReducer, readyPlan, START, tidiedWhen, waitingFor,
+  askForPlan, choiceKey, countsKey, endPlanning, failureOf, needsPlan, planReducer, readyPlan, START, tidiedBy, waitingFor,
 } from '../src/lib/planQueue.ts';
 import { keyLabel } from '../src/lib/shell.ts';
 import {
-  answerAndRest, destinations, destinationText, folderSize, itemsLine, lookingThrough, nothingLine, shareOfAll, summaryState,
+  answerAndRest, destinations, destinationText, folderSize, itemsLine, lookingThrough, nothingLine, shareOfAll, summaryState, tidiedWords,
 } from '../src/lib/summary.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -120,20 +120,33 @@ test('a plan that could not be made is asked again only once the choice changes'
   assert.equal(s.sent, null);
 });
 
+test('after a run the summary says that the folder was tidied, or after Stop that files are left', () => {
+  const at = 'today at 6:36 PM';
+  assert.deepEqual(tidiedWords('Downloads', { when: at, left: 0 }), {
+    small: 'Downloads was tidied today at 6:36 PM.', title: 'Look through it again to see if anything new needs sorting.',
+  });
+  assert.deepEqual(tidiedWords('Downloads', { when: at, left: 3229 }, 'en-US'), {
+    small: 'You stopped tidying Downloads today at 6:36 PM.', title: 'Look through it again to go on with the 3,229 files that are left.',
+  });
+  assert.match(tidiedWords('Downloads', { when: at, left: 1 }).title, /the file that is left\.$/);
+  // One full stop, also after a time that ends with one
+  assert.equal(tidiedWords('Messy', { when: 'today at 5:28 p.m.', left: 0 }).small, 'Messy was tidied today at 5:28 p.m.');
+});
+
 test('a folder just tidied stays tidied until it is looked through again or an option changes', () => {
   const a = choice();
   let s = answered(START, a, plan('p1', [item('image', 'C:\\in\\Image\\a.jpg')]), a);
-  s = planReducer(s, { type: 'tidied', folder: a.folder, round: a.round, when: 'today at 10:04' });
-  assert.equal(tidiedWhen(s, a), 'today at 10:04');
+  s = planReducer(s, { type: 'tidied', folder: a.folder, round: a.round, when: 'today at 10:04', left: 0 });
+  assert.deepEqual(tidiedBy(s, a), { when: 'today at 10:04', left: 0 });
   // Nothing is asked, and the plan that moved is gone.
   assert.equal(needsPlan(s, choiceKey(a), a), false);
   assert.equal(readyPlan(s, choiceKey(a)), null);
   assert.equal(waitingFor(s, choiceKey(a), a), null);
   const again = choice({ round: 2 });
-  assert.equal(tidiedWhen(s, again), null);
+  assert.equal(tidiedBy(s, again), null);
   assert.equal(needsPlan(s, choiceKey(again), again), true);
   s = planReducer(s, { type: 'untidied' });
-  assert.equal(tidiedWhen(s, a), null);
+  assert.equal(tidiedBy(s, a), null);
   assert.equal(needsPlan(s, choiceKey(a), a), true);
   assert.equal(planReducer(START, { type: 'untidied' }), START);
 });
@@ -397,6 +410,8 @@ test('the Options line sums up the options, and names what is not the default', 
   assert.equal(leftOutLine(['image'], rules), 'Files of the Image rule stay where they are.');
   assert.equal(leftOutLine(['other_files', 'image'], rules), 'Files of the Image and Other Files rules stay where they are.');
 });
+
+const stayReasonOf = (reason, code) => Object.keys(planCounts({ items: [], skipped: [{ source: 'x', reason, match: null, code }], filtered_out: 0 }).reasons)[0];
 
 test('a row that stays is counted by its code, and by its sentence only when it has none', () => {
   // The code wins over a sentence that was reworded.

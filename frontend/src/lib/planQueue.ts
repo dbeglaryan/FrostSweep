@@ -58,7 +58,7 @@ export interface PlanState {
   failed: { key: string; error: unknown } | null;
   // The files of this folder just moved, or did before a restart. Nothing is asked until the person
   // looks through it again or changes an option.
-  tidied: { folder: string; round: number; when: string } | null;
+  tidied: { folder: string; round: number } & Tidied | null;
   // The files each rule would move, for "File types to sort". A rule that is not ticked keeps the
   // count of the last plan it was in, as long as the rest of the choice is the same.
   counts: { key: string; byRule: Record<string, number> } | null;
@@ -75,7 +75,7 @@ export type PlanAction =
   | { type: 'failed'; key: string; wanted: string | null; again: boolean; error: unknown }
   // The file service holds no plan now: a run used it, or the rules were saved.
   | { type: 'used' }
-  | { type: 'tidied'; folder: string; round: number; when: string }
+  | { type: 'tidied'; folder: string; round: number } & Tidied
   | { type: 'untidied' };
 
 function countByRule(plan: Plan, ticked: string[]): Record<string, number> {
@@ -105,10 +105,16 @@ export function planReducer(s: PlanState, a: PlanAction): PlanState {
     case 'used':
       return { ...s, latest: null };
     case 'tidied':
-      return { ...s, latest: null, shown: null, tidied: { folder: a.folder, round: a.round, when: a.when } };
+      return { ...s, latest: null, shown: null, tidied: { folder: a.folder, round: a.round, when: a.when, left: a.left } };
     case 'untidied':
       return s.tidied === null ? s : { ...s, tidied: null };
   }
+}
+
+/** What the page keeps of the run that tidied a folder. */
+export interface Tidied {
+  when: string;  // when it started, as the summary says it
+  left: number;  // the files a Stop kept it from, 0 when it came to its end
 }
 
 /** One request for a plan, and what its answer is filed under. */
@@ -205,7 +211,7 @@ export function waitingFor(s: PlanState, key: string | null, c: Choice): 'look' 
   return s.shown && s.shown.choice.folder === c.folder && s.shown.choice.round === c.round ? 'update' : 'look';
 }
 
-/** When the folder was just tidied, as the summary says it. */
-export function tidiedWhen(s: PlanState, c: Choice): string | null {
-  return s.tidied && isTidied(s, c) ? s.tidied.when : null;
+/** The run that just tidied the folder, for the summary, or null. */
+export function tidiedBy(s: PlanState, c: Choice): Tidied | null {
+  return s.tidied && isTidied(s, c) ? { when: s.tidied.when, left: s.tidied.left } : null;
 }

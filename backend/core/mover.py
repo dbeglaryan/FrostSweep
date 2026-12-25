@@ -26,7 +26,8 @@ def safe_move(src: str, dst: str, part: str, on_copied: Callable[[], None] = lam
     """Move the file src to dst. Raise FileExistsError if dst is taken.
 
     part is a scratch path in dst's folder, used only when dst is on another drive. Then
-    on_copied is called when the copy is complete and named, just before src is deleted.
+    on_copied is called when the copy at part is complete, before it gets its name and src is
+    deleted.
     """
     refuse_reserved(src)
     refuse_reserved(dst)
@@ -80,6 +81,7 @@ def _move_across_drives(src: str, dst: str, part: str, on_copied: Callable[[], N
             _check_unchanged(src, before)
             if os.path.getsize(part) != before.st_size:
                 raise OSError(errno.EIO, "the copy has the wrong size", src)
+        on_copied()  # first, so that a crash never leaves a named copy that nothing tells of
         rename_exclusive(part, dst)
         sync_folder(os.path.dirname(dst))
     except BaseException:
@@ -87,7 +89,6 @@ def _move_across_drives(src: str, dst: str, part: str, on_copied: Callable[[], N
         raise
     # From here a complete, flushed copy exists, so the source may go.
     try:
-        on_copied()
         _check_unchanged(src, before)  # the flushes above take time; an edit may have been saved
         _unlink(src)
     except OSError:
@@ -100,6 +101,17 @@ def _check_unchanged(src: str, before: os.stat_result) -> None:
     after = os.lstat(src)
     if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
         raise OSError(errno.EBUSY, "changed while it was being copied", src)
+
+
+def is_here(path: str) -> bool:
+    """Whether anything is at path. Raises OSError when the system does not say, as for a folder
+    that this account may not read now. os.path.lexists would answer no there, and a file that is
+    still in it would count as gone."""
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError, ValueError):  # ValueError: no path at all
+        return False
 
 
 def sync_folder(path: str) -> None:

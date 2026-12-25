@@ -5,14 +5,15 @@ One JSON-lines file per run. The first line describes the run. Every other line 
 
   plan     about to move src to dst (all plan lines reach the disk before the first move)
            set=number: files with one number are kept together. Stop never splits them
-           copied=true: a complete cross-drive copy exists, src may be deleted
+           copied=true: a complete cross-drive copy exists, src may be deleted once it has its
+           name. copy=file_id: what tells this copy from any other file
            made=[...]: folders about to be created for this item, outermost first
            real=[...]: where each of them really leads, links resolved
   moved    the file is at dst
   failed   nothing moved, also because the run was stopped before it came to this item
            why=sentence: the reason, for the exported log
   undoing  about to move dst back to "to"
-           at=path: where the file was, when a later run had moved it on from dst
+           at=path: where the file was, when a later run or its Undo had moved it on from dst
            via=[[run, item], ...]: the items of those later runs, which this puts back too
   undone   the file is back at "to". back=time: when Undo did it. during=true: the run itself
            put it back, because a file kept together with it could not move
@@ -20,7 +21,8 @@ One JSON-lines file per run. The first line describes the run. Every other line 
 
 "part" on a finished item is a scratch copy that could not be deleted yet. "was" tells a file
 from others that had its name (file_id), as it was before the run, and "id" the same after the
-last move, when that changed it.
+last move, when that changed it. "drive" tells the drive it was moved to from another one that
+gets the same letter later (drive_at).
 
 An item number of -1 is about the run itself: "stayed" is how many files it left where they
 were, and "sum" counts its items. "sum" is only written when nothing is left to settle, and it
@@ -49,7 +51,7 @@ from datetime import datetime
 from typing import IO, Any
 
 from .mover import (
-    PART_PREFIX, discard, discard_claim, remove_empty_dirs, rename_exclusive, sync_folder,
+    PART_PREFIX, discard, discard_claim, is_here, remove_empty_dirs, rename_exclusive, sync_folder,
 )
 from .safety import is_link, reserved_part
 
@@ -57,8 +59,9 @@ logger = logging.getLogger(__name__)
 
 VERSION = 1
 KEEP_RUNS = 500
+NOT_REACHED = "Not moved, because the run was stopped first"
 ABOUT_RUN = -1  # the item number of a line about the run itself
-_PLACES = ('src', 'dst', 'to')  # the fields of an item that hold where its file was put
+_PLACES = ('src', 'dst', 'to', 'at')  # the fields of an item that hold where its file was put
 _TAIL = 1024  # bytes. The line with the counts is far shorter
 
 
@@ -394,6 +397,25 @@ def file_id(path: str) -> list[int] | None:
     return [st.st_ino, st.st_size, st.st_mtime_ns] if st.st_ino else None
 
 
+def drive_at(path: str) -> int | None:
+    """The number of the drive that path is on, or would be on if it is not there. None where the
+    number proves nothing: macOS and Linux can give a drive a new one each time it is connected.
+
+    On Windows it is the serial number of the drive, here only the lower half of it, because
+    Python before 3.12 knows no more.
+    """
+    if os.name != 'nt':
+        return None
+    while True:
+        try:
+            return os.lstat(path).st_dev & 0xFFFFFFFF
+        except (OSError, ValueError):
+            above = os.path.dirname(path)
+            if above == path:
+                return None
+            path = above
+
+
 def _any_spelling(name: str) -> str:
     """One form for names a system can take for the same: macOS lists 'é' as two characters."""
     return unicodedata.normalize('NFC', name).lower()
@@ -409,9 +431,15 @@ def _names_in(folder: str) -> set[str]:
 
 
 def changed_id(item: dict[str, Any], path: str) -> dict[str, Any]:
-    """The field for the file's new id after a move, which only a move to another drive needs."""
-    found = file_id(path)
-    return {'id': found} if found is not None and found != item.get('id', item.get('was')) else {}
+    """The fields for the file after a move to path: its new id, which only a move to another
+    drive needs, and the drive it is on."""
+    fields: dict[str, Any] = {}
+    found, drive = file_id(path), drive_at(path)
+    if found is not None and found != item.get('id', item.get('was')):
+        fields['id'] = found
+    if drive != item.get('drive'):
+        fields['drive'] = drive
+    return fields
 
 
 def load_all(folder: str, broken: list[str] | None = None) -> list[Run]:
@@ -477,6 +505,8 @@ def settle(run: Run, runs: Sequence[Run], only: Collection[int] | None = None) -
     if only is not None:
         only = frozenset(only)  # asked for each item, and a run can have 100,000
     others = {r.id: r for r in runs}
+    later = runs.index(run)
+    brought = _brought_back(run, runs[later + 1:]) if only is None else set()
     touched: set[Run] = set()
     names: dict[str, str] = {}  # where files went back to, and when
     elsewhere: set[str] = set()  # the ones among them that are not the files' own names
@@ -485,6 +515,8 @@ def settle(run: Run, runs: Sequence[Run], only: Collection[int] | None = None) -
             continue
         if item['s'] != 'undone' or not isinstance(item.get('back'), str):
             continue  # not by Undo, or by an earlier version, which undid only the latest run
+        if number in brought:
+            continue  # by Undo of an earlier run, whose file it is. That one settles its names
         to = item.get('to', item['src'])
         for run_id, n in item.get('via') or ():
             other = others.get(run_id)
@@ -494,9 +526,10 @@ def settle(run: Run, runs: Sequence[Run], only: Collection[int] | None = None) -
         names[path_key(to)] = item['back']
         if path_key(to) != path_key(item['src']):
             elsewhere.add(path_key(to))
-    later = runs.index(run)
     taken: set[str] = set()  # the names among them that a run took a file from since
     for at, other in enumerate(runs):
+        if other is run:
+            taken |= _taken_from(run.items)  # also this one, as far as the earlier runs go
         # A file an earlier run put where this one found it is most likely this very file.
         keys = names if at < later else elsewhere if at > later else {}
         if not keys or not other.tally.total:
@@ -511,11 +544,24 @@ def settle(run: Run, runs: Sequence[Run], only: Collection[int] | None = None) -
                         str(other.info.get('started', '')) <= back and not _holds_its_file(item)))):
                 other.finish(n, 'gone')
                 touched.add(other)
-        taken.update(path_key(i['src']) for i in found.values() if i['s'] not in ('plan', 'failed')
-                     and not (i['s'] == 'undone' and path_key(i.get('to', i['src'])) == path_key(i['src'])))
+        taken |= _taken_from(found)
     run.owed = False
     for other in touched:
         other.close()
+
+
+def _taken_from(items: dict[int, dict[str, Any]]) -> set[str]:
+    """The names that these items took a file from, but for one that is back there."""
+    return {path_key(i['src']) for i in items.values() if i['s'] not in ('plan', 'failed')
+            and not (i['s'] == 'undone' and path_key(i.get('to', i['src'])) == path_key(i['src']))}
+
+
+def _brought_back(run: Run, earlier: Sequence[Run]) -> set[int]:
+    """The items of this run that went back with Undo of an earlier one, by the records of those."""
+    keys = {path_key(i.get('to', i['src'])) for i in run.items.values() if i['s'] == 'undone'}
+    return {n for other in earlier if keys and other.tally.back
+            for i in other.touching(keys).values() if i['s'] == 'undone'
+            for run_id, n in i.get('via') or () if run_id == run.id}
 
 
 def _holds_its_file(item: dict[str, Any]) -> bool:
@@ -523,10 +569,6 @@ def _holds_its_file(item: dict[str, Any]) -> bool:
     they cannot tell what came first within one."""
     found = file_id(item['dst'])
     return found is not None and found == item.get('id', item.get('was'))
-
-
-def newest_undoable(runs: list[Run]) -> Run | None:
-    return next((r for r in runs if r.undoable()), None)
 
 
 def log_rows(run: Run) -> list[dict[str, Any]]:
@@ -565,6 +607,22 @@ def has_runs(folder: str) -> bool:
         return False
 
 
+def sorted_into(folder: str) -> Iterator[str]:
+    """The folders that the runs recorded in folder moved files to, those of the newest run first.
+    It changes nothing, and passes over a record that cannot be read."""
+    try:
+        names = _run_files(folder)
+    except OSError:
+        return
+    for name in reversed(names):
+        try:
+            items = _load(os.path.join(folder, name)).items.values()
+            found = dict.fromkeys(os.path.dirname(i['dst']) for i in items if i['s'] != 'failed')
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        yield from found
+
+
 def _run_files(folder: str) -> list[str]:
     try:
         return sorted(f for f in os.listdir(folder)
@@ -575,7 +633,7 @@ def _run_files(folder: str) -> list[str]:
 
 _NUMBERED = b'{"n": '
 # A path in a line, still as JSON writes it.
-_PATHS = re.compile(rb'"(?:src|dst|to)": "([^"\\]*(?:\\.[^"\\]*)*)"')
+_PATHS = re.compile(rb'"(?:src|dst|to|at)": "([^"\\]*(?:\\.[^"\\]*)*)"')
 _ESCAPED = re.compile(rb'\\u[0-9a-f]{4}')
 
 
@@ -669,8 +727,15 @@ def _links_on_the_way(paths: Iterable[str]) -> list[str]:
 def _recover(run: Run) -> None:
     for n, i in run.items.items():
         if i.get('part'):
-            discard(i['part'])
-            if not os.path.lexists(i['part']):
+            # Only a name this run gives its scratch copies: a damaged record, or one from
+            # elsewhere, must never have a file of the user deleted.
+            own = {path_key(run.part(n, i[k])) for k in _PLACES if isinstance(i.get(k), str)}
+            ours = isinstance(i['part'], str) and path_key(i['part']) in own
+            if ours:
+                discard(i['part'])
+            else:
+                logger.error(f"No scratch copy of run {run.id}, so it is left alone: {i['part']}")
+            if not ours or not os.path.lexists(i['part']):
                 run.finish(n, i['s'], part=None)
         if i['s'] == 'plan':
             src, key, yes, no = i['src'], 'dst', 'moved', 'failed'
@@ -681,7 +746,8 @@ def _recover(run: Run) -> None:
         dst = i[key]
         try:
             try:
-                happened = _settle(src, dst, run.part(n, dst), bool(i.get('copied')))
+                happened = _settle(src, dst, run.part(n, dst), bool(i.get('copied')),
+                                   i.get('id', i.get('was')), i.get('copy'))
             except FileExistsError:
                 # The scratch copy is the only copy and its name is taken. A hidden file is as
                 # good as lost to the user, so give it a free name now. Record that first.
@@ -705,20 +771,27 @@ def _numbered(path: str) -> str:
     return f"{root}_{n}{ext}"
 
 
-def _settle(src: str, dst: str, part: str, copied: bool) -> bool | None:
-    """Did an interrupted move happen? None means the drive is not there to ask."""
+def _settle(src: str, dst: str, part: str, copied: bool, known: list[int] | None = None,
+            copy: list[int] | None = None) -> bool | None:
+    """Did an interrupted move happen? None means the drive is not there to ask. Raises OSError
+    when the system does not say what is at one of these paths.
+
+    known tells the file at src, and copy the copy that this move made of it, as file_id does."""
     if not copied:
         discard(part)
-    if os.path.lexists(src):
-        if os.lstat(src).st_size > 0:
+    if is_here(src):
+        discard(part)
+        if copied and copy and known and file_id(src) == known and file_id(dst) == copy:
+            discard(dst)  # certainly our own copy, and the file itself is where it was
+        elif os.lstat(src).st_size > 0:
             discard_claim(dst)
         return False
-    if copied and os.path.lexists(part):
+    if copied and is_here(part):
         # Power loss: the source delete reached the disk but this rename did not.
         # Raises FileExistsError if the name is taken now.
         rename_exclusive(part, dst)
         return True
-    if os.path.lexists(dst):
+    if is_here(dst):
         return True
     return False if os.path.isdir(os.path.dirname(dst)) else None
 

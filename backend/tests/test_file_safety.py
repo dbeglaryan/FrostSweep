@@ -1,4 +1,4 @@
-"""Promises about the user's files, tested through the HTTP API. Every test here failed before FS-T1."""
+"""Promises about the user's files, tested through the HTTP API."""
 import errno
 import json
 import os
@@ -70,7 +70,7 @@ def other_drive(monkeypatch):
         monkeypatch.setattr(os, name, fake)
 
 
-# --- FS-001, X13-02: undo never replaces a file ---
+# --- Undo never replaces a file ---
 
 def test_undo_keeps_a_newer_file(api, src, tmp_path):
     (src / "report.pdf").write_text("old")
@@ -91,7 +91,7 @@ def test_undo_does_not_drop_a_file_into_a_folder_of_the_same_name(api, src):
     assert len(result["conflicts"]) == 1
 
 
-# --- FS-004: undo is not lost ---
+# --- Undo is not lost ---
 
 def test_an_empty_second_run_keeps_undo(api, src):
     (src / "a.pdf").write_text("a")
@@ -116,7 +116,7 @@ def test_undo_of_an_open_file_can_be_retried(api, src, tmp_path):
 
 def test_one_bad_category_does_not_lose_the_rest_of_the_run(api, src, tmp_path):
     # A file where the PDF folder should be. A missing or blank destination stops the whole run
-    # before it starts (FS-T3), and a blank catch-all gets its default folder (FS-T4).
+    # before it starts, and a blank catch-all gets its default folder.
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "PDF").write_text("not a folder")
     (src / "a.pdf").write_text("a")
@@ -203,7 +203,7 @@ def test_undo_after_the_backend_is_killed_mid_run(src, tmp_path):
     assert _tree(src) == {f"{n}.pdf": str(n) for n in range(count)}
 
 
-# --- FS-008, X13-01: a file that cannot be moved is left alone ---
+# --- A file that cannot be moved is left alone ---
 
 @pytest.mark.skipif(os.name != 'nt', reason="only Windows locks open files")
 def test_an_open_file_is_reported_and_never_copied(api, src, tmp_path):
@@ -228,7 +228,7 @@ def test_a_read_only_file_moves_to_another_drive(api, src, tmp_path, other_drive
     os.chmod(tmp_path / "out" / "PDF" / "contract.pdf", 0o644)
 
 
-# --- FS-009: another program takes the name first ---
+# --- Another program takes the name first ---
 
 def test_a_name_taken_at_the_last_moment_is_not_replaced(api, src, tmp_path, monkeypatch):
     (src / "a.pdf").write_text("mine")
@@ -252,7 +252,7 @@ def test_a_name_taken_at_the_last_moment_is_not_replaced(api, src, tmp_path, mon
     if os.name != 'nt':
         pytest.skip("on POSIX the name is already claimed here; see test_mover")
     result = _organize(api, src)
-    # The approved name is gone, so the file stays: no other name is picked (FS-T4).
+    # The approved name is gone, so the file stays: no other name is picked.
     assert [(s["reason"], s["match"]) for s in result["skipped"]] == [
         ("Its new name was taken after the plan was made", str(rival))]
     assert _tree(tmp_path / "out") == {"PDF/a.pdf": "rival"}
@@ -261,7 +261,7 @@ def test_a_name_taken_at_the_last_moment_is_not_replaced(api, src, tmp_path, mon
     assert _tree(tmp_path / "out") == {"PDF/a.pdf": "rival"}
 
 
-# --- FS-010: a cross-drive copy that stops half way ---
+# --- A cross-drive copy that stops half way ---
 
 def test_a_failed_copy_leaves_nothing_behind(api, src, tmp_path, other_drive, monkeypatch):
     import shutil
@@ -278,14 +278,14 @@ def test_a_failed_copy_leaves_nothing_behind(api, src, tmp_path, other_drive, mo
     assert _tree(src) == {"big.pdf": "x" * 1000}
 
 
-# --- FS-011: a second run changes nothing ---
+# --- A second run changes nothing ---
 
 def test_a_second_recursive_run_renames_nothing(api, tmp_path):
     downloads = tmp_path / "out"
     downloads.mkdir()
     (downloads / "a.pdf").write_text("a")
     (downloads / "b.xyz").write_text("b")
-    # A type in no category stays put in a subfolder run unless asked (FS-T3).
+    # A type in no category stays put in a subfolder run unless asked.
     _organize(api, downloads, recursive=True, move_unknown=True)
     tidy = _tree(downloads)
     assert tidy == {"PDF/a.pdf": "a", "Other/XYZ/b.xyz": "b"}

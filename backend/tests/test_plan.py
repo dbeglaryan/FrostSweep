@@ -1,4 +1,4 @@
-"""The plan the user approves must be the result they get (FS-T4).
+"""The plan the user approves must be the result they get.
 
 Everything happens under tmp_path. No test here may use the real Downloads folder.
 """
@@ -210,7 +210,7 @@ def test_changing_categories_cancels_the_plan(box):
 def test_empty_whitelist_matches_nothing(box):
     src, out, client = box
     put(src, {"a.pdf": "1", "noext": "2"})
-    # A type in no category stays in a run with subfolders unless asked (FS-T3).
+    # A type in no category stays in a run with subfolders unless asked.
     plan = make_plan(client, src, filters={"ext_whitelist": []}, move_unknown=True)
     assert plan["total"] == 0
     assert plan["filtered_out"] == 2
@@ -245,7 +245,7 @@ def test_unknown_duplicate_choice_is_refused(box, url):
 
 
 def test_bad_destination_is_refused_before_anything_moves(box):
-    """FS-T3 checks every destination before the planner runs, for a plan and for a run."""
+    """Every destination is checked before the planner runs, for a plan and for a run."""
     src, out, client = box
     app_module._app_config["image_location"] = None
     put(src, {"a.pdf": "1", "b.jpg": "2"})
@@ -341,7 +341,7 @@ def test_a_plan_made_while_the_categories_change_is_not_kept(box, monkeypatch):
 
 
 def test_what_the_scan_leaves_alone_is_listed_in_the_plan(box):
-    """FS-T3's list becomes rows of the plan, so "Left where they are" is complete."""
+    """What the scan leaves alone becomes rows of the plan, so "Left where they are" is complete."""
     src, out, client = box
     put(src, {"a.pdf": "1", "proj/package.json": "{}", "proj/b.pdf": "2", ".env": "3",
               "x.zip.part": "4", "game/level1.pak": "5"})
@@ -401,7 +401,7 @@ def test_a_plan_writes_down_its_new_folders_and_removes_those_left_empty(box, mo
 
 
 def test_a_busy_answer_keeps_the_plan(box, monkeypatch):
-    """The job slot is taken before the plan is used up (FS-T1 lock, FS-T5 rule)."""
+    """The job slot is taken before the plan is used up."""
     src, out, client = box
     put(src, {"a.pdf": "1"})
     plan = make_plan(client, src)
@@ -450,7 +450,7 @@ def test_the_close_question_sees_a_plan_run(box, monkeypatch):
 
 
 def test_a_setting_that_is_not_text_stops_the_plan_by_name(box):
-    """A hand-edited value that is not a folder is refused before anything moves (FS-T3)."""
+    """A hand-edited value that is not a folder is refused before anything moves."""
     src, out, client = box
     put(src, {"a.pdf": "1", "b.xyz": "2"})
     app_module._app_config["other_files_location"] = 5
@@ -461,7 +461,7 @@ def test_a_setting_that_is_not_text_stops_the_plan_by_name(box):
 
 
 def test_a_file_that_cannot_be_planned_skips_only_itself(box, monkeypatch):
-    """One odd file must not fail the whole plan (FS-T1 kept this)."""
+    """One odd file must not fail the whole plan."""
     src, out, client = box
     put(src, {"a.pdf": "1", "b.jpg": "2"})
     real = organizer.two_part_type  # the planner's own look at how the file matched
@@ -480,7 +480,7 @@ def test_a_file_that_cannot_be_planned_skips_only_itself(box, monkeypatch):
 
 
 def test_a_destination_that_became_unsafe_stops_an_approved_plan(box, monkeypatch):
-    """The plan may wait on screen while a link is put in place of its folder (FS-T3 gate)."""
+    """The plan may wait on screen while a link is put in place of its folder."""
     from core import config
     src, out, client = box
     put(src, {"a.pdf": "1", "b.jpg": "2"})
@@ -515,7 +515,7 @@ def test_a_bad_name_saved_by_an_older_version_is_named_so_it_can_be_deleted(box)
 
 
 def test_a_blank_destination_is_checked_like_a_typed_one(box, monkeypatch):
-    """The default folder is built from the name, so it must pass the same checks (FS-T3)."""
+    """The default folder is built from the name, so it must pass the same checks."""
     from core import config
     src, out, client = box
     monkeypatch.setattr(config, "is_protected", lambda p, resolve=True: True)

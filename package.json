@@ -21,7 +21,7 @@
     "build:frontend": "cd frontend && npx vite build",
     "build:electron": "npx tsc -p electron/tsconfig.json",
     "build": "npm run build:frontend && npm run build:electron",
-    "build:backend": "cd backend && python -m PyInstaller --noconfirm --clean --onedir --name frostsweep-backend main.py",
+    "build:backend": "cd backend && python -m PyInstaller --noconfirm --clean --onedir --name frostsweep-backend main.py && python ../scripts/python-licences.py",
     "package": "npm run build && npm run build:backend && npx electron-builder --publish never",
     "smoke": "node scripts/smoke.mjs",
     "test:electron": "npm run build:electron && node --test electron/test/backend.test.js electron/test/theme.test.js electron/test/window.test.js electron/test/folders.test.js electron/test/show.test.js electron/test/open.test.js",
@@ -58,8 +58,23 @@
       {
         "from": "frontend/node_modules/lucide-react/LICENSE",
         "to": "licenses/LICENSE-Lucide.txt"
+      },
+      {
+        "from": "LICENSE",
+        "to": "licenses/LICENSE-FrostSweep.txt"
+      },
+      {
+        "from": "backend/dist/THIRD-PARTY-NOTICES.txt",
+        "to": "licenses/THIRD-PARTY-NOTICES.txt"
       }
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "resetAdHocDarwinSignature": true
+    },
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"

@@ -269,6 +269,54 @@ test('Stop and close tells that job to stop, and closes only once it has ended',
   assert.deepEqual(calls.slice(1), Array(4).fill(['/api/job/cancel', { id: 'j1' }]));
 });
 
+// The same while the backend does not answer in time: `answers` is what each call gives, the last one again and again.
+async function closeLateWindow(answers, { response = [], heard = true, api = () => API } = {}) {
+  const asked = [];
+  const calls = [];
+  const win = await openWindow({
+    python: {
+      getApiInfo: api,
+      callBackend: async (_to, route) => {
+        calls.push(route);
+        const next = answers.length > 1 ? answers.shift() : answers[0];
+        const answer = typeof next === 'function' ? next() : next;
+        if (answer instanceof Error) throw answer;
+        return { json: async () => answer };
+      },
+    },
+    dialog: { showMessageBox: async (_win, box) => { asked.push(box.message); return { response: response.shift() ?? 0 }; } },
+  });
+  if (heard) win.handlers['window:progress']({ sender: win.webContents, senderFrame: { url: 'http://localhost:5173/', parent: null } }, 0.5);
+  win.events.close[0]({ preventDefault() {} });
+  await settle();
+  return { asked, calls, win };
+}
+const LATE = new Error('no answer in time');
+const STOP = 'Stop moving and close FrostSweep?';
+
+test('closing asks also when a backend that moves files answers too late', async () => {
+  const kept = await closeLateWindow([LATE]);
+  assert.deepEqual([kept.asked, kept.calls, kept.win.closed], [[STOP], ['/api/job'], 0], 'asked at once');
+  // Stop and close: the job is stopped once it can be reached
+  const stopped = await closeLateWindow([LATE, LATE, job('organize'), { cancelled: true }, { cancelled: false }], { response: [1] });
+  assert.equal(stopped.win.closed, 0);
+  await until(() => stopped.win.closed > 0);
+  assert.deepEqual([stopped.asked, stopped.calls], [[STOP], [...Array(3).fill('/api/job'), ...Array(2).fill('/api/job/cancel')]]);
+  // It never answers: the person decides whether to wait
+  const silent = await closeLateWindow([LATE], { response: [1, 0, 1] });
+  await until(() => silent.win.closed > 0);
+  assert.deepEqual([silent.asked.length, silent.win.closed], [3, 1]);
+  assert.match(silent.asked[2], /finishing the current file/);
+});
+
+test('closing asks nothing when no files moved, or that backend is gone', async () => {
+  const idle = await closeLateWindow([LATE], { heard: false });
+  assert.deepEqual([idle.asked, idle.win.closed], [[], 1]);
+  let now = API;
+  const gone = await closeLateWindow([() => { now = null; return LATE; }], { api: () => now });
+  assert.deepEqual([gone.asked, gone.win.closed], [[], 1]);
+});
+
 test('while the last file is finished, closing again asks whether to wait', async () => {
   const { asked, win, press } = await closeWindow(job('organize'), { response: 1, reply: Array(100).fill({ cancelled: true }) });
   press();

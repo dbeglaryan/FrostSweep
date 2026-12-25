@@ -230,7 +230,7 @@ cd frontend && npm run build
 | Platform | Support | Notes |
 |----------|---------|-------|
 | Windows 10/11 | Full | NSIS installer via electron-builder. Windows, Program Files, ProgramData and AppData are never tidied. |
-| macOS 12+ | Full | DMG packaging. Standard macOS window lifecycle (stays open on close). |
+| macOS 13+ | Full | DMG packaging. Standard macOS window lifecycle (stays open on close). |
 | Linux (Ubuntu, Fedora, Arch) | Full | AppImage packaging. Unix signal handling for graceful shutdown. |
 | Browser (no Electron) | Development | Run backend + Vite dev server, open localhost:5173. Falls back to prompt() for dialogs. |
 

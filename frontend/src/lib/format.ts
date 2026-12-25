@@ -69,14 +69,6 @@ export function countItems(n: number, locale?: string): string {
   return plural(n, 'item', 'items', locale);
 }
 
-export function countRuns(n: number, locale?: string): string {
-  return plural(n, 'run', 'runs', locale);
-}
-
-export function countFileTypes(n: number, locale?: string): string {
-  return plural(n, 'file type', 'file types', locale);
-}
-
 /** "1 extra copy uses", "2 extra copies use": the verb follows the count. */
 export function extraCopiesUse(n: number, locale?: string): string {
   return n === 1 ? `${formatCount(n, locale)} extra copy uses` : `${formatCount(n, locale)} extra copies use`;
@@ -166,21 +158,19 @@ export function formatWhen(
 }
 
 /**
- * The time left while files move, or null while it is too early to guess or too
- * little is left to matter. Below a minute it is rounded to 10 seconds, below an hour to minutes.
+ * A name or a path as the page shows it. The marks that turn the direction of text around can show
+ * "holidaygpj.exe" as "holidayexe.jpg", so each is a visible sign here, as is any other character that
+ * draws nothing. Only for the screen: a file is copied, found and shown in its folder by its own name.
  */
-export function formatTimeLeft(secondsLeft: number, secondsElapsed: number): string | null {
-  if (secondsElapsed < 5 || !(secondsLeft > 10)) return null;
-  if (secondsLeft < 60) {
-    const tens = Math.round(secondsLeft / 10) * 10;
-    return tens >= 60 ? 'About 1 minute left' : `About ${tens} seconds left`;
-  }
-  if (secondsLeft < 3600) {
-    const minutes = Math.min(59, Math.max(1, Math.round(secondsLeft / 60)));
-    return minutes === 1 ? 'About 1 minute left' : `About ${minutes} minutes left`;
-  }
-  return 'More than an hour left';
+export function visible(name: string): string {
+  // The marks that Arabic, Hebrew and Persian names really hold only place what stands next to them
+  return name.replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, '\uFFFD');
 }
+
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** The order of names in a list: "photo 2" before "photo 10", as a file manager has it. */
+export const compareNames = (a: string, b: string): number => byName.compare(a, b);
 
 /** The name "Save receipt…" offers: "FrostSweep receipt 2026-12-24 14-02.csv". */
 export function receiptName(date: Date): string {

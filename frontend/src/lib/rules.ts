@@ -95,7 +95,7 @@ export function unsavedLine(changed: RuleDraft[], locale?: string): string {
   return `Your changes to the ${savedName(changed[0])} rule are not saved yet.`;
 }
 
-const TYPE_HELP = 'Type a file type that starts with a dot, such as .opus.';
+const TYPE_HELP = 'Type a file type, such as .opus.';
 
 /** One file type as it is matched: ".opus" for ".OPUS" and "*.opus", or null for what is none. */
 export function cleanType(text: string): string | null {
@@ -114,7 +114,8 @@ export function commitTyped(d: RuleDraft, all: RuleDraft[]): { draft: RuleDraft;
   const left: string[] = [];
   let problem: string | null = null;
   for (const part of d.typed.split(/[\s,;]+/).filter(Boolean)) {
-    const type = cleanType(part);
+    // "pdf" can only mean .pdf. The field then shows it with its dot
+    const type = cleanType(/^[\p{L}\p{N}]+$/u.test(part) ? `.${part}` : part);
     const owner = type && all.find(o => o.id !== d.id && o.extensions.some(e => (cleanType(e) ?? e) === type));
     if (!type || owner) {
       left.push(part);

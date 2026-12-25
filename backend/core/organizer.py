@@ -51,6 +51,7 @@ NO_FREE_NAMES = "No free name for all the files kept together with it"
 CUE_NAME_TAKEN = "Its name is taken there, and a cue sheet finds its disc only under its own name"
 TWIN_NAMES = "Two of the files kept together with it differ only in capital letters or accents"
 MOVED_AGAIN = "a later run moved it"
+OTHER_DRIVE = "another drive is connected in place of the one it was moved to"
 # A file of a family that moved, while another of its files could not, goes back.
 PUT_BACK = "Moved, then put back, because a file kept together with it could not move"
 
@@ -65,7 +66,7 @@ _SAYS = {
     'name_taken': NAME_TAKEN,
     'link_on_the_way': LINK_ON_THE_WAY,
     'folder_replaced': FOLDER_REPLACED,
-    'stopped': "Not moved, because the run was stopped first",
+    'stopped': journal.NOT_REACHED,
 }
 
 # How each reason of the scan reads in the plan. A folder kept whole is one row.
@@ -340,7 +341,8 @@ class _Destination:
         self._entries: list[os.DirEntry[str]] = []
         try:
             with os.scandir(path) as entries:
-                self._entries = list(entries)
+                # By name, so that the plan is the same whatever order the system lists them in
+                self._entries = sorted(entries, key=lambda entry: entry.name)
         except FileNotFoundError:
             pass  # made when the first file moves in
         self.taken = {_name_key(entry.name) for entry in self._entries}
@@ -1046,7 +1048,8 @@ def execute_plan(
                 else:
                     try:
                         safe_move(item.source, item.target, run.part(n, item.target),
-                                  lambda: run.mark(n, 'plan', sync=True, copied=True))
+                                  lambda: run.mark(n, 'plan', sync=True, copied=True, copy=(
+                                      journal.file_id(run.part(n, item.target)))))
                     except FileExistsError:
                         why = 'name_taken'  # taken between the check and the move
         except Exception as e:
@@ -1356,7 +1359,15 @@ def undo_run(
                 other = os.path.basename(run.items[held[together]]['dst'])
                 fail(n, 'family', f"{name}: kept with a file that cannot go back: {other}")
                 continue
-            if not record.is_there(place):
+            try:
+                found = record.look(place)
+            except OSError as e:  # it may well be there, so the next Undo asks again
+                fail(n, 'failed', f"{name}: {explain(e)}")
+                continue
+            if found == 'other_drive':
+                fail(n, 'other_drive', f"{name}: {OTHER_DRIVE}")
+                continue
+            if found == 'gone':
                 fail(n, 'gone', f"{name} no longer exists")
                 if os.path.isdir(os.path.dirname(place.path)):
                     run.finish(n, 'gone')  # else its drive may be unplugged: keep it
@@ -1408,7 +1419,12 @@ def _undo_item(run: journal.Run, n: int, src: str, dst: str,
     # folder Windows reads it as, so the refusal comes first.
     refuse_reserved(src)
     # On disk before the move, so that a crash in the middle leaves enough to finish it.
-    way: dict[str, Any] = {'at': dst, 'via': [[r.id, m] for r, m in via]} if via else {}
+    # Where the file is now, when a later run or its Undo left it somewhere else than this run did,
+    # and always after an Undo that failed, whose record may name a place that is no longer true.
+    item = run.items[n]
+    way: dict[str, Any] = {}
+    if via or 'at' in item or journal.path_key(dst) != journal.path_key(item['dst']):
+        way = {'at': dst, 'via': [[r.id, m] for r, m in via]}
     if journal.path_key(src) == journal.path_key(dst):  # a later run brought it back already
         run.mark(n, 'undoing', to=src, copied=False, **way)
         return src
@@ -1423,7 +1439,8 @@ def _undo_item(run: journal.Run, n: int, src: str, dst: str,
         run.mark(n, 'undoing', to=target, copied=False, **way)
         try:
             safe_move(dst, target, run.part(n, target),
-                      lambda: run.mark(n, 'undoing', sync=True, copied=True))
+                      lambda: run.mark(n, 'undoing', sync=True, copied=True,
+                                       copy=journal.file_id(run.part(n, target))))
             return target
         except FileExistsError:
             continue

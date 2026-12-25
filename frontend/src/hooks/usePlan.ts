@@ -3,8 +3,8 @@ import * as api from '../api/client';
 import type { CategoryData, Plan } from '../types';
 import { DEFAULT_OPTIONS, moveUnknownFor, ruleFilters, type TidyOptions } from '../lib/filters';
 import {
-  START, askForPlan, choiceKey, countsKey, endPlanning, failureOf, needsPlan, planReducer, readyPlan, tidiedWhen, waitingFor,
-  type Choice, type Shown,
+  START, askForPlan, choiceKey, countsKey, endPlanning, failureOf, needsPlan, planReducer, readyPlan, tidiedBy, waitingFor,
+  type Choice, type Shown, type Tidied,
 } from '../lib/planQueue';
 
 /** How long the options must stay the same before the plan is made again, so that typing a date asks once. */
@@ -102,11 +102,11 @@ export function usePlan({ rules, paused, events }: Inputs) {
   }, []);
 
   /** At the start, the folder of the run that can be undone, as it was left: tidied. */
-  const startTidied = useCallback((folder: string, when: string) => {
+  const startTidied = useCallback((folder: string, by: Tidied) => {
     if (current.current.target.folder !== '') return;  // a folder was chosen meanwhile
     rounds.current += 1;
     setTarget({ folder, round: rounds.current });
-    dispatch({ type: 'tidied', folder, round: rounds.current, when });
+    dispatch({ type: 'tidied', folder, round: rounds.current, ...by });
   }, []);
 
   const setOptions = (next: TidyOptions) => {
@@ -136,7 +136,7 @@ export function usePlan({ rules, paused, events }: Inputs) {
     stop,
     startTidied,
     /** The files of this plan moved: the folder shows as tidied until it is looked through again. */
-    markTidied: (c: Choice, when: string) => dispatch({ type: 'tidied', folder: c.folder, round: c.round, when }),
+    markTidied: (c: Choice, by: Tidied) => dispatch({ type: 'tidied', folder: c.folder, round: c.round, ...by }),
     /** The file service holds no plan now, as after a run or after the rules were saved. */
     planUsed: () => dispatch({ type: 'used' }),
     choice,
@@ -150,7 +150,7 @@ export function usePlan({ rules, paused, events }: Inputs) {
     finishing: state.sent !== null && state.sent !== key,
     busy: state.sent !== null,
     failure: failureOf(state, key),
-    tidiedWhen: tidiedWhen(state, choice),
+    tidied: tidiedBy(state, choice),
     /** The files each rule would move, for "File types to sort", or null before the first plan. */
     counts: state.counts?.key === countsFor ? state.counts.byRule : null,
   };

@@ -557,7 +557,7 @@ export default function App() {
       const latest = await refreshUndo();
       if (stopped) return;
       // If the latest run can be undone, Tidy opens on it, with its folder tidied.
-      if (latest) startTidied(latest.folder, formatWhen(latest.started));
+      if (latest) startTidied(latest.folder, { when: formatWhen(latest.started), left: latest.not_reached ?? 0 });
       if (moving) {
         const mark = readRunMark();
         const receipt = latest === undefined ? null
@@ -965,7 +965,10 @@ export default function App() {
     if (moved > 0) setCopies(null);
     // The file service holds no plan now. A folder whose files moved shows as tidied, with the
     // last-run card over it; otherwise its plan is made again once the dialog closes.
-    if (moved > 0 && choice) planner.markTidied(choice, formatWhen(latest?.started ?? new Date()));
+    if (moved > 0 && choice) {
+      const left = receipt?.stopped ? receipt.left : 0;
+      planner.markTidied(choice, { when: formatWhen(latest?.started ?? new Date()), left });
+    }
     if (receipt) {
       const undoId = undoIdOf(receipt, mark, latest);
       if (undoId && receipt.groups) setLastReceipt({ id: undoId, receipt });

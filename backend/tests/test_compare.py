@@ -91,7 +91,7 @@ def plain_plan(src, out):
         if folder not in holds:
             try:
                 with os.scandir(folder) as entries:
-                    holds[folder] = [e.path for e in entries]
+                    holds[folder] = [e.path for e in sorted(entries, key=lambda e: e.name)]
             except FileNotFoundError:
                 holds[folder] = []
             taken[folder] = {os.path.basename(p).lower() for p in holds[folder]}
@@ -350,7 +350,7 @@ def test_only_a_few_files_wait_for_a_slow_one(tmp_path, monkeypatch):
     real = duplicates._digest
 
     def digest(path, *args):
-        if path.endswith('000.pdf'):
+        if path.endswith('000.pdf'):  # the first one, as folders are read by name
             assert go.wait(30)
         read.append(path)
         return real(path, *args)
@@ -358,17 +358,19 @@ def test_only_a_few_files_wait_for_a_slow_one(tmp_path, monkeypatch):
     job = Job('preview')
     thread = threading.Thread(target=plan_of, args=(src, tmp_path / 'out', job))
     thread.start()
-    deadline = time.monotonic() + 30
-    while len(read) < 2 * duplicates.READERS - 1:
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-    time.sleep(0.2)
-    assert len(read) == 2 * duplicates.READERS - 1
-    status = job.status()
-    assert (status['current'], status['total']) == (1, many)  # compared 0 of 200 so far
-    assert status['file'].endswith('000.pdf')
-    go.set()
-    thread.join(30)
+    try:
+        deadline = time.monotonic() + 30
+        while len(read) < 2 * duplicates.READERS - 1:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        time.sleep(0.2)
+        assert len(read) == 2 * duplicates.READERS - 1
+        status = job.status()
+        assert (status['current'], status['total']) == (1, many)  # compared 0 of 200 so far
+        assert status['file'].endswith('000.pdf')
+    finally:  # so that a failure here leaves no thread for the tests after it
+        go.set()
+        thread.join(30)
     assert len(read) == many
 
 
@@ -393,6 +395,31 @@ def test_long_files_are_read_one_after_the_other(tmp_path, monkeypatch):
     pieces = len(order) // 6
     assert pieces >= 3
     assert all(len(set(order[at:at + pieces])) == 1 for at in range(0, len(order), pieces))
+
+
+def test_the_plan_is_the_same_whatever_order_the_system_lists_a_folder_in(tmp_path, monkeypatch):
+    """NTFS lists a folder by name. The drives of Linux and macOS do not."""
+    src, out = tmp_path / 'src', tmp_path / 'out'
+    for name in 'abcdef':
+        put(src / f'{name}.pdf', b'one' if name in 'bdf' else name.encode())
+        put(out / 'docs' / f'there {name}.pdf', b'a')
+    expected = plan_of(src, out)
+    real = os.scandir
+
+    class Backwards:
+        def __init__(self, path):
+            with real(path) as entries:
+                self.entries = sorted(entries, key=lambda e: e.name, reverse=True)
+
+        def __enter__(self):
+            return iter(self.entries)
+
+        def __exit__(self, *exc):
+            return None
+    monkeypatch.setattr(os, 'scandir', Backwards)
+    plan = plan_of(src, out)
+    assert (plan.items, plan.skipped) == (expected.items, expected.skipped)
+    assert copies(plan) == {'a.pdf': 'there a.pdf', 'd.pdf': 'b.pdf', 'f.pdf': 'b.pdf'}
 
 
 # --- Progress and Stop ---

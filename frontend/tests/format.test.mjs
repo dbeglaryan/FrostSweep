@@ -3,10 +3,9 @@
 // names its locale, so the results are the same on any computer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
-  countFiles, countFileTypes, countFolders, countItems, countRuns, extraCopiesUse, formatCount, formatDate,
-  formatDay, formatNumber, formatSize, formatTimeLeft, formatWhen, fullStop, joinAnd, plural, receiptName, sentence,
+  compareNames, countFiles, countFolders, countItems, extraCopiesUse, formatCount, formatDate,
+  formatDay, formatNumber, formatSize, formatWhen, fullStop, joinAnd, plural, receiptName, sentence, visible,
 } from '../src/lib/format.ts';
 
 const size = bytes => formatSize(bytes, 'en-US');
@@ -58,8 +57,6 @@ test('plurals', () => {
   assert.deepEqual([0, 1, 2, 1234].map(us(countFiles)), ['0 files', '1 file', '2 files', '1,234 files']);
   assert.deepEqual([1, 2].map(us(countFolders)), ['1 folder', '2 folders']);
   assert.deepEqual([1, 2].map(us(countItems)), ['1 item', '2 items']);
-  assert.deepEqual([1, 2].map(us(countRuns)), ['1 run', '2 runs']);
-  assert.deepEqual([1, 2].map(us(countFileTypes)), ['1 file type', '2 file types']);
   assert.deepEqual([1, 2].map(us(extraCopiesUse)), ['1 extra copy uses', '2 extra copies use']);
   assert.equal(plural(1, 'set', 'sets', 'en-US'), '1 set');
 });
@@ -128,26 +125,21 @@ test('times and filter days follow the time zone of the computer, also when it c
   }
 });
 
+test('a mark that turns the text of a name around is a sign to see', () => {
+  assert.equal(visible('holiday\u202Egpj.exe'), 'holiday\uFFFDgpj.exe');
+  assert.equal(visible('a\u2066b\u2069c\nd'), 'a\uFFFDb\uFFFDc\uFFFDd');
+  // Names in Arabic, Hebrew and Persian keep the marks and joiners they need
+  for (const name of ['\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.pdf', '\u05E9\u05DC\u05D5\u05DD\u200F (1).docx', 'R\u00E9sum\u00E9.pdf']) assert.equal(visible(name), name);
+});
+
+test('names are in the order of their numbers, as a file manager has them', () => {
+  assert.deepEqual(['photo 10', 'Photo 2', 'photo 1', 'a'].sort(compareNames), ['a', 'photo 1', 'Photo 2', 'photo 10']);
+});
+
 test('a sentence that ends with a time has one full stop', () => {
   assert.equal(fullStop('Messy was tidied today at 2:02 PM'), 'Messy was tidied today at 2:02 PM.');
   const at = new Date(2026, 11, 24, 17, 28);
   assert.equal(fullStop(`Messy was tidied ${formatWhen(at, at, { locale: 'en-CA' })}`), 'Messy was tidied today at 5:28 p.m.');
-  assert.match(readFileSync(new URL('../src/views/TidyView.tsx', import.meta.url), 'utf8'), /fullStop\(`\$\{name\} was tidied \$\{planner\.tidiedWhen\}`\)/);
-});
-
-test('the time left while moving', () => {
-  // Nothing in the first 5 seconds, and nothing when 10 seconds or less are left
-  assert.equal(formatTimeLeft(300, 4), null);
-  assert.equal(formatTimeLeft(10, 30), null);
-  // Below a minute, to 10 seconds
-  assert.equal(formatTimeLeft(11, 6), 'About 10 seconds left');
-  assert.equal(formatTimeLeft(24, 6), 'About 20 seconds left');
-  assert.equal(formatTimeLeft(56, 6), 'About 1 minute left');
-  // Below an hour, to minutes
-  assert.equal(formatTimeLeft(89, 6), 'About 1 minute left');
-  assert.equal(formatTimeLeft(170, 6), 'About 3 minutes left');
-  assert.equal(formatTimeLeft(3599, 6), 'About 59 minutes left');
-  assert.equal(formatTimeLeft(3600, 6), 'More than an hour left');
 });
 
 test('lists are joined with "and"', () => {

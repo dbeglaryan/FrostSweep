@@ -1,7 +1,7 @@
-import { CircleCheck, Undo2 } from 'lucide-react';
+import { CircleCheck, Info, Undo2 } from 'lucide-react';
 import type { UndoRun } from '../../types';
 import { formatWhen } from '../../lib/format';
-import { lastRunLine, type LastRun } from '../../lib/run';
+import { lastRunLine, wasStopped, type LastRun } from '../../lib/run';
 
 interface Props {
   run: UndoRun;
@@ -15,10 +15,13 @@ interface Props {
  * The last-run card, at the top of Tidy while the latest run can be undone, also after a restart.
  */
 export default function LastRunCard({ run, last, locked, onUndo, onSeeMoved }: Props) {
+  // As in the receipt: the tick is for a run that came to its end
+  const stopped = wasStopped(run, last);
+  const Icon = stopped ? Info : CircleCheck;
   return (
     <section aria-labelledby="last-run" className="fr-panel">
       <div className="fr-panel-head py-3">
-        <CircleCheck className="fr-icon fr-ok" aria-hidden="true" />
+        <Icon className={stopped ? 'fr-icon fr-quiet' : 'fr-icon fr-ok'} aria-hidden="true" />
         <div className="fr-grow">
           {/* After a run the focus comes here, so the person hears what happened */}
           <h2 id="last-run" tabIndex={-1} className="max-w-fit">Last run: {formatWhen(run.started)}</h2>

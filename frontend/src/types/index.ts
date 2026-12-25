@@ -104,7 +104,7 @@ export interface UndoResult {
   remaining: number;
   stopped?: boolean;  // it was stopped, and remaining files are still to go back
   // Each file of errors once more, with why as a word that never changes: 'gone', 'moved_again',
-  // 'link_on_the_way', 'family' or 'failed'.
+  // 'link_on_the_way', 'family', 'other_drive' or 'failed'.
   not_put_back?: { path: string; code: string; error: string; later_run: LaterRun | null }[];
 }
 
@@ -116,6 +116,7 @@ export interface UndoRun {
   moved?: number;         // how many the run moved in all
   back?: number;          // how many of them are back already
   stayed?: number | null; // how many it was to move and left, or null when its record does not say
+  not_reached?: number;   // how many of those a Stop kept it from
 }
 
 /** A run of the history, with its counts as its record knows them. */
@@ -129,6 +130,7 @@ export interface HistoryRun {
   gone: number;             // Undo did not find them any more
   stayed: number | null;    // what it was to move and left, or null when its record does not say
   put_back: string | null;  // when Undo last put a file back
+  not_reached?: number;     // how many files a Stop kept it from. Only in the reply for one run
 }
 
 export interface LaterRun {

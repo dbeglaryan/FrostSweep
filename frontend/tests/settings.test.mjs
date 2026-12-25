@@ -46,7 +46,7 @@ const settings = over => draw('SettingsView', {
 
 test('Settings has a row for each thing, and its button', () => {
   const html = settings();
-  assert.match(text(html), /FrostSweep keeps a record of every run on this PC, so you can put files back and find where they went\. 4 runs are kept\./);
+  assert.match(text(html), /FrostSweep keeps a record of the last 500 runs on this PC, so you can put files back and find where they went\. 4 runs are kept\./);
   assert.match(text(html), /FrostSweep 2\.0\.0\. Works offline\./);
   assert.deepEqual(buttons(html), [
     ['Clear history…', true], ['Show shortcuts', true], ['Open settings folder', true], ['Report a problem', true], ['About FrostSweep', true],

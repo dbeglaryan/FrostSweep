@@ -1,4 +1,4 @@
-"""Recognise a file by its first bytes (E3).
+"""Recognise a file by its first bytes.
 
 Browsers save what a server sends under names such as 'download.php', 'invoice' or
 'Invoice No. 45'. Such a name says nothing about the file, but the first bytes of most

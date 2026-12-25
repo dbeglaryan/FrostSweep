@@ -74,6 +74,23 @@ def test_on_port_0_the_backend_says_which_port_it_has(tmp_path):
         proc.communicate()
 
 
+def test_what_a_person_searches_for_is_not_printed(tmp_path):
+    """The desktop shell prints what the backend prints, and a desktop system can keep that."""
+    printed = tmp_path / 'printed.txt'
+    with open(printed, 'wb') as out:
+        proc = subprocess.Popen(
+            [sys.executable, MAIN, '--port', '0', '--config-dir', str(tmp_path / 'settings')],
+            stdout=subprocess.PIPE, stderr=out, text=True, env={**os.environ, 'FROSTSWEEP_TOKEN': TOKEN},
+        )
+        try:
+            port = int(proc.stdout.readline().split()[-1])
+            assert _call(port, '/api/history?query=needle')['total'] == 0
+        finally:
+            proc.kill()
+            rest, _ = proc.communicate()
+    assert 'needle' not in rest and 'needle' not in printed.read_text()
+
+
 def test_a_backend_whose_port_is_taken_ends_and_names_no_port(tmp_path):
     with socket.socket() as other:
         other.bind(('127.0.0.1', 0))

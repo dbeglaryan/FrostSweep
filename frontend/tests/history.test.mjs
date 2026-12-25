@@ -61,10 +61,10 @@ test('a run says in words whether its files can go back, with the button that do
   assert.deepEqual(state({ moved: 1140, can_go_back: 1128, back: 12 }), ['partly', 'Partly put back: 12 of 1,140', 'Put back the rest…']);
   assert.deepEqual(state({ can_go_back: 0, back: 60, gone: 4 }), ['partly', 'Partly put back: 60 of 64', null], 'nothing is left to put back');
   assert.deepEqual(state({ can_go_back: 0, gone: 64 }), ['gone', 'Its files are no longer there', null]);
-  assert.equal(runLine(run({ moved: 211, stayed: 1 })), 'Downloads · 211 moved, 1 stayed');
+  assert.equal(runLine(run({ moved: 211, stayed: 1 })), 'Downloads · 211 moved, 1 did not');
   assert.equal(runLine(run({ stayed: null })), 'Downloads · 64 moved');
   assert.deepEqual(undoRunOf(run({ can_go_back: 52, back: 12 })),
-    { id: 'r1', started: '2026-12-18T09:15:00', folder: IN, count: 52, moved: 64, back: 12, stayed: 0 });
+    { id: 'r1', started: '2026-12-18T09:15:00', folder: IN, count: 52, moved: 64, back: 12, stayed: 0, not_reached: undefined });
 });
 
 test('a file says where it is now and where it was, also when nothing proves where a later run put it', () => {
@@ -155,6 +155,12 @@ test('without runs there is nothing to search, and a history that cannot be read
   const failed = view({ history: { runs: null, problem } });
   assert.match(text(failed), /could not read the history\. T\. Try again$/);
   assert.match(text(view({ history: { unreadable: 1 } })), /1 record could not be read\. It is still on this PC/);
+});
+
+test('the receipt of a run that was stopped says so, also from its record', () => {
+  const receipt = receiptOfRecord({ run: run({ moved: 3011, stayed: 3230, not_reached: 3229 }), folders: [] });
+  assert.equal(receiptTitle(receipt, 'en-US'), 'Stopped after 3,011 files');
+  assert.match(receiptText(receipt, NOW, 'en-US'), / 3,011 files moved before you pressed Stop\. 3,230 did not move and are still in Downloads\.$/);
 });
 
 test('the receipt of a run comes from its record, with the folders and what stayed', () => {

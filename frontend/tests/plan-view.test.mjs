@@ -47,6 +47,12 @@ test('a file kept together is a row under its file, with no details of its own',
   assert.match(html, /Kept together: 1 Live Photo\./);
 });
 
+test('a name that would show a false type shows the mark that does it', () => {
+  const html = draw({ items: [move('holiday\u202Egpj.exe', { renamed: true })] });
+  assert.match(html, /holiday\uFFFDgpj\.exe/);
+  assert.doesNotMatch(html, /\u202E/);
+});
+
 test('the notices come before the facts, with the link to the rule', () => {
   const html = draw({ items: [move('a.jpg', { leaves_sync: 'OneDrive', cross_drive: 'D:' })] });
   const places = ['1 file would leave OneDrive.', 'Change where Images go', '1 image goes to another drive.', 'Nothing has moved yet.']

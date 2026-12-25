@@ -1,4 +1,4 @@
-"""FS-T3: FrostSweep must leave alone what must not be moved.
+"""FrostSweep must leave alone what must not be moved.
 
 Everything happens under tmp_path. No test here may use the real Downloads folder.
 """
@@ -79,7 +79,7 @@ def save_destinations(client, **destinations):
         {'name': n, 'extensions': ['.' + n], 'destination': d} for n, d in destinations.items()]})
 
 
-# --- FS-005: folder names are literal ---
+# --- Folder names are literal ---
 
 def test_brackets_never_reach_a_sibling_folder(client, tmp_path):
     put(tmp_path / 'Taxes [2]' / 'mine.pdf')
@@ -96,7 +96,7 @@ def test_brackets_in_folder_or_parent_are_scanned(tmp_path):
     assert len(iter_files(str(tmp_path / 'Trip [2024]'))) == 1
 
 
-# --- FS-006: units stay whole ---
+# --- Units stay whole ---
 
 def test_recursive_run_keeps_units_whole(client, tmp_path):
     src = tmp_path / 'src'
@@ -177,7 +177,7 @@ def test_preview_leaves_out_unknown_types_exactly_as_the_run_does(client, tmp_pa
     assert planned == moved and len(moved) == 2
 
 
-# --- FS-007: links ---
+# --- Links ---
 
 def make_link(link, target):
     if WINDOWS:
@@ -216,7 +216,7 @@ def test_file_symlink_stays(tmp_path):
     assert iter_files(str(tmp_path / 'src')) == []
 
 
-# --- FS-025: partial, hidden and cloud files ---
+# --- Partial, hidden and cloud files ---
 
 def test_unfinished_downloads_stay(client, tmp_path):
     src = tmp_path / 'src'
@@ -278,7 +278,7 @@ def test_each_cloud_flag_is_recognised(field, value):
     assert file_skip_reason('a.pdf', st, frozenset()) == 'cloud-only'
 
 
-# --- FS-012: destinations ---
+# --- Destinations ---
 
 def test_tilde_destination_goes_home_not_to_the_working_folder(client, tmp_path, monkeypatch):
     home = tmp_path / 'home'
@@ -397,7 +397,7 @@ def test_old_config_is_repaired_or_refused_by_name(client, tmp_path, caplog):
     assert pdf.exists()
 
 
-# --- FS-013: system folders ---
+# --- System folders ---
 
 @pytest.fixture()
 def program_folder(tmp_path, monkeypatch):
@@ -533,7 +533,7 @@ def test_temp_inside_appdata_is_exempt_but_the_rest_of_appdata_is_not(tmp_path, 
     assert safety.is_protected(str(local))
 
 
-# --- X11-07: extensions ---
+# --- Extensions ---
 
 ODD_NAMES = ['Invoice No. 45', 'Letter to Mr. Smith', 'app.log.1', 'app.log.2',
              'Meeting 2026.12.22']

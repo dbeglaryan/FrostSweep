@@ -252,7 +252,8 @@ def test_a_backend_started_with_a_secret_wants_it_and_never_shows_it(tmp_path, f
         assert call(port, '/api/config', **given)[0] == 200
         status, body = call(port, '/api/preview', 'POST', {'folder': 5}, **JSON, **given)
         assert status == 422 and secret not in json.dumps(body)
-    assert 'GET /api/config' in printed[0]  # the log is there, and holds no secret
+    assert 'Uvicorn running' in printed[0]  # what it prints is there, and holds no secret
+    assert '/api/' not in printed[0]  # nor any call: the address of a search says what for
     assert secret not in printed[0] and 'Development mode' not in printed[0]
     for path in (tmp_path / 'state').rglob('*'):
         assert path.is_dir() or secret.encode() not in path.read_bytes()

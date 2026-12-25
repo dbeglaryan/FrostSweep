@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -169,4 +170,15 @@ test('the licences of the fonts and of the icons go into the packaged app', () =
   assert.equal(readdirSync(folder).filter(f => /^OFL-.*\.txt$/.test(f)).length, 2);
   const icons = build.extraResources.find(r => /^licenses\/.*lucide.*\.txt$/i.test(r.to));
   assert.match(readFileSync(join(FRONTEND, '..', icons.from), 'utf8'), /ISC License[\s\S]*Lucide/);
+  // FrostSweep's own, and those of all that is built into it
+  const own = build.extraResources.find(r => r.to === 'licenses/LICENSE-FrostSweep.txt');
+  assert.match(readFileSync(join(FRONTEND, '..', own.from), 'utf8'), /Copyright \(c\) \S+ \S/);
+  assert.ok(build.extraResources.some(r => r.to === 'licenses/THIRD-PARTY-NOTICES.txt'));
+});
+
+test('every package of the page is in the notices with its licence', () => {
+  const { pageLicences } = createRequire(import.meta.url)('../../scripts/before-pack.js');
+  const parts = pageLicences(FRONTEND);
+  assert.deepEqual(parts.map(p => /^=+\n(\S+) /.exec(p)[1]), ['lucide-react', 'react', 'react-dom', 'scheduler', 'tailwindcss']);
+  for (const part of parts) assert.match(part, /Copyright|ISC License/);
 });

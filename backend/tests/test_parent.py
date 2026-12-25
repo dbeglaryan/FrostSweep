@@ -163,8 +163,11 @@ def test_a_backend_whose_output_nobody_reads_ends_too(start):
     quick = """
 import runpy, sys
 sys.path.insert(0, {backend!r})
+import uvicorn
 from core import parent
 parent.END_SECONDS = 1.0
+config = uvicorn.Config  # a line for each call, which fills the output here
+uvicorn.Config = lambda *args, **options: config(*args, **{{**options, 'access_log': True}})
 sys.argv = [{main!r}, *sys.argv[1:]]
 runpy.run_path({main!r}, run_name='__main__')
 """.format(backend=BACKEND, main=os.path.join(BACKEND, 'main.py'))

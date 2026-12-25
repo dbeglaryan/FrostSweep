@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PlanItem } from '../../types';
 import { MOST_DETAILS, rowDetails } from '../../lib/details';
-import { formatSize } from '../../lib/format';
+import { formatSize, visible } from '../../lib/format';
 import type { Origins } from '../../lib/origins';
 import { nameOf, relativeTo } from '../../lib/plan';
 import Detail from './Detail';
@@ -32,7 +32,7 @@ function PlanRow({ folder, item, child, origins }: Props) {
   return (
     <tr ref={row} tabIndex={-1} className={child ? 'child' : undefined}>
       <td className="wrap-anywhere">
-        {child ? nameOf(source) : relativeTo(folder, source)}
+        {visible(child ? nameOf(source) : relativeTo(folder, source))}
         {child && <span className="sr-only">, kept together with the file above</span>}
       </td>
       <td>{!child && rowDetails(item, site).map(d => <Detail key={d.kind} detail={d} />)}</td>

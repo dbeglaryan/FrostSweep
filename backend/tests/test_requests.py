@@ -107,6 +107,27 @@ def test_a_misspelled_field_is_refused_where_it_matters(box, method, path, body)
 
 # --- The exported log ---
 
+@pytest.mark.parametrize('name', ['bill;=1+1;.pdf', 'bill; "=1+1.pdf' if os.name != 'nt' else 'bill; =1+1.pdf',
+                                  ';@SUM(1).pdf', 'x;+1;-2.pdf'])
+@pytest.mark.parametrize('separator', [',', ';'])
+def test_no_file_name_becomes_a_formula_in_the_log(box, tmp_path, name, separator):
+    """A spreadsheet in many countries splits a CSV at semicolons, also inside a name."""
+    client, src, _ = box
+    (src / name).write_text('x')
+    ok(client.post('/api/organize', json={'folder': str(src)}))
+    save = tmp_path / 'log.csv'
+    ok(client.post('/api/export-log', json={'save_path': str(save)}))
+    with open(save, encoding='utf-8-sig', newline='') as f:
+        rows = list(csv.reader(f, delimiter=separator))
+    assert len(rows) == 4
+    assert [c for row in rows for c in row if c.strip(' "')[:1] in tuple('=+-@\t\r')] == []
+
+
+def test_a_cell_that_starts_like_a_formula_is_text():
+    for cell, written in {'=1+1': "'=1+1", ' -2': " '-2", 'a=b': 'a=b', '2026-12-24 14:02:11': '2026-12-24 14:02:11',
+                          False: False, 'C:\\a;b.pdf': 'C:\\a;b.pdf'}.items():
+        assert app_module._as_text(cell) == written
+
 def rows_of(path):
     with open(path, newline='', encoding='utf-8-sig') as f:
         return list(csv.DictReader(f))

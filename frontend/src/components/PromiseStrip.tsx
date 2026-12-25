@@ -6,7 +6,7 @@ const ICONS = { promise: ShieldCheck, 'last-run': HistoryIcon, service: OctagonA
 interface Props {
   strip: Strip;
   locked: boolean;     // a request is running
-  onUndo: () => void;  // "Undo all…", which asks first
+  onUndo: () => void;  // its button, which asks first
 }
 
 /**
@@ -21,7 +21,7 @@ export default function PromiseStrip({ strip, locked, onUndo }: Props) {
       <Icon className={`fr-icon fr-icon-small${strip.kind === 'service' ? ' fr-danger' : ''}`} aria-hidden="true" />
       <span className="strip-long">{strip.long}</span>
       <span className="strip-short">{strip.short}</span>
-      {strip.undo && <button type="button" disabled={locked} onClick={onUndo} className="fr-button fr-button-small">Undo all…</button>}
+      {strip.button && <button type="button" disabled={locked} onClick={onUndo} className="fr-button fr-button-small">{strip.button}</button>}
     </footer>
   );
 }

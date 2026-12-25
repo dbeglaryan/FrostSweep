@@ -94,7 +94,7 @@ The **Appearance** choice is not in them. The page keeps it in its own storage, 
 
 `frostsweep_config.json` holds the whole list of rules (the file calls them categories), so a rule you delete stays deleted after a restart. A file you write by hand is used as it is: rules it does not list are not added. Without any rules in it, the defaults are used.
 
-A save writes the file whole or not at all, so a full disk or a power cut never leaves half of one, and a save that fails is an error and changes nothing. If the file is damaged when FrostSweep starts, it is kept beside the new one, as `frostsweep_config.json.damaged-` with the date and time, and FrostSweep starts with the default rules. If it is there but cannot be read, for example because another program has it open, the default rules are in use, and nothing is saved until it can be read again. A page that loaded the default rules before that could still send them as the whole list, so the first `PUT /api/config` after it that changes or leaves out one of your own rules keeps a copy of the file first, as `frostsweep_config.json.before-` with the date and time. `warnings` says so in each case (see [Warnings about the categories](#warnings-about-the-categories)).
+A save writes the file whole or not at all, so a full disk or a power cut never leaves half of one, and a save that fails is an error and changes nothing. If the file is damaged when FrostSweep starts, it is kept beside the new one, as `frostsweep_config.json.damaged-` with the date and time, and FrostSweep starts with the default rules: the new ones, unless what is left in the file, or else the folders its runs moved files to, shows that this install had the earlier ones (see below). If it is there but cannot be read, for example because another program has it open, the default rules are in use, chosen the same way, and nothing is saved until it can be read again. A page that loaded the default rules before that could still send them as the whole list, so the first `PUT /api/config` after it that changes or leaves out one of your own rules keeps a copy of the file first, as `frostsweep_config.json.before-` with the date and time. `warnings` says so in each case (see [Warnings about the categories](#warnings-about-the-categories)).
 
 A new install starts with the rules Images, Documents, Installers, Archives, Music and Video, each moving files into a folder of the same name in Downloads, and Other Files for the files that fit none of them. Settings saved by an earlier version keep their rules, names and folders exactly. An install that has already been used, which shows in `recent_folders.json` or a run in the `runs` folder, but never saved settings keeps the earlier defaults (documents, image, music, video, setup_files and compressed_files, into `Downloads/PDF`, `Image`, `Music`, `Video`, `EXE` and `ZIP`), because its files are already in those folders. The backend saves the settings when it first starts, so a later start never takes a new install for an older one.
 
@@ -331,7 +331,7 @@ Files belong together when they are in one folder and their names are the same b
 - **Where they go.** The file that leads finds its category as any file does. The files that go with it go into the same folder (`how` `family`), keep their own names and types, and are given new names together: when one name is taken, all get the same number, so `movie_1.mkv` keeps `movie_1.en.srt`. A set with a cue sheet keeps its names, because the sheet names its disc inside it, so when one of them is taken the set stays, with `family_no_name`.
 - **All or none.** When one file of a set stays, all of them stay. The one that stays says why with its own code, and each of the others has `family`, with the file it is kept with in `reason`. When the file that leads is already in its folder, all of them have `in_place`. With `"Skip duplicates"` only the file that leads is compared: a set whose leader has an identical copy there stays, and one that goes there moves whole, renamed if a name is taken.
 - **Filters.** The filters and the rule for types that are in no category judge a set by the file that leads it. A file they leave out still moves with it, and is not counted in `filtered_out`, but never a type listed in `ext_blacklist`: then the whole set stays. `leave_categories` judges a set by the category of the file that leads it, and then all of it is counted in `filtered_out`. When the file that leads is left out, the others stay.
-- **The run.** Just before a set moves, every file of it is checked again. When one of them cannot move, none moves. When one fails while others have moved, those go back to where they were, each with a `put_back` row, and the files not yet moved have `family`. One that cannot go back stays where it moved: it is counted in `total_moved` and `moves`, `errors` says so, and Undo can still put it back. Undo puts every file back under its own name, also after a set was renamed.
+- **The run.** Just before a set moves, every file of it is checked again. When one of them cannot move, none moves. When one fails while others have moved, those go back to where they were, each with a `put_back` row, and the files not yet moved have `family`. When the backend or the computer stops in the middle of a set, the rest of it stays where it was, and Undo or the next run brings the files together. One that cannot go back stays where it moved: it is counted in `total_moved` and `moves`, `errors` says so, and Undo can still put it back. Undo puts every file back under its own name, also after a set was renamed.
 - **Saved web pages.** A page saved with its folder, such as `page.html` beside `page_files` or `page.files`, stays where it is, with `saved_page`, and its folder stays whole: a run with subfolders lists it as one row with `saved_page_folder` and lists nothing inside it, and a run on one folder lists no folders. When the folder being sorted is itself the folder of a saved page, every file in it stays with `saved_page_folder`, also one of a type no category takes. Only then does a plan list the folder above the one being sorted, to find the page, so a folder inside a page's folder is sorted as any other. Moving a page with its folder needs folder moves in Undo, which this version does not have.
 
 `left_alone` counts these by `reason` as `family`, `saved web page` and `saved web page folder`, with the codes `family`, `saved_page` and `saved_page_folder`. A file that moves with the file it is kept together with is counted with the files that move, and nowhere else.
@@ -389,7 +389,7 @@ The record goes with the file when it moves within a drive. A move to another dr
 
 Every run writes a record before its first file moves, in the `runs` folder beside the settings. Undo and the history read those records and nothing else, so they work after a restart and after a crash. FrostSweep keeps the last 500 runs. No answer is kept in memory. The records of earlier versions work too. They say less, as noted below, and version 2.0.0 kept none.
 
-`GET /api/undo` returns `busy` and `run`, the latest run with files that can go back, or `null`. The run has `id`, `started`, `folder`, `count` (the files Undo would put back now), `moved` (the files the run moved in all), `back` (those that are back already) and `stayed`, the files it was to move and left where they were, or `null` when its record does not say.
+`GET /api/undo` returns `busy` and `run`, the latest run with files that can go back, or `null`. The run has `id`, `started`, `folder`, `count` (the files Undo would put back now), `moved` (the files the run moved in all), `back` (those that are back already) and `stayed`, the files it was to move and left where they were, or `null` when its record does not say. `not_reached` is how many of those a Stop kept it from.
 
 `POST /api/undo` puts back the files of that run. With `{"run_id": "..."}` it puts back those of any run, and with `items` too, only those files, by their number in the run: `{"run_id": "...", "items": [3]}`. Whichever run it is:
 
@@ -408,13 +408,14 @@ The reply has `success`, `failed`, `errors` (a sentence for each file that did n
 | `moved_again` | `later_run` moved it, or another file from its place, and nothing proves which |
 | `link_on_the_way` | A folder on its way is now a link |
 | `family` | A file kept together with it cannot go back |
+| `other_drive` | Another drive is connected in place of the one it was moved to, such as another USB stick with the same letter (Windows only). It can go back once the right one is there |
 | `failed` | The move failed, for example because another program has the file open. `error` says why |
 
 `GET /api/history` has three forms. All take `offset` and `limit` (50, and at most 200), and all return `total` and `unreadable`, how many records could not be read. Such a record is left out and never deleted.
 
 - Without anything else: `runs`, newest first. Each has `id`, `started`, `folder`, `moved`, `can_go_back`, `back`, `gone`, `stayed` and `put_back` (when Undo last put a file back, or `null`). These counts are what the record knows. Nothing is looked up on the disk for them, so a file you removed yourself still counts in `can_go_back` until Undo looks for it.
 - With `query`: `files`, the moved files whose old or new name holds it, in any case, newest run first. The folders do not count. `total` stops at 1,000, or further on if the page asked for is, and `more` is then `true`.
-- With `run_id`: `run`, `folders` (each `folder` the run moved files to, with its `categories` and the number of `files`) and `files`, those of that run.
+- With `run_id`: `run`, which has `not_reached` too, `folders` (each `folder` the run moved files to, with its `categories` and the number of `files`) and `files`, those of that run.
 
 Each of `files` has `run_id`, `item`, `started`, `name`, `was` (its old path), `now`, `category`, `put_back`, `later_run` and `state`. Only the files in the reply are looked up on the disk, and never through a link.
 
@@ -429,7 +430,7 @@ Each of `files` has `run_id`, `item`, `started`, `name`, `was` (its old path), `
 
 `POST /api/export-log` takes `run_id` beside `save_path`, for the log of that run. Without it, the log is that of the latest run that moved a file. `save_path` is a full path that ends in `.csv`, `.txt` or `.log`. The log is written whole or not at all, so a log that is there already survives a failed export. One that you made read-only is not replaced, and the export gives 403 `export_failed`.
 
-The log is CSV in UTF-8, with the mark at its start that Excel needs. It has a row for each file the run set out to move:
+The log is CSV in UTF-8, with the mark at its start that Excel needs. Where a file name would start a formula in a spreadsheet, with `=`, `+`, `-` or `@` at the start of a cell or after a semicolon, it has an apostrophe before that sign. It has a row for each file the run set out to move:
 
 | Column | What it holds |
 |--------|---------------|
@@ -540,4 +541,7 @@ MIT - see [LICENSE](LICENSE).
 The fonts Figtree and Geist Mono are under the SIL Open Font License 1.1. Their licence texts are in
 [frontend/src/frost/fonts](frontend/src/frost/fonts). The icons are from [Lucide](https://lucide.dev), under
 the ISC License, and some of them under the MIT License of Feather. The installed app has all of these texts
-in its folder `licenses`.
+in its folder `licenses`, with this project's own. `THIRD-PARTY-NOTICES.txt` there has the licences of the
+packages it is built with: Python, OpenSSL, the Python packages of the backend, React and the others of the
+page. `npm run package` writes it from what is installed. The licences of Electron and Chromium are beside
+the program.

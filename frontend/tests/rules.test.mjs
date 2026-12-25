@@ -60,13 +60,17 @@ test('a file type starts with a dot and can be a type', () => {
 });
 
 test('Enter adds what can be added, and the rest stays in the field with the reason', () => {
-  const drafts = change(draftsOf(SAVED), 'images', { typed: '.GIF, .exe webp .jpg' });
+  const drafts = change(draftsOf(SAVED), 'images', { typed: '.GIF, .exe a.webp .jpg' });
   const { draft, problem } = commitTyped(drafts[0], drafts);
   assert.deepEqual(draft.extensions, ['.jpg', '.png', '.gif'], 'its own type is not added twice');
-  assert.equal(draft.typed, '.exe webp');
+  assert.equal(draft.typed, '.exe a.webp');
   assert.equal(problem, '.exe is already in the Setup Files rule.');
-  const bad = commitTyped({ ...drafts[0], typed: 'opus' }, drafts);
-  assert.equal(bad.problem, 'Type a file type that starts with a dot, such as .opus.');
+  const bad = commitTyped({ ...drafts[0], typed: 'report.pdf' }, drafts);
+  assert.equal(bad.problem, 'Type a file type, such as .opus.');
+  // A plain word can only mean the type, as in the options of Tidy
+  const plain = commitTyped({ ...drafts[0], typed: 'pdf TORRENT 7z' }, drafts);
+  assert.deepEqual([plain.draft.extensions.slice(2), plain.draft.typed, plain.problem], [['.pdf', '.torrent', '.7z'], '', null]);
+  assert.equal(commitTyped({ ...drafts[0], typed: 'exe' }, drafts).problem, '.exe is already in the Setup Files rule.');
   // Once the other rule has let go of the type, it can be added.
   const freed = change(drafts, 'setup_files', { extensions: [] });
   assert.equal(commitTyped({ ...freed[0], typed: '.exe' }, freed).problem, null);
@@ -75,7 +79,7 @@ test('Enter adds what can be added, and the rest stays in the field with the rea
 test('a bad file type, no name or a name twice stops the save at that field', () => {
   const at = drafts => { const r = prepareSave(drafts); return [firstProblem(r.drafts, r.problems), r.problems]; };
   const start = draftsOf(SAVED);
-  assert.deepEqual(at(change(start, 'images', { typed: 'opus' }))[0], { id: 'images', field: 'types' });
+  assert.deepEqual(at(change(start, 'images', { typed: 'a.opus' }))[0], { id: 'images', field: 'types' });
   assert.deepEqual(prepareSave(change(start, 'images', { typed: '.gif' })).rules[0].extensions, ['.jpg', '.png', '.gif'],
     'what is typed and fine is saved, not lost');
   const [first, problems] = at(change(start, 'images', { name: ' ' }));

@@ -1,4 +1,4 @@
-"""E3: recognise a file by its first bytes.
+"""Recognise a file by its first bytes.
 
 Every head here is made up in the test, some of them by the standard library's own writers.
 Files exist only under tmp_path.
@@ -811,7 +811,7 @@ def test_what_must_not_be_read_is_never_opened(tmp_path, opened):
     folder = tmp_path / 'folder'
     folder.mkdir()
     paths = [write(tmp_path / 'empty', b''), folder, tmp_path / 'missing']
-    # Names the scan leaves alone (FS-T3): hidden, and unfinished downloads.
+    # Names the scan leaves alone: hidden, and unfinished downloads.
     paths += [write(tmp_path / n, pdf()) for n in ('.invoice', 'report.part', '~$letter', 'a.crdownload')]
     for path in paths:
         assert sniff_file(str(path)) is None, path

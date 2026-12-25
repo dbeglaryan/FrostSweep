@@ -132,7 +132,8 @@ def scan_folder(folder: str, recursive: bool = False, keep_listings: bool = Fals
                 result.skip(current, 'link', 'folder')
                 continue
             with os.scandir(current) as it:
-                entries = list(it)
+                # By name, so that a plan is the same whatever order the system lists them in
+                entries = sorted(it, key=lambda entry: entry.name)
         except OSError as e:
             result.skip(current, 'unreadable', 'folder', _reason(e))
             continue

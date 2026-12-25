@@ -6,7 +6,7 @@
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { Plan, PlanItem } from '../types';
 import { baseName } from './errors.ts';
-import { countFiles, formatCount, joinAnd, plural, sentence } from './format.ts';
+import { countFiles, formatCount, joinAnd, plural, sentence, visible } from './format.ts';
 import { categoryLabel, folderOf, nameOf, type MoveGroup } from './plan.ts';
 import { destinationText } from './summary.ts';
 
@@ -65,7 +65,7 @@ export function rowDetails(item: PlanItem, site: string | null = null): RowDetai
   const details: RowDetail[] = [];
   if (item.leaves_sync) details.push({ kind: 'sync', text: `Leaves ${item.leaves_sync}` });
   if (item.cross_drive) details.push({ kind: 'drive', text: driveText(item.cross_drive) });
-  if (item.renamed) details.push({ kind: 'renamed', text: `Name taken. It will be called ${nameOf(item.target)}` });
+  if (item.renamed) details.push({ kind: 'renamed', text: `Name taken. It will be called ${visible(nameOf(item.target))}` });
   if (item.unit) details.push({ kind: 'together', text: `${sentence(setWords(item.unit.kind)[0])}, kept together` });
   if (item.detected_kind) details.push({ kind: 'content', text: contentText(item) });
   if (item.compound) details.push({ kind: 'compound', text: compoundText(item.compound) });

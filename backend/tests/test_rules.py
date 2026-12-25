@@ -1,4 +1,4 @@
-"""E2 and X11-08: the categories compiled once into one table that says where each file goes.
+"""The categories compiled once into one table that says where each file goes.
 
 The table works on names alone, so nearly every test here needs no file. The two tests that
 make folders make them under tmp_path. Nothing here may touch the home folder.
@@ -158,7 +158,7 @@ def test_the_table_cannot_be_changed():
         t.match('a.pdf').category = 'other'
 
 
-# --- X11-08: one extension in two categories ---
+# --- One extension in two categories ---
 
 def test_an_extension_in_two_categories_goes_to_the_first_and_is_reported():
     t = table(tax=['.PDF', '.qif'], documents=['pdf', '.txt'], design=['.psd'],
@@ -248,7 +248,7 @@ def test_a_packed_tar_goes_to_the_catch_all_when_nothing_lists_tar():
 
 
 def test_a_category_that_lists_tgz_beats_a_catch_all_that_lists_tar():
-    # X11-08: the catch-all comes last for the tar rule too.
+    # The catch-all comes last for the tar rule too.
     m = table(other_files=['.tar'], archives=['.tgz']).match('site.tar.zst')
     assert (m.category, m.suffix, m.how) == ('archives', '.tgz', 'tar')
     m = table(other_files=['.tar'], docs=['.pdf']).match('site.tar.zst')
@@ -555,7 +555,7 @@ def where(config, category, sub=''):
 
 
 # The default categories as the rule table found them, which installs that used them keep.
-# DIFFERENT is written against these, so the new defaults (E8) cannot change what it means.
+# DIFFERENT is written against these, so new defaults cannot change what it means.
 # The general comparisons run on both.
 TODAY = {
     'documents': ['.pdf', '.docx', '.doc', '.txt', '.xlsx', '.pptx', '.csv'],

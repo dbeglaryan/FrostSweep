@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { showLabel } from '../../lib/copies';
+import { visible } from '../../lib/format';
 import { destinationText } from '../../lib/summary';
 
 export interface FileActions {
@@ -21,7 +22,7 @@ interface Props extends FileActions {
  */
 export default function FileLocation({ folder, path, platform, onShow, onCopyPath }: Props) {
   const [note, setNote] = useState<string | null>(null);
-  const shown = destinationText(folder, path);
+  const shown = visible(destinationText(folder, path));
   const label = onShow ? showLabel(platform) : 'Copy path';
   const act = async () => {
     setNote(null);

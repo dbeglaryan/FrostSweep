@@ -1,4 +1,4 @@
-"""E8: a new install starts with the rules Images, Documents, Installers, Archives, Music and
+"""A new install starts with the rules Images, Documents, Installers, Archives, Music and
 Video, each with a folder of its own name. Settings that exist keep everything they hold, and
 an install that already sorted with the old rules keeps those.
 
@@ -181,7 +181,7 @@ SAVED = {
 
 @pytest.mark.parametrize('saved', SAVED)
 def test_saved_rules_are_kept_exactly(tmp_path, saved):
-    """Guard: holds before and after E8. Names, types, order and folders stay as saved, even
+    """Names, types, order and folders stay as saved, even
     when they are the old defaults."""
     path = str(tmp_path / 'frostsweep_config.json')
     save_config(path, SAVED[saved]())
@@ -251,8 +251,56 @@ def test_a_new_install_keeps_the_new_rules_once_it_has_been_used(tmp_path, monke
     assert get_categories(start(tmp_path, monkeypatch)['_app_config']) == NEW_RULES
 
 
+def recorded(config_dir, folder):
+    """The record of a run that moved a file to this folder of Downloads."""
+    target = os.path.join(os.path.expanduser('~/Downloads'), folder, 'a.pdf')
+    run = journal.start(str(config_dir / 'runs'), '', [{'src': str(config_dir / 'a.pdf'), 'dst': target}])
+    run.mark(0, 'moved')
+    run.close()
+
+
+def cut(config):
+    text = json.dumps(config, indent=4)
+    return text[:len(text) // 2]
+
+
+@pytest.mark.parametrize('install', ['new', 'old'])
+@pytest.mark.parametrize('left', ['half', 'nothing', 'unreadable'])
+def test_settings_that_are_damaged_or_unreadable_keep_the_defaults_of_the_install(
+        tmp_path, monkeypatch, install, left):
+    """Not the old ones for everybody who used it: that would send files to a second set of
+    folders. Half a file says which they were, and without it the folders of the last runs do."""
+    path = tmp_path / 'frostsweep_config.json'
+    config, folder = ((old_defaults(), 'PDF') if install == 'old'
+                      else (as_loaded(get_default_config()), 'Documents'))
+    path.write_text(cut(config) if left == 'half' else '')
+    (tmp_path / 'recent_folders.json').write_text('[]')
+    if left != 'half':
+        recorded(tmp_path, folder)
+    if left == 'unreadable':
+        real = open
+
+        def refuse(name, *args, **kwargs):
+            if os.fspath(name) == str(path):
+                raise PermissionError(13, 'in use', str(path))
+            return real(name, *args, **kwargs)
+        monkeypatch.setattr('builtins.open', refuse)
+        monkeypatch.setattr('time.sleep', lambda seconds: None)
+    state = start(tmp_path, monkeypatch)
+    assert state['_settings_warning']['code'] == (
+        'settings_unreadable' if left == 'unreadable' else 'settings_damaged')
+    assert get_categories(state['_app_config']) == (OLD_RULES if install == 'old' else NEW_RULES)
+
+
+def test_damaged_settings_that_say_nothing_get_the_new_rules(tmp_path, monkeypatch):
+    (tmp_path / 'frostsweep_config.json').write_text('{"tax')
+    (tmp_path / 'recent_folders.json').write_text('[]')
+    recorded(tmp_path, 'Music')  # both sets have it
+    assert get_categories(start(tmp_path, monkeypatch)['_app_config']) == NEW_RULES
+
+
 def test_starting_never_rewrites_saved_rules(tmp_path, monkeypatch):
-    """Guard: holds before and after E8."""
+    """Settings that are saved stay as they are, byte for byte, whatever the defaults are now."""
     path = tmp_path / 'frostsweep_config.json'
     text = json.dumps(old_defaults(), indent=2)  # not the form save_config writes
     path.write_text(text)

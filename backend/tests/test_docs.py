@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import main as app_module
+from core import journal
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER, NAME = 'dbeglaryan', 'FrostSweep'
@@ -290,6 +291,12 @@ def test_every_node_version_in_ci_is_read(versions, problem):
         assert found is None
     else:
         assert problem in found
+
+
+def test_the_page_says_how_many_runs_are_kept():
+    text = read('frontend/src/lib/history.ts')
+    assert int(re.search(r'KEPT_RUNS = (\d+);', text)[1]) == journal.KEEP_RUNS
+    assert f'the last {journal.KEEP_RUNS} runs' in read('README.md')
 
 
 SAMPLE_API = '''# A README

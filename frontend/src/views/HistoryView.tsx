@@ -5,7 +5,7 @@ import RunList from '../components/history/RunList';
 import Notice from '../components/Notice';
 import type { PathActions } from '../components/PathButton';
 import type { History } from '../hooks/useHistory';
-import { HISTORY_FIELD, unreadableNotice } from '../lib/history';
+import { HISTORY_FIELD, KEPT_RUNS, unreadableNotice } from '../lib/history';
 import { keyShortcut } from '../lib/shell';
 import type { HistoryFile, HistoryRun } from '../types';
 
@@ -58,7 +58,7 @@ export default function HistoryView(p: Props) {
       <div className="fr-head">
         <div>
           <h1 ref={heading} tabIndex={-1} className="max-w-fit">History</h1>
-          <p>Every run is kept on {p.computer}, so you can find a moved file or put files back.</p>
+          <p>The last {KEPT_RUNS} runs are kept on {p.computer}, so you can find a moved file or put files back.</p>
         </div>
       </div>
       {p.notice}

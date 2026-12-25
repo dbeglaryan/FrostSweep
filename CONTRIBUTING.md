@@ -12,7 +12,7 @@ Thank you for your interest in contributing!
 
 - **Python**: Follow PEP 8. CI type checks the backend with mypy in strict mode, so every function needs type hints.
 - **TypeScript/React**: Use the existing patterns. Functional components with hooks.
-- **CSS**: Tailwind utility classes. Custom CSS variables for theming in `index.css`.
+- **CSS**: Colours, sizes and fonts come from the `--fr-` values in `frontend/src/frost`, a copy that is not edited here (`npm test` fails if a generated file changes). The app's own styles are in `App.css`, and Tailwind utility classes are for layout.
 
 ## Making Changes
 

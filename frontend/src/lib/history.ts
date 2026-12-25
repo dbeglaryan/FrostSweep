@@ -4,7 +4,7 @@
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { HistoryFile, HistoryRun, RunRecord, UndoRun } from '../types';
 import { baseName } from './errors.ts';
-import { countFiles, formatCount, formatWhen, plural } from './format.ts';
+import { countFiles, formatCount, formatWhen, plural, visible } from './format.ts';
 import { folderOf } from './plan.ts';
 import type { PathWords } from './summary.ts';
 import type { Receipt } from './run.ts';
@@ -13,6 +13,8 @@ import type { Receipt } from './run.ts';
 export const FOUND_PAGE = 50;
 /** The id of the field, which Ctrl+F puts the focus in. */
 export const HISTORY_FIELD = 'history-query';
+/** How many runs the file service keeps, the latest ones. The page says so where it speaks of all runs. */
+export const KEPT_RUNS = 500;
 /** The page searches this long after the last key. */
 export const SEARCH_DELAY_MS = 200;
 
@@ -47,9 +49,9 @@ function formatWhenOn(when: string, now: Date, locale?: string): string {
   return /^(today|yesterday) /.test(words) ? words : `on ${words}`;
 }
 
-/** "Downloads · 211 moved, 1 stayed" */
+/** "Downloads · 211 moved, 1 did not" */
 export function runLine(run: HistoryRun, locale?: string): string {
-  return `${baseName(run.folder)} · ${formatCount(run.moved, locale)} moved${run.stayed ? `, ${formatCount(run.stayed, locale)} stayed` : ''}`;
+  return `${baseName(run.folder)} · ${formatCount(run.moved, locale)} moved${run.stayed ? `, ${formatCount(run.stayed, locale)} did not` : ''}`;
 }
 
 /** The heading over what a search found: "3 files match "invoice"". */
@@ -63,7 +65,7 @@ export function fileLines(file: HistoryFile, now: Date = new Date(), locale?: st
   const moved = formatWhen(file.started, now, { locale });
   const was = (after = ''): PathWords => ({ before: 'Was in ', path: folderOf(file.was), after: ` · moved ${moved}${after}` });
   // Its name can have changed, when the old one was taken
-  const named = file.now && baseName(file.now) !== file.name ? `, called ${baseName(file.now)}` : '';
+  const named = file.now && baseName(file.now) !== visible(file.name) ? `, called ${baseName(file.now)}` : '';
   const later = file.later_run ? formatWhen(file.later_run.started, now, { locale }) : '';
   switch (file.state) {
     case 'moved': return [{ before: 'Now in ', path: folderOf(file.now!), after: named }, was()];
@@ -82,14 +84,14 @@ export const fileKey = (file: Pick<HistoryFile, 'run_id' | 'item'>) => `${file.r
 export function undoRunOf(run: HistoryRun): UndoRun {
   return {
     id: run.id, started: run.started, folder: run.folder, count: run.can_go_back,
-    moved: run.moved, back: run.back, stayed: run.stayed,
+    moved: run.moved, back: run.back, stayed: run.stayed, not_reached: run.not_reached,
   };
 }
 
 /** The receipt of a run from its record, as after a restart. The record does not say what stayed and why. */
 export function receiptOfRecord({ run, folders }: RunRecord): Receipt {
   return {
-    folder: run.folder, started: run.started, stopped: false, moved: run.moved,
+    folder: run.folder, started: run.started, stopped: (run.not_reached ?? 0) > 0, moved: run.moved,
     groups: folders, left: run.stayed ?? 0, missed: [], apart: [], stay: null,
   };
 }
@@ -97,7 +99,7 @@ export function receiptOfRecord({ run, folders }: RunRecord): Receipt {
 /** What the page says once a file is back, also when a newer file had its name. */
 export function putBackWords(name: string, restoredAs: string | null): string {
   return restoredAs
-    ? `Put back ${name}. A newer file has that name, so it is now called ${baseName(restoredAs)}.` : `Put back ${name}.`;
+    ? `Put back ${visible(name)}. A newer file has that name, so it is now called ${baseName(restoredAs)}.` : `Put back ${visible(name)}.`;
 }
 
 /** The notice about records that cannot be read, or null when all can. */

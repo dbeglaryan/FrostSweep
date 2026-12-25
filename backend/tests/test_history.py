@@ -3,9 +3,11 @@
 Through the API, with invented files under tmp_path. What must hold is the same as for the latest
 run: no file is ever replaced or lost, and Undo never moves a file that is not the one its run moved.
 """
+import errno
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -509,6 +511,176 @@ with journal.job_lock(sys.argv[1]):
 """
 
 
+# --- Runs undone in any order ---
+
+def back_and_forth(box, tmp_path):
+    """Three runs moved a.pdf on, one after the other, and the one in the middle is undone."""
+    src, out = box
+    put(src, 'a.pdf')
+    first = tidy(src)
+    second = tidy(out / 'docs', tmp_path / 'far')
+    third = tidy(tmp_path / 'far' / 'docs', tmp_path / 'farther')
+    assert undo(second)['success'] == 1 and files(out) == {'docs/a.pdf': 'this is a.pdf'}
+    return first, second, third
+
+
+def test_a_file_that_came_back_and_was_edited_goes_back_further(box, tmp_path):
+    src, out = box
+    first, second, _ = back_and_forth(box, tmp_path)
+    put(out / 'docs', 'a.pdf', text='edited since')
+    assert ok(api_client().get('/api/undo'))['run']['id'] == first
+    states = {f['run_id']: f['state'] for f in ask(query='a.pdf')['files']}
+    assert (states[first], states[second]) == ('moved', 'back')
+    assert undo(first)['success'] == 1 and files(src) == {'a.pdf': 'edited since'}
+
+
+@pytest.mark.parametrize('edited', ['before', 'after'])
+def test_a_file_that_later_runs_moved_away_and_back_goes_back_further(box, tmp_path, edited):
+    src, out = box
+    put(src, 'a.pdf')
+    first = tidy(src)
+    if edited == 'before':
+        put(out / 'docs', 'a.pdf', text='edited since')
+    second = tidy(out / 'docs', tmp_path / 'far')
+    tidy(tmp_path / 'far' / 'docs', out)
+    assert undo(second)['success'] == 1  # it is there already
+    if edited == 'after':
+        put(out / 'docs', 'a.pdf', text='edited since')
+    assert files(out) == {'docs/a.pdf': 'edited since'}
+    assert undo(first)['success'] == 1 and files(src) == {'a.pdf': 'edited since'}
+
+
+def test_another_file_at_the_name_of_one_that_came_back_is_not_taken(box, tmp_path):
+    """The control for the test above: here the later run did put another file there."""
+    src, out = box
+    first, _, _ = back_and_forth(box, tmp_path)
+    os.remove(out / 'docs' / 'a.pdf')
+    put(src, 'a.pdf', text='another a')
+    tidy(src, out)
+    assert undo(first)['success'] == 0 and files(src) == {}
+    assert files(out) == {'docs/a.pdf': 'another a'}
+
+
+def test_runs_go_back_in_any_order_also_when_a_name_was_used_twice(box, tmp_path):
+    src, out = box
+    put(src, 'a.pdf', text='one')
+    first = tidy(src)
+    second = tidy(out / 'docs', tmp_path / 'far')
+    put(src, 'a.pdf', text='two')
+    third = tidy(src, out)
+    fourth = tidy(out / 'docs', tmp_path / 'far')
+    assert undo(second)['success'] == 1 and undo(fourth)['success'] == 1
+    assert files(out) == {'docs/a.pdf': 'one', 'docs/a (restored).pdf': 'two'}
+    assert undo(first)['success'] == 1 and files(src) == {'a.pdf': 'one'}
+    assert undo(third)['success'] == 1
+    assert files(src) == {'a.pdf': 'one', 'a (restored).pdf': 'two'}
+
+
+def test_undoing_the_newest_run_first_leaves_no_file_missing(box, tmp_path):
+    src, out = box
+    put(src, 'a.pdf', 'b.pdf')
+    first = tidy(src)
+    second = tidy(out / 'docs', tmp_path / 'far')
+    assert undo(second)['success'] == 2 and undo(first)['success'] == 2
+    assert [(f['run_id'], f['state'], f['now']) for f in ask(query='a.pdf')['files']] == [
+        (run, 'back', str(src / 'a.pdf')) for run in (second, first)]
+    # One that the person removes is still missing, for both.
+    os.remove(src / 'b.pdf')
+    assert [f['state'] for f in ask(query='b.pdf')['files']] == ['missing', 'missing']
+
+
+def test_a_file_that_went_back_under_another_name_and_then_further_is_found(box, tmp_path):
+    src, out = box
+    put(src, 'a.pdf')
+    first = tidy(src)
+    second = tidy(out / 'docs', tmp_path / 'far')
+    put(out / 'docs', 'a.pdf', text='a newer one')
+    assert undo(second)['conflicts'][0]['restored_as'] == str(out / 'docs' / 'a (restored).pdf')
+    assert undo(first)['success'] == 1
+    assert files(src) == {'a.pdf': 'this is a.pdf'} and files(out) == {'docs/a.pdf': 'a newer one'}
+    assert [(f['run_id'], f['state'], f['now']) for f in ask(query='a.pdf')['files']] == [
+        (run, 'back', str(src / 'a.pdf')) for run in (second, first)]
+
+
+def test_a_file_whose_old_name_another_one_got_in_the_same_undo_is_not_gone(box, tmp_path):
+    src, out = box
+    put(src, 'a (restored).pdf', text='the first')
+    first = tidy(src)
+    put(out / 'docs', 'a.pdf', text='the second')
+    second = tidy(out / 'docs', tmp_path / 'far')
+    put(out / 'docs', 'a.pdf', text='a newer one')
+    assert undo(second)['success'] == 2  # the second one goes back first, and gets the name of the first
+    assert files(out) == {'docs/a.pdf': 'a newer one', 'docs/a (restored).pdf': 'the second',
+                          'docs/a (restored) (restored).pdf': 'the first'}
+    assert undo(first)['success'] == 1 and files(src) == {'a (restored).pdf': 'the first'}
+
+
+def test_a_file_in_a_folder_that_cannot_be_read_now_is_not_gone(box, monkeypatch):
+    src, out = box
+    put(src, 'a.pdf', 'c.jpg')
+    run = tidy(src)
+    real = os.lstat
+
+    def denied(path, **kw):
+        if os.fspath(path).startswith(str(out / 'docs') + os.sep):
+            raise PermissionError(errno.EACCES, 'access denied', str(path))
+        return real(path, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(os, 'lstat', denied)
+        result = undo(run)
+        assert (result['success'], result['remaining']) == (1, 1)
+        [row] = result['not_put_back']
+        assert row['code'] == 'failed' and 'access denied' in row['error']
+    assert undo(run)['success'] == 1 and set(files(src)) == {'a.pdf', 'c.jpg'}
+
+
+@pytest.fixture()
+def sticks(box, tmp_path, monkeypatch):
+    """Where files go is a stick that can be taken out for another one with the same letter."""
+    _, out = box
+    now = {'number': 11}
+
+    def drive_at(path):
+        return now['number'] if os.path.normcase(path).startswith(os.path.normcase(str(out))) else 1
+    for module in (journal, history):
+        monkeypatch.setattr(module, 'drive_at', drive_at)
+
+    def swap(number):
+        os.rename(out, tmp_path / f"stick {now['number']}")
+        now['number'] = number
+        if (tmp_path / f'stick {number}').exists():
+            os.rename(tmp_path / f'stick {number}', out)
+    return swap
+
+
+def test_another_stick_in_place_of_the_one_files_went_to_keeps_its_files(box, sticks):
+    src, out = box
+    put(src, 'a.pdf', 'b.pdf')
+    run = tidy(src)
+    sticks(22)
+    put(out / 'docs', 'b.pdf', text='of the other stick')
+    assert ok(api_client().get('/api/undo'))['run'] is None
+    result = undo(run)
+    assert (result['success'], [f['code'] for f in result['not_put_back']]) == (0, ['other_drive'] * 2)
+    assert files(out) == {'docs/b.pdf': 'of the other stick'} and files(src) == {}
+    sticks(11)
+    assert undo(run)['success'] == 2 and set(files(src)) == {'a.pdf', 'b.pdf'}
+
+
+def test_a_drive_copied_to_a_new_one_is_still_the_drive(box, sticks, tmp_path):
+    src, out = box
+    put(src, 'a.pdf')
+    run = tidy(src)
+    sticks(22)
+    shutil.copytree(tmp_path / 'stick 11', out)
+    assert undo(run)['success'] == 1 and files(src) == {'a.pdf': 'this is a.pdf'}
+
+
+def test_the_drive_of_a_file_is_known_only_where_its_number_stays_the_same(tmp_path):
+    found = journal.drive_at(str(tmp_path / 'not' / 'here.pdf'))
+    assert found == (os.lstat(tmp_path).st_dev & 0xFFFFFFFF if os.name == 'nt' else None)
+
+
 # --- Records ---
 
 def test_records_of_earlier_versions_still_work(box, tmp_path):
@@ -636,6 +808,61 @@ def test_a_power_cut_while_an_older_run_goes_back(box, tmp_path, point):
     undo(first)
     assert files(src) == {'a.pdf': 'this is a.pdf', 'b.pdf': 'this is b.pdf'}
     assert undo(second)['success'] == 0 and contents() == ['this is a.pdf', 'this is b.pdf']
+
+
+CRASH_AT = """
+import errno, os, sys
+sys.path.insert(0, {backend!r})
+from core import journal, mover, organizer
+point, runs, run_id, apart = int(sys.argv[1]), *sys.argv[2:]
+real_mark, real_rename = journal.Run.mark, mover.rename_exclusive
+at = 0
+def step():
+    global at
+    at += 1
+    if at == point:
+        os._exit(9)
+def mark(self, *args, **kw):
+    step()
+    real_mark(self, *args, **kw)
+    step()
+def rename(a, b):  # apart is on another drive
+    if a.startswith(apart) != b.startswith(apart):
+        raise OSError(errno.EXDEV, 'different drive')
+    step()
+    real_rename(a, b)
+journal.Run.mark, mover.rename_exclusive = mark, rename
+found = journal.load_all(runs)
+organizer.undo_run(next(r for r in found if r.id == run_id), runs=found)
+"""
+
+
+def test_a_power_cut_in_a_later_undo_leaves_a_file_that_an_earlier_undo_brought_back(box, tmp_path):
+    """Run 2 is undone, which brings a.pdf back from where run 3 had put it. Then the power goes
+    while the rest of run 3 goes back. On the way a.pdf crossed drives, so it has a new number."""
+    src, out = box
+    far, farther = tmp_path / 'far', tmp_path / 'farther'
+    point = 0
+    while True:
+        point += 1
+        for folder in (src, out, far, farther, tmp_path / 'runs'):
+            shutil.rmtree(folder, ignore_errors=True)
+        put(src, 'a.pdf')
+        first = tidy(src, out)
+        second = tidy(out / 'docs', far)
+        put(far / 'docs', 'b.pdf')
+        third = tidy(far / 'docs', farther)
+        script = CRASH_AT.format(backend=BACKEND)
+        run = lambda at, run_id: subprocess.run(  # noqa: E731
+            [sys.executable, '-c', script, str(at), str(tmp_path / 'runs'), run_id, str(farther)]).returncode
+        assert run(0, second) == 0 and files(out) == {'docs/a.pdf': 'this is a.pdf'}
+        ended = run(point, third)
+        assert ended in (0, 9)
+        assert undo(first)['success'] == 1, point
+        assert files(src) == {'a.pdf': 'this is a.pdf'}, point
+        if ended == 0:
+            break
+    assert point > 4
 
 
 def test_undo_of_an_older_run_after_the_backend_is_killed(box, tmp_path):

@@ -8,10 +8,11 @@ import errno
 import json
 import logging
 import os
-import re
 import shutil
 import time
+import unicodedata
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -116,13 +117,20 @@ def default_destination(name: str, old: bool = False) -> str:
                                                                     OLD_DEFAULT_CONFIG)
     built_in = first.get(key, then.get(key))
     if not isinstance(built_in, str):
-        built_in = os.path.expanduser(f"~/Downloads/{name.replace('_', ' ').title()}")
+        built_in = os.path.expanduser(f"~/Downloads/{_label(name)}")
     return os.path.normpath(built_in)
 
 
 def _label(name: str) -> str:
     """A category name as the Settings tab shows it: 'setup_files' is 'Setup Files'."""
-    return re.sub(r'\b\w', lambda m: m.group().upper(), name.replace('_', ' '), flags=re.ASCII)
+    text = name.replace('_', ' ')
+
+    def inside(at: int) -> bool:
+        """Whether the letter there goes on with a word, also after an accent or an apostrophe."""
+        before = text[at - 1] if at else ''
+        return (before.isalpha() or unicodedata.category(before or ' ').startswith('M')
+                or before in ("'", '’') and at > 1 and text[at - 2].isalpha())
+    return ''.join(c if inside(at) else c.upper() for at, c in enumerate(text))
 
 
 def category_name_problem(key: str) -> str | None:
@@ -296,6 +304,46 @@ def read_config(config_path: str, wait: float = 0) -> ConfigDict | None:
     return loaded
 
 
+def _only_in(ours: ConfigDict, others: ConfigDict) -> tuple[set[str], set[str]]:
+    """The categories and the folders that only the first of two sets of defaults has."""
+    folders = {os.path.normpath(v) for k, v in ours.items() if k.endswith('_location')}
+    return ({k for k, v in ours.items() if isinstance(v, list) and k not in others},
+            folders - {os.path.normpath(v) for k, v in others.items() if k.endswith('_location')})
+
+
+_OLD_CATEGORIES, _OLD_FOLDERS = _only_in(OLD_DEFAULT_CONFIG, DEFAULT_CONFIG)
+_NEW_CATEGORIES, _NEW_FOLDERS = _only_in(DEFAULT_CONFIG, OLD_DEFAULT_CONFIG)
+
+
+def had_old_defaults(config_path: str) -> bool | None:
+    """Whether the settings in a damaged file started with the old default rules, by what is left
+    of it: half a file can miss the mark of the new ones, which is at its end. None when nothing
+    in it says so, or it cannot be read."""
+    try:
+        with open(config_path, 'rb') as f:
+            text = f.read().decode('utf-8', 'replace')
+    except OSError:
+        return None
+    if DEFAULTS_KEY in text:
+        return False
+    for old, names in ((True, _OLD_CATEGORIES | _OLD_FOLDERS), (False, _NEW_CATEGORIES | _NEW_FOLDERS)):
+        if any(json.dumps(name) in text for name in names):
+            return old
+    return None
+
+
+def sorted_with_old_defaults(folders: Iterable[str]) -> bool | None:
+    """The same by the folders that runs moved files to, those of the newest run first."""
+    old, new = ({os.path.normcase(f) for f in some} for some in (_OLD_FOLDERS, _NEW_FOLDERS))
+    for folder in folders:
+        here, below = os.path.normcase(os.path.normpath(folder)), ''
+        while here != below:
+            if here in old or here in new:
+                return here in old
+            here, below = os.path.dirname(here), here
+    return None
+
+
 def config_to_use(saved: ConfigDict | None, used_before: bool = False) -> ConfigDict:
     """The settings to work with: the saved ones as read_config gives them, or the defaults."""
     if saved is None:
@@ -404,7 +452,7 @@ def rule_warnings(config: ConfigDict) -> list[dict[str, Any]]:
     """What the settings page should point out about the saved rules, as rows with a code.
 
     'overlap': two or more categories list one type. Until it is in only one, its files go to
-    the first of them (X11-08), and the catch-all always comes last. 'never_matches': a type
+    the first of them, and the catch-all always comes last. 'never_matches': a type
     of three or more parts, such as '.js.map.gz'. Only the last two parts of a name are read,
     so no file can match it. Saving such settings still works, so an old file can be saved.
     """

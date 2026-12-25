@@ -97,6 +97,17 @@ export default function ReviewView({
     return () => window.clearTimeout(timer);
   }, [query, applied]);
 
+  // New matches start at the top of the list, just under the field. The person can have been far down.
+  useEffect(() => {
+    const body = bodyRef.current;
+    const tools = toolsRef.current;
+    const list = tools?.nextElementSibling;
+    if (applied === '' || !body || !tools || !list) return;
+    // The field sticks to the top, so where it begins is where the list does, less its own height
+    const start = body.scrollTop + list.getBoundingClientRect().top - body.getBoundingClientRect().top - tools.offsetHeight;
+    if (body.scrollTop > start) body.scrollTo({ top: start, behavior: 'instant' });
+  }, [applied]);
+
   const changeQuery = (value: string) => {
     const body = bodyRef.current;
     // Fewer rows would make the dialog lower at every key, and move the field while somebody types

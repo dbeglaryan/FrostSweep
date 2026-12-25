@@ -303,7 +303,7 @@ const NOW = new Date(2026, 11, 24, 18, 0);
 
 test('the strip promises that nothing moves without approval, before and after a run', () => {
   const promise = {
-    kind: 'promise', undo: false,
+    kind: 'promise', button: null,
     long: 'Nothing moves until you approve a plan. Every run can be undone, even after a restart.',
     short: 'Nothing moves until you approve. Every run can be undone.',
   };
@@ -318,14 +318,16 @@ test('in Duplicates, Rules and Settings the strip names the last run and offers 
   assert.ok(when.startsWith('today at '), when);
   for (const view of ['duplicates', 'rules', 'settings']) {
     assert.deepEqual(stripFor(view, false, RUN, RUN.count, NOW), {
-      kind: 'last-run', undo: true,
-      long: `Last run ${when}: moved 211 files out of Downloads. Every run can be undone.`,
+      kind: 'last-run', button: 'Undo all…',
+      long: `Last run ${when}: moved 211 files from Downloads. Every run can be undone.`,
       short: `Last run ${when}: 211 moved.`,
     }, view);
   }
-  assert.match(stripFor('rules', false, { ...RUN, count: 1 }, 1, NOW).long, /: moved 1 file out of Downloads\./);
+  assert.match(stripFor('rules', false, { ...RUN, count: 1 }, 1, NOW).long, /: moved 1 file from Downloads\./);
   // Some files can be back already: the strip says how many the run moved, or only what can go back
-  assert.match(stripFor('rules', false, { ...RUN, count: 2 }, 45, NOW).long, /: moved 45 files out of Downloads\./);
+  const partly = stripFor('rules', false, { ...RUN, count: 2, back: 43 }, 45, NOW);
+  assert.match(partly.long, /: moved 45 files from Downloads\./);
+  assert.equal(partly.button, 'Put back the rest…', 'as Tidy and History call it');
   const unknown = stripFor('rules', false, { ...RUN, count: 2 }, null, NOW);
   assert.equal(unknown.long, `Last run ${when}: 2 files from Downloads can go back. Every run can be undone.`);
   assert.equal(unknown.short, `Last run ${when}: 2 can go back.`);
@@ -334,7 +336,7 @@ test('in Duplicates, Rules and Settings the strip names the last run and offers 
 test('when the file service is not running, the strip says so in every view, with nothing to press', () => {
   for (const view of VIEWS.map(v => v.id)) {
     assert.deepEqual(stripFor(view, true, RUN, RUN.count, NOW), {
-      kind: 'service', undo: false,
+      kind: 'service', button: null,
       long: 'The file service is not running. Nothing can move until it restarts.',
       short: 'The file service is not running.',
     }, view);

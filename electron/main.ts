@@ -397,6 +397,26 @@ async function createWindow() {
   let closing = false;
   let stopping = false;
   let asking = false;
+  const ask = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, question)).response === 1;
+  // A big file, or a drive that does not answer, can take long. No file is lost either way: its
+  // original stays until the copy is checked, and the next start looks at what was left.
+  const closeNow = () => ask({
+    type: 'warning', title: 'FrostSweep', message: 'FrostSweep is finishing the current file.',
+    detail: 'It closes as soon as that file is done. If you close it now, FrostSweep checks that file when it starts again. No file is lost.',
+    buttons: ['Wait', 'Close now'], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  // The job of a backend that answered too late, once it does answer, or null when there is nothing to wait for.
+  const lateJob = async (api: ApiInfo) => {
+    for (let missed = 1; !closing && getApiInfo()?.token === api.token; missed += 1) {
+      try {
+        return await movingJob(api);
+      } catch {
+        if (missed % 5 === 0 && await closeNow()) return null;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    }
+    return null;
+  };
   const leave = () => {
     if (closing) return;
     closing = true;
@@ -409,28 +429,29 @@ async function createWindow() {
     if (closing || api === null) return; // no backend running, so nothing is being moved
     event.preventDefault();
     (async () => {
-      const ask = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, question)).response === 1;
       if (stopping) {
-        // A big file, or a drive that does not answer, can take long. No file is lost either way: its
-        // original stays until the copy is checked, and the next start looks at what was left.
-        if (await ask({
-          type: 'warning', title: 'FrostSweep', message: 'FrostSweep is finishing the current file.',
-          detail: 'It closes as soon as that file is done. If you close it now, FrostSweep checks that file when it starts again. No file is lost.',
-          buttons: ['Wait', 'Close now'], defaultId: 0, cancelId: 0, noLink: true,
-        })) leave();
+        if (await closeNow()) leave();
         return;
       }
-      const job = await movingJob(api).catch(() => null); // backend gone: nothing is running
-      if (job && !win.isDestroyed()) {
+      // No answer means that nothing is running, unless this backend moved files when it was last heard.
+      // Then it is only late, as on a slow drive, and closing now would end it in the middle of a file.
+      let late = false;
+      let job = await movingJob(api).catch(() => {
+        late = getApiInfo()?.token === api.token && movedBy === api.token;
+        return null;
+      });
+      if ((job || late) && !win.isDestroyed()) {
         if (asking) return; // the question is on screen already
         asking = true;
-        const stop = await ask(stopQuestion(job)).finally(() => { asking = false; });
+        const question = stopQuestion(job ?? { id: null, kind: null, current: 0, total: null });
+        const stop = await ask(question).finally(() => { asking = false; });
         if (!stop) {
           quitting = false;
           return;
         }
         stopping = true;
-        await stopJob(api, job.id);
+        job ??= await lateJob(api);
+        if (job) await stopJob(api, job.id);
       }
       leave();
     })();

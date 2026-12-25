@@ -6,8 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  exampleLine, findIndex, findInPlan, findStatus, moveGroups, OPEN_ALL_UP_TO, PAGE, planCounts, planDescription,
-  planDialogTitle, reasonsLine, showingLine, showMoreLabel, STAY_KINDS, stayKindOf, stayReasonOf, stayRows, startOpen, stayLine, targetsOf,
+  categoryLabel, exampleLine, findIndex, findInPlan, findStatus, moveGroups, OPEN_ALL_UP_TO, PAGE, planCounts, planDescription,
+  planDialogTitle, reasonsLine, showingLine, showMoreLabel, STAY_KINDS, stayKindOf, stayRows, startOpen, stayLine, targetsOf,
 } from '../src/lib/plan.ts';
 import { childRows, driveNotice, rowDetails, syncNotices, togetherLine } from '../src/lib/details.ts';
 import { destinations } from '../src/lib/summary.ts';
@@ -23,7 +23,29 @@ const moves = (name, folder, category = 'image', size = 1, renamed = false) => {
   };
 };
 const stays = (name, reason, code) => ({ source: `${IN}\\${name}`, reason, match: null, ...(code ? { code } : {}) });
+// What the reasons line counts one row as
+const stayReasonOf = (reason, code) => Object.keys(planCounts({ items: [], skipped: [{ source: 'x', reason, match: null, code }], filtered_out: 0 }).reasons)[0];
 const rows = (skipped, filteredOut = 0, computer = 'this PC') => stayRows(IN, skipped, filteredOut, computer, 'en-US');
+
+test('a group and what stays list their files by name, and a set stays together', () => {
+  const unit = (role, family) => ({ unit: { family, role, kind: 'live_photo' } });
+  const files = ['x 10.jpg', 'x 2.heic', 'x 2.mov', 'x 1.jpg'].map(name => moves(name, 'Images'));
+  Object.assign(files[1], unit('leader', files[1].source));
+  Object.assign(files[2], unit('follower', files[1].source));
+  const [group] = moveGroups(files);
+  assert.deepEqual(group.items.map(i => i.source.slice(IN.length + 1)), ['x 1.jpg', 'x 2.heic', 'x 2.mov', 'x 10.jpg']);
+  assert.equal(files[0].source, `${IN}\\x 10.jpg`, 'the plan keeps its order, which the run goes by');
+  assert.deepEqual(rows([10, 9, 1, 2].map(n => stays(`f ${n}.psd`, 'x', 'no_rule')))[0].list, ['f 1.psd', 'f 2.psd', 'f 9.psd', 'f 10.psd']);
+  assert.equal(rows([stays('holiday\u202Egpj.exe', 'x', 'no_rule')])[0].examples, 'holiday\uFFFDgpj.exe');
+});
+
+test('a rule is written with a capital at each word, also with accents and apostrophes', () => {
+  const words = {
+    setup_files: 'Setup Files', "kid's_drawings": "Kid's Drawings", 'kid’s_things': 'Kid’s Things', 'für_müller': 'Für Müller',
+    'été_à_paris': 'Été À Paris', '3d_models': '3D Models', 'pdf-files': 'Pdf-Files', 'e\u0301te\u0301': 'E\u0301te\u0301',
+  };
+  for (const [name, label] of Object.entries(words)) assert.equal(categoryLabel(name), label);
+});
 
 test('the title, the line under it, and the plan with nothing to move', () => {
   const c = { move: 212, folders: 6, stay: 53, total: 265, reasons: {} };
@@ -175,16 +197,16 @@ test('what stays, in plain words and a fixed order, with real names', () => {
   ];
   const found = rows(skipped);
   assert.deepEqual(found.map(r => [r.label, r.why, r.examples]), [
-    ['3 project folders', 'Kept whole, so what is inside still works.', 'website-draft, budget-app, thesis-notes'],
+    ['3 project folders', 'Kept whole, so what is inside still works.', 'budget-app, thesis-notes, website-draft'],
     ['1 unfinished download', 'Still downloading. It can move once it finishes.', 'big-dataset.zip.crdownload'],
     ['1 shortcut', 'Shortcuts and links stay where they are.', 'Team drive.lnk'],
-    ['6 hidden or system files', 'Your computer uses them. Moving them could break something.', 'desktop.ini, Thumbs.db and 4 more'],
+    ['6 hidden or system files', 'Your computer uses them. Moving them could break something.', '.a, .b and 4 more'],
     ['1 already in place', 'It is already in the right folder.', 'budget.xlsx'],
-    ['2 that fit no rule', 'No rule says where they go, so they stay.', 'game-save.sav, data.bak'],
+    ['2 that fit no rule', 'No rule says where they go, so they stay.', 'data.bak, game-save.sav'],
   ]);
   // Names are shown below the folder being tidied
   assert.equal(rows([stays('Images\\cat.jpg', 'x', 'in_place'), stays('Documents\\lease.pdf', 'x', 'in_place'),
-    stays('a', 'x', 'in_place'), stays('b', 'x', 'in_place')])[0].examples, 'Images\\cat.jpg, Documents\\lease.pdf and 2 more');
+    stays('a', 'x', 'in_place'), stays('b', 'x', 'in_place')])[0].examples, 'a, b and 2 more');
   assert.equal(exampleLine([], 4), '');
 });
 
@@ -195,7 +217,7 @@ test('files kept together that stay say with which file, and a saved web page wh
     ['1 kept with a file that stays', 'It is kept together with movie.mkv, which stays, so it stays too.', 'movie.srt'],
   ]);
   assert.deepEqual(words([kept('movie.srt', 'movie.mkv'), kept('movie.en.srt', 'movie.mkv')]), [
-    ['2 kept with files that stay', 'They are kept together with movie.mkv, which stays, so they stay too.', 'movie.srt, movie.en.srt'],
+    ['2 kept with files that stay', 'They are kept together with movie.mkv, which stays, so they stay too.', 'movie.en.srt, movie.srt'],
   ]);
   // Few names, however many files keep others where they are. A name is shown as it is, also "$&"
   assert.equal(words([kept('1', 'a (1).mkv'), kept('2', '$&.mkv'), kept('3', 'c.mkv'), kept('4', 'd.mkv')])[0][1],
@@ -235,7 +257,7 @@ test('what stays adds up to s, with the files the filters left out and the reaso
     ['cloud', '1 only in the cloud', 'It is not on this Mac, so it stays in the cloud.', 'd'],
     ['no_destination', '2 whose rule has no folder', 'The Books and Setup Files rules have no folder, so they stay.', 'e, f'],
     // The engine does not name the files the filters left out
-    ['filtered', '4 left out by the filters', 'Your options leave them out of this plan.', ''],
+    ['filtered', '4 left out by your options', 'Your options leave them out of this plan.', ''],
     ['other', '2 for another reason', 'A sentence nobody knows yet.', 'a, c'],
     ['other', '1 for another reason', 'Another new one.', 'b'],
   ]);

@@ -129,7 +129,7 @@ test('counting: N = m + s, and the reasons add up to s', () => {
   assert.equal(reasonsLine(c.reasons, 'en-US'),
     '2 project folders, 1 app, 1 unfinished download, 1 shortcut, 2 hidden or system files, 1 only in the cloud, '
     + '1 in a protected folder, 1 already in place, 1 exact copy already there, 2 that fit no rule, '
-    + '1 that could not be read and 4 left out by the filters');
+    + '1 that could not be read and 4 left out by your options');
   assert.equal(planTitle(c, 'en-US'), '3 files can go into 2 folders. 18 will stay where they are.');
   assert.equal(planFooter(c, 'en-US'), '3 files will move. 18 stay where they are.');
 });

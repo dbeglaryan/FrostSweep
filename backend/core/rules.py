@@ -38,7 +38,7 @@ _REFUSED_ASCII = '<>:"/\\|?*' + ''.join(map(chr, range(32))) + '\x7f'
 _ASCII_FIX = str.maketrans(_REFUSED_ASCII, '_' * len(_REFUSED_ASCII))
 # Unicode categories that never belong in a folder name: control characters (Cc), invisible
 # format marks such as a right-to-left override that makes a name read as something else (Cf),
-# halves of a character that is not valid Unicode (Cs, FS-054), and line and paragraph
+# halves of a character that is not valid Unicode (Cs), and line and paragraph
 # separators (Zl, Zp), which break a name across lines wherever it is shown.
 _INVISIBLE = frozenset({'Cc', 'Cf', 'Cs', 'Zl', 'Zp'})
 # Dots and every kind of space (Unicode's Zs). Windows drops trailing ones, a leading dot hides
@@ -169,7 +169,7 @@ class RuleTable:
         # Depends only on the last suffix, because no category lists it.
         match = self._by_last.get(last)
         if match is None:
-            # FS-T3: a number or a space after the dot is no type. last is file_ext's answer
+            # A number or a space after the dot is no type. last is file_ext's answer
             # whenever file_ext finds a type, because no listed extension matched.
             own = last if file_ext(path, self.suffixes) else ''
             match = self._catch_all_match(own, 'unlisted' if own else 'no_type')
@@ -186,7 +186,7 @@ def compile_rules(categories: ConfigDict) -> RuleTable:
     """Build the table from the settings: '<name>': [extensions] and '<name>_location': folder.
 
     Categories keep the settings' order, except the catch-all, which goes last so that a
-    category the user made for one of its types wins (X11-08). An extension that two
+    category the user made for one of its types wins. An extension that two
     categories list goes to the first one and is reported in overlaps.
     """
     names = [n for n in get_categories(categories) if n != CATCH_ALL] + [CATCH_ALL]
@@ -242,7 +242,7 @@ def _location(config: ConfigDict, name: str) -> str | None:
 
 def _tar_suffix(rules: Mapping[str, Rule]) -> str | None:
     """The listed extension a packed tar goes with: '.tar', else '.tgz'. As everywhere else,
-    a category the user made wins over the catch-all (X11-08)."""
+    a category the user made wins over the catch-all."""
     listed = [s for s in _TAR if s in rules]
     return next((s for s in listed if rules[s].category != CATCH_ALL), next(iter(listed), None))
 

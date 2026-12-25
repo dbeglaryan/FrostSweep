@@ -1,6 +1,6 @@
 import type { LeftAlone, Plan, PlanItem, PlanSkip } from '../types';
 // The .ts ending lets the unit tests load this module in Node.
-import { countFiles, countFolders, formatCount, formatSize, joinAnd } from './format.ts';
+import { compareNames, countFiles, countFolders, formatCount, formatSize, joinAnd, visible } from './format.ts';
 
 export function folderOf(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
@@ -15,8 +15,22 @@ export function nameOf(path: string): string {
 export interface MoveGroup {
   folder: string;
   categories: string[];  // most files first; almost always one
-  items: PlanItem[];     // in the order of the plan
+  items: PlanItem[];     // by name, each file kept together with another under that one
   size: number;
+}
+
+/**
+ * The files by name, as a file manager lists them. Those kept together stay so: the plan has them one
+ * after the other, the one that leads first. The run itself goes by the order of the plan.
+ */
+function inNameOrder(items: PlanItem[]): PlanItem[] {
+  const sets: PlanItem[][] = [];
+  for (const item of items) {
+    const last = sets.at(-1);
+    if (item.unit?.role === 'follower' && last?.[0].unit?.family === item.unit.family) last.push(item);
+    else sets.push([item]);
+  }
+  return sets.sort(([a], [b]) => compareNames(a.source, b.source)).flat();
 }
 
 /**
@@ -36,7 +50,7 @@ export function moveGroups(items: PlanItem[]): MoveGroup[] {
   return [...groups].map(([folder, g]) => ({
     folder,
     categories: [...g.categories].sort((a, b) => b[1] - a[1]).map(([name]) => name),
-    items: g.items,
+    items: inNameOrder(g.items),
     size: g.size,
   })).sort((a, b) => b.items.length - a.items.length || b.size - a.size || a.folder.localeCompare(b.folder));
 }
@@ -79,7 +93,7 @@ const STAY_WORDS: Record<StayReason, [string, string]> = {
   saved_page: ['saved web page', 'saved web pages'],
   page_folder: ['kept with a saved web page', 'kept with a saved web page'],
   unreadable: ['that could not be read', 'that could not be read'],
-  filtered: ['left out by the filters', 'left out by the filters'],
+  filtered: ['left out by your options', 'left out by your options'],
   other: ['for another reason', 'for other reasons'],
 };
 
@@ -177,11 +191,6 @@ export function stayKindOf(s: Pick<PlanSkip, 'reason' | 'code'> & Partial<Pick<P
   return kind === 'identical' && s.match && targets?.has(s.match) ? 'identical_moves' : kind;
 }
 
-/** Why a row stays: by its code when the engine sends a known one, else by its sentence. */
-export function stayReasonOf(reason: string, code?: string | null): StayReason {
-  return KIND_REASONS[stayKindOf({ reason, code: code ?? undefined })];
-}
-
 // The words the scan counts what it leaves alone by. They are the keys of its counts.
 const LEFT_ALONE_REASONS: Record<string, StayReason> = {
   project: 'project', app: 'app', link: 'shortcut', system: 'protected', hidden: 'hidden', special: 'hidden',
@@ -206,7 +215,7 @@ export function leftAloneList(folder: string, left: LeftAlone): string[] {
   return left.items.map(i => {
     const reason = LEFT_ALONE_REASONS[i.reason] ?? 'other';
     const why = reason === 'unreadable' ? 'could not be read' : STAY_WORDS[reason][0];
-    return `${relativeTo(folder, i.path)}: ${why}${reason === 'project' && i.detail ? `, holds ${i.detail}` : ''}`;
+    return `${visible(relativeTo(folder, i.path))}: ${why}${reason === 'project' && i.detail ? `, holds ${i.detail}` : ''}`;
   });
 }
 
@@ -373,7 +382,7 @@ const STAY_ROW_WORDS: Record<Exclude<StayKind, 'other'>, [string, string, string
     'The page cannot show without what is saved beside it, so they stay where they are.'],
   unreadable: ['that could not be read', 'that could not be read',
     'FrostSweep could not read it, so it stays where it is.', 'FrostSweep could not read them, so they stay where they are.'],
-  filtered: ['left out by the filters', 'left out by the filters',
+  filtered: ['left out by your options', 'left out by your options',
     'Your options leave it out of this plan.', 'Your options leave them out of this plan.'],
   reserved_name: ['with a name Windows cannot use', 'with a name Windows cannot use',
     'Windows reads its name as another name, so FrostSweep leaves it alone.',
@@ -429,30 +438,29 @@ export function stayRows(
   targets?: Set<string>,
 ): StayRow[] {
   const found = new Map<string, {
-    kind: StayKind; reason: string; count: number; names: string[]; rules: Set<string>; others: Set<string>;
-    list: string[];
+    kind: StayKind; reason: string; count: number; rules: Set<string>; others: Set<string>;
+    list: { name: string; line: string }[];
   }>();
   for (const s of skipped) {
     const kind = stayKindOf(s, targets);
     // A sentence nobody knows yet is a row of its own, in the engine's words.
     const key = kind === 'other' ? `other:${s.reason}` : kind;
     let row = found.get(key);
-    if (!row) found.set(key, row = { kind, reason: s.reason, count: 0, names: [], rules: new Set(), others: new Set(), list: [] });
+    if (!row) found.set(key, row = { kind, reason: s.reason, count: 0, rules: new Set(), others: new Set(), list: [] });
     row.count += 1;
-    const name = relativeTo(folder, s.source);
-    if (row.names.length < 3) row.names.push(name);
+    const name = visible(relativeTo(folder, s.source));
     // What makes a folder a project or an app, such as .git: only the sentence of the engine says it
     const why = kind === 'project' || kind === 'app' ? /\((.+)\)$/.exec(s.reason)?.[1] : undefined;
-    row.list.push(!why ? name : kind === 'project' ? `${name}, which holds ${why}` : `${name} (${why})`);
+    row.list.push({ name, line: !why ? name : kind === 'project' ? `${name}, which holds ${why}` : `${name} (${why})` });
     // "Category 'books' has no destination folder" is the only place that names the rule.
     const rule = kind === 'no_destination' ? /^Category '(.+)' has no destination folder/.exec(s.reason)?.[1] : undefined;
     if (rule) row.rules.add(categoryLabel(rule));
     // "Kept with a file it belongs with (movie.mkv)": only the sentence names the file that stays.
     const other = kind === 'family' ? /\((.+)\)$/.exec(s.reason)?.[1] : undefined;
-    if (other) row.others.add(other);
+    if (other) row.others.add(visible(other));
   }
   if (filteredOut > 0) {
-    found.set('filtered', { kind: 'filtered', reason: '', count: filteredOut, names: [], rules: new Set(), others: new Set(), list: [] });
+    found.set('filtered', { kind: 'filtered', reason: '', count: filteredOut, rules: new Set(), others: new Set(), list: [] });
   }
   const order = (kind: StayKind) => STAY_KINDS.indexOf(kind);
   // Map keeps the order rows were found in, so the rows of unknown sentences keep it among themselves.
@@ -475,10 +483,11 @@ export function stayRows(
         why = `The ${joinAnd(rules)} ${rules.length === 1 ? 'rule has' : 'rules have'} no folder, so ${one ? 'it stays' : 'they stay'}.`;
       }
     }
+    const list = row.list.sort((a, b) => compareNames(a.name, b.name));
     return {
       key, kind: row.kind, count: row.count, label: `${formatCount(row.count, locale)} ${label}`, why,
-      examples: exampleLine(row.names, row.count, locale),
-      list: row.list.length > 3 || row.list.some((line, i) => line !== row.names[i]) ? row.list : [],
+      examples: exampleLine(list.slice(0, 3).map(x => x.name), row.count, locale),
+      list: list.length > 3 || list.some(x => x.line !== x.name) ? list.map(x => x.line) : [],
     };
   });
 }
@@ -536,7 +545,8 @@ export function findStatus(query: string, count: number, locale?: string): strin
 
 /** A rule's name as people read it. The engine keeps 'setup_files' for 'Setup Files'. */
 export function categoryLabel(name: string): string {
-  return name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  // Each letter that starts a word. One after an apostrophe goes on with it: "Kid's", not "Kid'S"
+  return name.replace(/_/g, ' ').replace(/(?<![\p{L}\p{M}]|\p{L}['’])\p{L}/gu, c => c.toUpperCase());
 }
 
 /** The name as the backend stores it: 'Setup Files' is 'setup_files'. */

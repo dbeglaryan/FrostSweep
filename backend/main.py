@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 import threading
 import uuid
@@ -173,6 +174,16 @@ def _used_before() -> bool:
     return os.path.lexists(_recent_path) or journal.has_runs(_runs_dir())
 
 
+def _old_defaults() -> bool:
+    """Whether the defaults to use without usable settings are the old ones. Each start saves the
+    settings, so when their file is there, use alone says nothing about which defaults this
+    install has. Then what is left in the file decides, and after that where its runs moved files."""
+    if not os.path.lexists(_config_path):
+        return _used_before()
+    old = cfg.had_old_defaults(_config_path)
+    return bool(cfg.sorted_with_old_defaults(journal.sorted_into(_runs_dir())) if old is None else old)
+
+
 _app_config: ConfigDict = cfg.load_config(_config_path, _used_before())
 _recent_folders: list[str] = cfg.load_recent_folders(_recent_path)
 # What was wrong with the settings file when it was read, as a row of the settings' warnings.
@@ -238,14 +249,15 @@ def _read_settings(wait: float = 0) -> None:
     place. One that cannot be read stays where it is, and nothing is saved until it can be.
     """
     global _app_config, _settings_warning, _settings_unread, _defaults_were_shown
-    used_before = _used_before()
     warning: dict[str, Any] | None = None
     unread = False
     saved: ConfigDict | None = None
     try:
         try:
             saved = cfg.read_config(_config_path, wait)
+            old = saved is None and _old_defaults()
         except cfg.DamagedConfig as e:
+            old = _old_defaults()  # before the file gets another name
             kept = cfg.keep_damaged(_config_path)
             logger.error(f"The settings file was damaged ({e}). It is kept as {kept}")
             warning = _file_warning('settings_damaged', (
@@ -255,13 +267,14 @@ def _read_settings(wait: float = 0) -> None:
         if _settings_unread:
             return  # as it was, so a plan made with the defaults meanwhile can still run
         logger.error(f"The settings file cannot be read: {e}")
+        old = _old_defaults()
         unread = True
         warning = _file_warning('settings_unreadable', (
             "The settings file cannot be read, so the default rules are in use and no change can "
             "be saved. Another program may have the file open."))
     # The defaults in use since the file could not be read stay: files may be sorted with them.
     if saved is not None or not _settings_unread:
-        _app_config = cfg.config_to_use(saved, used_before)
+        _app_config = cfg.config_to_use(saved, old)
     _defaults_were_shown = _settings_unread and saved is not None
     _settings_warning, _settings_unread = warning, unread
     _categories_changed()
@@ -950,7 +963,9 @@ def undo_status() -> dict[str, Any]:
         "id": run.id, "started": known['started'], "folder": known['folder'],
         # count is what Undo would put back now, moved what the run moved in all, back what is
         # back already, and stayed what it was to move and left, or None if it is not recorded.
+        # not_reached is how many of those a Stop kept it from.
         "count": count, "moved": known['moved'], "back": known['back'], "stayed": known['stayed'],
+        "not_reached": history.not_reached(run),
     }}
 
 
@@ -1007,7 +1022,8 @@ def get_history(
             run = _run_named(runs, run_id)
             numbers = history.moved_files(run)
             page = [(run, n, run.items[n]) for n in numbers[offset:offset + limit]]
-            return {**reply, "run": history.summary(run), "folders": history.folders_of(run),
+            return {**reply, "run": {**history.summary(run), "not_reached": history.not_reached(run)},
+                    "folders": history.folders_of(run),
                     "files": record.describe(page), "total": len(numbers), "more": False}
         if query.strip():
             page, total, more = record.search(query.strip(), offset, limit)
@@ -1068,6 +1084,17 @@ def delete_category(name: str) -> dict[str, Any]:
         return _config_reply()
 
 
+# Where a cell of the log could start a formula: at its start, and also after a semicolon or a line
+# end in a file name, because Excel splits a CSV at semicolons in many countries.
+_FORMULA = re.compile(r'((?:^|[;\r\n])[ "]*)(?=[=+\-@\t\r])')
+
+
+def _as_text(cell: Any) -> Any:
+    """A cell that no spreadsheet reads as a formula: somebody else may have chosen the name of a
+    file. An apostrophe before the sign makes it text."""
+    return _FORMULA.sub(r"\1'", cell) if isinstance(cell, str) else cell
+
+
 @app.post("/api/export-log")
 def export_log(req: ExportLogRequest) -> dict[str, str]:
     running = _jobs.kind()
@@ -1085,7 +1112,7 @@ def export_log(req: ExportLogRequest) -> dict[str, str]:
         output = io.StringIO()
         writer = csv.DictWriter(output, fieldnames=log_data[0].keys())
         writer.writeheader()
-        writer.writerows(log_data)
+        writer.writerows({k: _as_text(v) for k, v in row.items()} for row in log_data)
         # With the mark that Excel needs to read UTF-8. Half a character in a file name, which no
         # encoding can write, becomes its number.
         cfg.write_whole(save_path, output.getvalue(), encoding='utf-8-sig',
@@ -1140,7 +1167,9 @@ if __name__ == "__main__":
         _recent_folders = cfg.load_recent_folders(_recent_path)
     _read_settings(SETTINGS_WAIT_SECONDS)
     _save_first_rules()
-    server = _Server(uvicorn.Config(app, host="127.0.0.1", port=args.port))
+    # Without the line for each call: the address of a search holds what the person looks for, and
+    # the desktop shell prints what comes from here.
+    server = _Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, access_log=False))
     if args.parent_pid is not None:
         def stop_server() -> None:
             server.should_exit = True

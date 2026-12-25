@@ -12,10 +12,10 @@ import re
 import unicodedata
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
-from .journal import Run, file_id, path_key
-from .mover import discard
+from .journal import NOT_REACHED, Run, drive_at, file_id, path_key
+from .mover import discard, is_here
 
 # A search counts the files it finds up to here. A name such as 'IMG' can be in every run, and
 # nobody reads through more.
@@ -39,6 +39,10 @@ class Place:
     later: Run | None = None
     # A later run put another file at this name, so this one had left it.
     left: bool = False
+    drive: int | None = None  # journal.drive_at when it came there, if the record says so
+    # The items of later runs that an Undo put back together with this file. What those say about
+    # the name it is at is about this very file.
+    returned: set[tuple[str, int]] = field(default_factory=set)
 
 
 def _text(path: str) -> str:
@@ -70,7 +74,7 @@ class History:
         places: list[Place] = []
         starting: dict[int, list[Place]] = {}
         for run, _, item in items:
-            place = Place(_ends_at(item), item.get('id', item.get('was')), run, run)
+            place = _starts_as(run, item)
             places.append(place)
             starting.setdefault(order[run.id], []).append(place)
         at_path: dict[str, list[Place]] = {}  # the files that are followed, by where they are
@@ -79,7 +83,22 @@ class History:
                 self._follow(self.runs[at], at_path)
             for place in starting.get(at, ()):
                 at_path.setdefault(path_key(place.path), []).append(place)
-        return places
+        return [self._found(place, run, item) for place, (run, _, item) in zip(places, items)]
+
+    def _found(self, place: Place, run: Run, item: dict[str, Any]) -> Place:
+        """The runs are followed in the order they started, and a file can have come back to a
+        name by an Undo long after that. So before the file counts as moved on, a look at the last
+        place the records prove, and then at where its own run left it: a file there with its
+        number, size and time of change is this one."""
+        own = _starts_as(run, item)
+        if place.later is None and path_key(place.path) == path_key(own.path):
+            return place
+        for known in (place, own):
+            if (known.id is not None and not self.behind_link(known)
+                    and file_id(known.path) == known.id):
+                known.later = None
+                return known
+        return place
 
     @staticmethod
     def _follow(run: Run, at_path: dict[str, list[Place]]) -> None:
@@ -89,10 +108,15 @@ class History:
                 continue
             src, dst, end = path_key(item['src']), path_key(item['dst']), path_key(_ends_at(item))
             for place in at_path.get(dst, ()):
-                place.left = True  # a run never replaces a file, so the name was free
+                # A run never replaces a file, so the name was free, unless it was this very file
+                # that it put there
+                place.left = place.left or (run.id, n) not in place.returned
             if state == 'undone' and end != src:
                 for place in at_path.get(end, ()):
-                    place.left = True  # and neither does Undo
+                    # and neither does Undo, with the same exception
+                    if (run.id, n) not in place.returned and (
+                            place.id is None or place.id != item.get('id', item.get('was'))):
+                        place.left = True
             staying = []
             for place in at_path.pop(src, ()):
                 if place.id is not None and place.id == item.get('was'):
@@ -100,6 +124,8 @@ class History:
                     place.run = run
                     if state in ('moved', 'undone'):
                         place.path, place.id = _ends_at(item), item.get('id', item['was'])
+                        place.drive = item.get('drive')
+                        place.returned |= _returned_with(item)
                         if state == 'moved':
                             place.via.append((run, n))
                         at_path.setdefault(end, []).append(place)
@@ -107,6 +133,7 @@ class History:
                         place.later = run
                 elif state == 'undone' and end == src:
                     staying.append(place)  # whatever it took is back
+                    place.returned |= _returned_with(item)
                 else:
                     place.later = run
             if staying:
@@ -129,12 +156,29 @@ class History:
     def _seen(self, run: Run) -> dict[str, bool]:
         return self._links.setdefault(run.id, {})
 
+    def look(self, place: Place) -> Literal['there', 'gone', 'other_drive']:
+        """Whether the file is at its place, by an lstat. Only when no link is on the way.
+
+        'other_drive': another drive than the one it was moved to is there now, such as another
+        USB stick with the same letter. The file is on the first one, so it is not gone. A copy
+        of the whole drive counts as the drive: there the file has its size and time of change.
+        Raises OSError when the system does not say, as for a folder that cannot be read now.
+        """
+        here = is_here(place.path)
+        found = file_id(place.path) if here else None
+        if place.drive is not None and drive_at(place.path) not in (None, place.drive) and (
+                found is None or place.id is None or found[1:] != place.id[1:]):
+            return 'other_drive'
+        if place.left and (found is None or found != place.id):
+            return 'gone'
+        return 'there' if here else 'gone'
+
     def is_there(self, place: Place) -> bool:
-        """Whether the file is at its place, by an lstat. Only when no link is on the way."""
-        if place.left:
-            found = file_id(place.path)
-            return found is not None and found == place.id
-        return os.path.lexists(place.path)
+        """The same as yes or no. Yes too when the system does not say: Undo then says why."""
+        try:
+            return self.look(place) == 'there'
+        except OSError:
+            return True
 
     def can_go_back(self, run: Run) -> list[int]:
         """The items of this run that Undo would put back now."""
@@ -172,7 +216,7 @@ class History:
                 'category': item.get('category', ''), 'state': 'back' if back else 'moved',
                 'put_back': item.get('back') if back else None, 'later_run': None,
             })
-        for at, place in zip(unsure, self.trace([items[at] for at in unsure])):
+        for at, place in zip(unsure, self.trace(self._put_back_on([items[at] for at in unsure]))):
             row = rows[at]
             if place.later is not None:
                 row.update(state='moved_again', now=None, later_run=name_of(place.later))
@@ -190,6 +234,35 @@ class History:
                 # been, also when a later run took another one from there.
                 row.update(state='missing', now=row['now'] or _text(_ends_at(item)))
         return rows
+
+    def _put_back_on(self, items: Sequence[Item]) -> list[Item]:
+        """These items. For a file that Undo put back, and that Undo of an earlier run then took on
+        from there, the item of that run instead: it knows where the file is. Undoing one run
+        after the other, the newest first, does this."""
+        order = {run.id: at for at, run in enumerate(self.runs)}
+        last = list(items)
+        starting: dict[int, list[int]] = {}
+        for k, (run, _, item) in enumerate(items):
+            if item['s'] == 'undone':
+                starting.setdefault(order[run.id], []).append(k)
+        at_path: dict[str, list[int]] = {}  # which of them are where
+        for at in range(min(starting, default=len(self.runs)), len(self.runs)):  # newest first
+            run = self.runs[at]
+            for n, item in run.touching(at_path.keys()).items():
+                key = path_key(item.get('at') or item['dst'])  # where that Undo took it from
+                if item['s'] != 'undone' or item.get('during') or not at_path.get(key):
+                    continue
+                # By size and time of change: a move to another drive gives the file a new number
+                same = [i[1:] for i in (item.get('was'), item.get('id')) if i]
+                moved_on = [k for k in at_path[key]
+                            if (known := last[k][2].get('id', last[k][2].get('was'))) and known[1:] in same]
+                for k in moved_on:
+                    at_path[key].remove(k)
+                    last[k] = (run, n, item)
+                    at_path.setdefault(path_key(_ends_at(item)), []).append(k)
+            for k in starting.get(at, ()):
+                at_path.setdefault(path_key(_ends_at(items[k][2])), []).append(k)
+        return last
 
     # --- Search ---
 
@@ -212,6 +285,17 @@ class History:
 def _ends_at(item: dict[str, Any]) -> str:
     """Where this item left its file: where the run put it, or where Undo did."""
     return str(item.get('to') or item['src'] if item['s'] == 'undone' else item['dst'])
+
+
+def _returned_with(item: dict[str, Any]) -> set[tuple[str, int]]:
+    """The items of later runs that Undo put back together with this one."""
+    return {(run_id, n) for run_id, n in item.get('via') or ()} if item['s'] == 'undone' else set()
+
+
+def _starts_as(run: Run, item: dict[str, Any]) -> Place:
+    """Where the run of this item left its file, before any later run is looked at."""
+    return Place(_ends_at(item), item.get('id', item.get('was')), run, run, drive=item.get('drive'),
+                 returned=_returned_with(item))
 
 
 def moved_files(run: Run) -> list[int]:
@@ -242,6 +326,12 @@ def summary(run: Run) -> dict[str, Any]:
         'can_go_back': tally.moved, 'back': tally.back, 'gone': tally.gone,
         'stayed': tally.stayed, 'put_back': tally.back_at,
     }
+
+
+def not_reached(run: Run) -> int:
+    """How many files a Stop left before the run came to them, 0 when it was not stopped. It reads
+    the items, so it is for one run and not for the list of them."""
+    return sum(1 for item in run.items.values() if item['s'] == 'failed' and item.get('why') == NOT_REACHED)
 
 
 def forget(runs: Collection[Run]) -> int:

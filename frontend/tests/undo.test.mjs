@@ -195,20 +195,24 @@ test('the mark of an Undo is kept apart from that of a run', () => {
   assert.equal(readUndoMark(), null, 'without storage');
 });
 
-test('the last-run card says what moved, what stayed and what is back, and opens the receipt it has', () => {
+test('the last-run card says what moved, what did not and what is back, and opens the receipt it has', () => {
   const missed = cause => ({ name: 'x', path: 'x', cause, drive: null, detail: '' });
   const receipt = { groups: [{}, {}, {}], left: 2, missed: [missed('open'), missed('gone')] };
-  assert.equal(lastRunLine(RUN, { receipt, moved: 40, back: 0 }), 'Moved 40 files out of Downloads into 3 folders. 3 files stayed where they were.');
-  assert.equal(lastRunLine(RUN, { receipt: { ...receipt, left: 0, missed: [] }, moved: 40, back: 0 }), 'Moved 40 files out of Downloads into 3 folders.');
+  assert.equal(lastRunLine(RUN, { receipt, moved: 40, back: 0 }), 'Moved 40 files from Downloads into 3 folders. 3 files did not move.');
+  assert.equal(lastRunLine(RUN, { receipt: { ...receipt, left: 0, missed: [] }, moved: 40, back: 0 }), 'Moved 40 files from Downloads into 3 folders.');
   assert.equal(lastRunLine({ ...RUN, count: 28 }, { receipt: null, moved: 40, back: 12 }),
-    'Moved 40 files out of Downloads. 12 are back, and 28 can still go back.');
-  // After a restart the record says how many moved in all, and how many stayed
+    'Moved 40 files from Downloads. 12 are back, and 28 can still go back.');
+  // After a restart the record says how many moved in all, and how many did not
   assert.equal(lastRunLine({ ...RUN, count: 28, stayed: 1 }, { receipt: null, moved: 40, back: 12 }),
-    'Moved 40 files out of Downloads. 1 file stayed where it was. 12 are back, and 28 can still go back.');
+    'Moved 40 files from Downloads. 1 file did not move. 12 are back, and 28 can still go back.');
+  // Stop is named, from the receipt of this window and from the record
+  const halted = 'Moved 40 files from Downloads. You stopped the run, and 3,229 files did not move.';
+  assert.equal(lastRunLine(RUN, { receipt: { stopped: true, groups: null, left: 3229, missed: [] }, moved: 40, back: 0 }, 'en-US'), halted);
+  assert.equal(lastRunLine({ ...RUN, stayed: 3229, not_reached: 3228 }, { receipt: null, moved: 40, back: 0 }, 'en-US'), halted);
   // A file service that does not say knows only the files that can still go back
   const unknown = { receipt: null, moved: null, back: 0 };
-  assert.equal(lastRunLine({ ...RUN, count: 2 }, unknown), '2 files moved out of Downloads can go back.');
-  assert.equal(lastRunLine({ ...RUN, count: 1 }, { ...unknown, back: 1 }), '1 file moved out of Downloads can go back.');
+  assert.equal(lastRunLine({ ...RUN, count: 2 }, unknown), '2 files moved from Downloads can go back.');
+  assert.equal(lastRunLine({ ...RUN, count: 1 }, { ...unknown, back: 1 }), '1 file moved from Downloads can go back.');
   assert.equal(putBackLine(0), '');
   assert.equal(putBackLine(12), '12 of them are back where they were.');
   const card = last => buttons(draw('LastRunCard', { run: RUN, last, locked: false, onUndo() {}, onSeeMoved() {} }));
@@ -219,7 +223,7 @@ test('the last-run card says what moved, what stayed and what is back, and opens
 });
 
 test('the strip waits for a request', () => {
-  const strip = locked => draw('PromiseStrip', { strip: { kind: 'last-run', long: 'l', short: 's', undo: true }, locked, onUndo() {} });
+  const strip = locked => draw('PromiseStrip', { strip: { kind: 'last-run', long: 'l', short: 's', button: 'Undo all…' }, locked, onUndo() {} });
   assert.match(strip(true), /disabled=""[^>]*>Undo all…/);
   assert.doesNotMatch(strip(false), /disabled=""/);
 });

@@ -23,8 +23,8 @@ Enter. In a narrow window, the magnifying glass at the top right opens the same 
 
 The strip under the page says "Nothing moves until you approve a plan. Every run can be
 undone, even after a restart." In Duplicates, Rules and Settings it names the last run instead, for
-example "Last run today at 2:02 PM: moved 40 files out of Downloads. Every run can be undone.", with
-**Undo all…**. When the file service that moves the files is not running, the
+example "Last run today at 2:02 PM: moved 40 files from Downloads. Every run can be undone.", with
+**Undo all…**, or **Put back the rest…** once some of its files are back. When the file service that moves the files is not running, the
 strip says so in every view.
 
 The window title says where you are and what FrostSweep is doing, for example
@@ -56,10 +56,11 @@ No key moves or puts back files on its own. Opening a view puts the focus on its
 screen reader reads the new page, and Tab goes on from there.
 
 ## 1) Choose a folder
-**Tidy** starts with one question: "Which folder is messy?" Choose **Downloads**, **Desktop**, one
+The first time, **Tidy** starts with one question: "Which folder is messy?" After a run that can be undone
+it opens on the folder of that run instead, and **Change folder** chooses another. Choose **Downloads**, **Desktop**, one
 of the folders you looked through lately, or **Another folder…**, then press the button under the
-list, such as **Look through Downloads**. A folder that OneDrive or a similar service syncs says
-so, for example `C:\Users\you\OneDrive\Desktop, synced with OneDrive`. In the desktop app you can
+list, such as **Look through Downloads**. Downloads or Desktop says so when OneDrive or a similar service
+syncs it, for example `C:\Users\you\OneDrive\Desktop, synced with OneDrive`. In the desktop app you can
 also drop a folder on the window. In a browser, without the desktop app, Downloads and Desktop are
 not offered, and **Another folder…** asks for the folder's path.
 
@@ -138,7 +139,7 @@ Click **Edit** to change a rule in place, or **Add a rule** to make a new one:
 - **Folder** is where its files go. Type it, or click **Choose folder…**.
 - **File types** shows each type with a button that removes it. Type another, such as `.opus`, and
   press Enter. Several can be pasted at once. In the empty field, Backspace removes the last one. A
-  type starts with a dot, and `*.PDF` becomes `.pdf`. One that another rule has already is not
+  type starts with a dot, which `pdf` gets by itself, and `*.PDF` becomes `.pdf`. One that another rule has already is not
   added: remove it there first.
 
 While there are changes that are not saved, a bar at the bottom of the page says so. **Save rules**
@@ -220,7 +221,7 @@ files stay and why, for example
 
 Under them is a group for each folder files go into, most files first, for example
 **Documents** `to Downloads\Documents` and `54 files · 86 MB`. A group lists its files with their
-size. When a file's name is already taken there, it says so and gives the new name, for example
+size, in the order of their names. When a file's name is already taken there, it says so and gives the new name, for example
 `Name taken. It will be called report_1.pdf`. See "What the plan says about a file" below. The first group is open. Click a group, or press Enter
 or Space on it, to open or close it, and **Expand all** opens every group (**Collapse all** closes
 them). When the plan has 100 files or fewer, every group starts open. A group shows 200 files at
@@ -350,7 +351,9 @@ Video and both go to Images.
 
 If a file of a set cannot move during the run, the files that already moved go back. One that cannot
 go back stays where it moved, the receipt names it, and Undo can still bring it back. Undo puts
-every file back under its own name.
+every file back under its own name. If FrostSweep or the computer stops in the middle of a set, for
+example in a power cut, the rest of the set stays where it was. Undo, or tidying that folder again,
+brings them together.
 
 A `.mov` beside a photo of the same name is a Live Photo only while it is at most 20 MB and has
 no subtitles. A bigger one is a film, and goes to Video on its own.
@@ -441,8 +444,8 @@ These rules do not cover everything:
 
 ## 5) Undo
 **Undo all…** puts back the files of the latest run. On **Tidy**, the card at the top says when that run
-was and what it moved, for example "Last run: today at 2:02 PM" and "Moved 12 files out of Downloads into 3
-folders." **See what moved** on that card opens the receipt again, also after a restart. **History**
+was and what it moved, for example "Last run: today at 2:02 PM" and "Moved 12 files from Downloads into 3
+folders." When files that were to move did not, it says how many, and whether you stopped the run. **See what moved** on that card opens the receipt again, also after a restart. **History**
 (Ctrl+2) has **Undo all…** for every run that can be undone, not only the latest (see
 [History](#history)). The receipt and the strip at the bottom of **Duplicates**, **Rules** and **Settings** have **Undo all…** too. It works after FrostSweep is
 closed and opened again, and while a folder is being looked through.
@@ -465,7 +468,9 @@ something in stays, and so does one that is now reached through a link or juncti
 place or above it. A folder made for a move that failed is removed at once if it stayed empty.
 When a file cannot go back, for example because another program has it open, FrostSweep says how
 many could not be put back, and **Show which** lists them. Close that program, then press **Put back**
-again. When FrostSweep is busy with something else, the window says with what, for example "FrostSweep is
+again. When another drive is connected in place of the one the files went to, such as another USB stick with
+the same letter, FrostSweep leaves that drive alone and says so: connect the right one, then press **Put
+back** again. When FrostSweep is busy with something else, the window says with what, for example "FrostSweep is
 looking for copies.", and stays open so you can try again.
 When FrostSweep cannot open its record of the runs, for example because it may not write to its
 settings folder, it says "FrostSweep could not check which files can be put back." and what to do.
@@ -488,9 +493,12 @@ after 121 files", and how many did not move.
 
 **Done** closes the receipt. **Tidy** then says, for example, "Downloads was tidied today at 2:02 PM." and the
 focus goes to the card that names the run, with **Undo all…**. **Look through again** looks for anything new.
+After **Stop** it says instead "You stopped tidying Downloads today at 2:02 PM.", with how many files are left, and
+**Look through again** goes on with them.
 
 **See what moved** on that card, and **Receipt** in **History**, open it again later. After a restart it comes
-from the record of the run: when it was, where the files went and how many did not move, without the reasons.
+from the record of the run: when it was, where the files went, how many did not move, without the reasons, and
+whether you stopped it.
 
 If the page was loaded again while files moved, the receipt first has the number of files only. **Receipt** in
 **History** lists the folders.
@@ -508,7 +516,7 @@ works too, when the old one was taken. The list says where each file is now, whe
 - A file that is back says so. One that you moved or deleted yourself says that it is no longer there, because
   FrostSweep knows only what it moved itself.
 
-**Runs** lists every run with its folder, how many files moved and how many stayed, and what can be done:
+**Runs** lists every run with its folder, how many files moved, how many were to move and did not, and what can be done:
 
 - **Can be undone** comes with **Undo all…**, which asks first, as for the latest run.
 - **Partly put back** says how many files are back, and **Put back the rest…** goes on with the others.

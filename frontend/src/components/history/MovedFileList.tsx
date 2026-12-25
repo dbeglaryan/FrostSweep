@@ -3,7 +3,7 @@ import { Undo2 } from 'lucide-react';
 import type { Found } from '../../hooks/useHistory';
 import type { HistoryFile } from '../../types';
 import { showLabel } from '../../lib/copies';
-import { formatCount } from '../../lib/format';
+import { formatCount, visible } from '../../lib/format';
 import { fileKey, fileLines, FOUND_PAGE, foundLine } from '../../lib/history';
 import PathText from '../PathText';
 import PathButton, { type PathActions } from '../PathButton';
@@ -47,6 +47,7 @@ export default function MovedFileList({ found, waiting, locked, notes, onPutBack
         <ul ref={list} role="list" aria-labelledby="found-title" className="fr-list items">
           {files.map(file => {
             const Icon = ruleIcon(file.category);
+            const name = visible(file.name);
             const [where, was] = fileLines(file);
             const note = notes.get(fileKey(file));
             const here = file.state !== 'missing' && file.now;
@@ -54,16 +55,16 @@ export default function MovedFileList({ found, waiting, locked, notes, onPutBack
               <li key={fileKey(file)} tabIndex={-1}>
                 <Icon className="fr-icon" aria-hidden="true" />
                 <div className="min-w-0">
-                  <b className="fr-medium wrap-anywhere">{file.name}</b>
+                  <b className="fr-medium wrap-anywhere">{name}</b>
                   <div className="fr-note fr-quiet wrap-anywhere"><PathText {...where} /></div>
                   <div className="fr-small fr-faint wrap-anywhere"><PathText {...was} /></div>
                   {note && <p className="note">{note}</p>}
                 </div>
                 <div className="acts">
-                  {here && <PathButton label={paths.onShow ? showLabel(paths.platform) : 'Copy path'} name={file.name} act={() => show(here)} small />}
+                  {here && <PathButton label={paths.onShow ? showLabel(paths.platform) : 'Copy path'} name={name} act={() => show(here)} small />}
                   {file.state === 'moved' && (
                     <button
-                      type="button" className="fr-button fr-button-small" disabled={locked} aria-label={`Put back ${file.name}`}
+                      type="button" className="fr-button fr-button-small" disabled={locked} aria-label={`Put back ${name}`}
                       onClick={e => onPutBack(file, e.currentTarget.closest('li'))}
                     >
                       <Undo2 className="fr-icon fr-icon-small" aria-hidden="true" /> Put back

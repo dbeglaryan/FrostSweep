@@ -495,6 +495,19 @@ test('a file that did not go back says why by its code, and names the run that h
   const mixed = notPutBackProblem([...again, ...list(file('family'))], { remaining: 0, locale: 'en-US' }).text;
   assert.equal(mixed, '1 stayed with a file it is kept together with and 1 was moved again by a later run.');
   assert.doesNotMatch(notPutBackProblem(list(file('link_on_the_way')), { remaining: 0 }).text, /no longer|Close/);
+  // Another stick has the letter of the one the files are on
+  const drive = list(file('other_drive'));
+  assert.match(notPutBackProblem(drive, { remaining: 0 }).text, /^a\.pdf is on another drive than the one connected now\. Connect the drive it was moved to, then press Put back again\.$/);
+  assert.match(notPutBackProblem([...drive, ...drive], { remaining: 0 }).text, /^2 are on another drive .* Connect the drive they were moved to, then/);
+  assert.match(describeNotDone(drive[0], true), /Connect the drive it was moved to first\.$/);
+});
+
+test('a file that failed is found in the plan also when its name holds a mark nobody sees', () => {
+  const name = 'holiday\u202Egpj.exe';
+  const plan = { items: [{ source: `C:\\in\\${name}`, target: `D:\\x\\${name}` }], skipped: [] };
+  const [one] = notMoved({ skipped: [], errors: [{ file: name, error: 'in use by another program' }], moves: [] }, plan);
+  assert.deepEqual([one.path, one.name], [`C:\\in\\${name}`, 'holiday\uFFFDgpj.exe'], 'the real path, to show it in its folder');
+  assert.doesNotMatch(describeNotDone(one), /\u202E/);
 });
 
 test('the files a stopped run did not come to have no problem', () => {

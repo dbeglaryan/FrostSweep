@@ -5,7 +5,7 @@
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import { ApiError } from '../api/client.ts';
 import type { OrganizeResult, Plan, UndoResult } from '../types';
-import { countFiles, formatCount, formatWhen, joinAnd } from './format.ts';
+import { countFiles, formatCount, formatWhen, joinAnd, visible } from './format.ts';
 import { categoryLabel } from './plan.ts';
 
 /** What the notice's button does. The page shows a button only for actions it can do yet. */
@@ -59,7 +59,7 @@ function problem(
 /** The last part of a path, for sentences that name a file or folder. */
 export function baseName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, '');
-  return trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1) || path;
+  return visible(trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1) || path);
 }
 
 /** "D:" for a Windows path, else null: other systems have no drive letters to name. */
@@ -478,7 +478,7 @@ export function describeError(err: unknown, ctx: ErrorContext): Problem {
 }
 
 /** Why one file did not move or go back. */
-export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken' | 'together' | 'way' | 'moved-again' | 'other';
+export type Cause = 'open' | 'permission' | 'changed' | 'gone' | 'full' | 'taken' | 'together' | 'way' | 'moved-again' | 'other-drive' | 'other';
 
 /**
  * The cause in a message from a move or a put back, such as "in use by another program". The code
@@ -489,6 +489,7 @@ export function causeOf(message: string, code?: string): Cause {
   if (code === 'family' || code === 'put_back' || /^(Kept with a file it belongs with|Moved, then put back)/.test(message)) return 'together';
   if (code === 'link_on_the_way' || code === 'folder_replaced') return 'way';
   if (code === 'moved_again') return 'moved-again';
+  if (code === 'other_drive') return 'other-drive';
   if (code === 'changed' || code === 'gone') return code;
   if (code === 'name_taken') return 'taken';
   if (/in use by another program|being used by another process|winerror 3[23]\b/i.test(message)) return 'open';
@@ -501,7 +502,7 @@ export function causeOf(message: string, code?: string): Cause {
 }
 
 export interface NotDone {
-  name: string;          // the file's name
+  name: string;          // the file's name, as the page shows it
   path: string;          // where it is, as far as is known: the name alone if nothing more is
   cause: Cause;
   drive: string | null;  // where it did not fit, for 'full'
@@ -514,7 +515,7 @@ const APART = /^It moved, but could not be put back/;
 
 /** The names of the files that moved, though the files they are kept together with did not. */
 export function movedApart(result: Pick<OrganizeResult, 'errors'>): string[] {
-  return result.errors.filter(e => APART.test(e.error)).map(e => e.file);
+  return result.errors.filter(e => APART.test(e.error)).map(e => visible(e.file));
 }
 
 /**
@@ -536,10 +537,10 @@ export function notMoved(
   // folders can hold a file of that name: only the one nothing else is known about can be it.
   const known = new Set([...(result.moves ?? []).map(([source]) => source), ...added.map(s => s.source)]);
   const failed = result.errors.filter(e => !APART.test(e.error)).map(e => {
-    const named = plan.items.filter(i => baseName(i.source) === e.file && !known.has(i.source));
+    const named = plan.items.filter(i => baseName(i.source) === visible(e.file) && !known.has(i.source));
     const item = named.length === 1 ? named[0] : undefined;
     return {
-      name: e.file, path: item?.source ?? e.file, cause: causeOf(e.error),
+      name: visible(e.file), path: item?.source ?? e.file, cause: causeOf(e.error),
       drive: driveOf(item?.target ?? ''), detail: e.error,
     };
   });
@@ -572,17 +573,19 @@ const laterRun = (d: NotDone, locale?: string) =>
 
 /** One line for a file that did not move, or with `undo`, did not go back. */
 export function describeNotDone(d: NotDone, undo = false): string {
+  const path = visible(d.path);
   switch (d.cause) {
-    case 'open': return `${d.path} is open in another program.`;
-    case 'permission': return `${d.path} needs a permission FrostSweep does not have.`;
-    case 'changed': return `${d.path} changed after the plan was made.`;
-    case 'gone': return `${d.path} is no longer there.`;
-    case 'full': return `${d.path} did not fit on ${d.drive ?? 'its drive'}.`;
-    case 'taken': return `Another file took the new name of ${d.path} after the plan was made.`;
-    case 'together': return `${d.path} stayed, because a file kept together with it could not move.`;
-    case 'way': return `${d.path} stayed, because a folder on its way was replaced or is now a link.`;
-    case 'moved-again': return `${d.path} was moved again${laterRun(d)}, or changed before that. Undo that run first.`;
-    default: return undo ? `${d.path} could not be put back.` : `${d.path} could not move.`;
+    case 'open': return `${path} is open in another program.`;
+    case 'permission': return `${path} needs a permission FrostSweep does not have.`;
+    case 'changed': return `${path} changed after the plan was made.`;
+    case 'gone': return `${path} is no longer there.`;
+    case 'full': return `${path} did not fit on ${d.drive ?? 'its drive'}.`;
+    case 'taken': return `Another file took the new name of ${path} after the plan was made.`;
+    case 'together': return `${path} stayed, because a file kept together with it could not move.`;
+    case 'way': return `${path} stayed, because a folder on its way was replaced or is now a link.`;
+    case 'moved-again': return `${path} was moved again${laterRun(d)}, or changed before that. Undo that run first.`;
+    case 'other-drive': return `${path} is on another drive than the one connected now. Connect the drive it was moved to first.`;
+    default: return undo ? `${path} could not be put back.` : `${path} could not move.`;
   }
 }
 
@@ -597,6 +600,7 @@ const ONE_FILE: Record<Cause, (name: string, folder: string, drive: string) => s
   together: (n, f) => `${n} stayed, because a file kept together with it could not move. Tidy ${f} again to try once more.`,
   way: (n, f) => `${n} stayed, because a folder on its way was replaced or is now a link. Tidy ${f} again to try once more.`,
   'moved-again': n => `${n} was moved again by a later run.`,
+  'other-drive': n => `${n} is on another drive than the one connected now.`,
   other: (n, f) => `${n} could not move. Tidy ${f} again to try once more.`,
 };
 
@@ -611,9 +615,10 @@ const MANY_FILES: Record<Cause, [string, string]> = {
   together: ['stayed with a file it is kept together with', 'stayed with files they are kept together with'],
   way: ['had a folder on its way replaced', 'had a folder on their way replaced'],
   'moved-again': ['was moved again by a later run', 'were moved again by later runs'],
+  'other-drive': ['is on another drive than the one connected now', 'are on another drive than the one connected now'],
   other: ['ran into another problem', 'ran into other problems'],
 };
-const CAUSE_ORDER: Cause[] = ['open', 'permission', 'changed', 'gone', 'full', 'taken', 'together', 'way', 'moved-again', 'other'];
+const CAUSE_ORDER: Cause[] = ['open', 'permission', 'changed', 'gone', 'full', 'taken', 'together', 'way', 'moved-again', 'other-drive', 'other'];
 
 function driveWords(list: NotDone[]): string {
   const drives = [...new Set(list.map(d => d.drive))];
@@ -664,7 +669,7 @@ export function notPutBackProblem(
   // The file service counts a file that can go back only while it is where FrostSweep moved it.
   // With none left, those that failed for another reason have gone meanwhile too.
   // Not those that something else holds back: they are not counted, and are still there.
-  const held = (d: NotDone) => d.cause === 'moved-again' || d.cause === 'way' || d.cause === 'together';
+  const held = (d: NotDone) => d.cause === 'moved-again' || d.cause === 'way' || d.cause === 'together' || d.cause === 'other-drive';
   const stuck = list.filter(d => held(d) || (remaining > 0 && d.cause !== 'gone'));
   if (stuck.length === 0) {
     return problem('not-put-back', 'warn', title, list.length === 1
@@ -679,9 +684,11 @@ export function notPutBackProblem(
     const [one] = stuck;
     text = list.length > 1 ? `${causesSentence(list, locale)}.`
       : one.cause === 'moved-again' ? `${one.name} was moved again${laterRun(one, locale)}, or changed before that. Undo that run first, ${again}`
+        : one.cause === 'other-drive' ? `${one.name} is on another drive than the one connected now. Connect the drive it was moved to, ${again}`
         : one.cause === 'way' ? `A folder on the way to ${one.name} was replaced or is now a link, so it stays where it is.`
           : `${one.name} stays with a file it is kept together with, which cannot go back.`;
     if (list.length > 1 && stuck.every(d => d.cause === 'moved-again')) text += ` Undo the later runs first, ${again}`;
+    if (list.length > 1 && stuck.every(d => d.cause === 'other-drive')) text += ` Connect the drive they were moved to, ${again}`;
   } else if (stuck.length < list.length) {
     // Some are gone and some can go back: the sentence says which can.
     const which = stuck.length === 1 ? 'the one that can still go back'

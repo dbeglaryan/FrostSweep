@@ -86,7 +86,7 @@ def test_every_planned_file_says_how_its_rule_was_found(box):
 
 
 def test_a_rule_the_user_made_wins_over_other_files_for_a_type_both_list(box):
-    """X11-08: other_files comes last whatever the order of the settings."""
+    """other_files comes last whatever the order of the settings."""
     src, out, client = box
     config = app_module._app_config
     config['other_files'] = ['.psd']  # other_files comes before design in the settings

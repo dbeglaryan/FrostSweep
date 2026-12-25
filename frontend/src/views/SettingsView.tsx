@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { ExternalLink, FolderOpen, Info, Keyboard, Trash2 } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 import { runsKept } from '../lib/about';
+import { KEPT_RUNS } from '../lib/history';
 
 /** The rows whose button can say what came of it. */
 export type SettingsRow = 'history' | 'folder' | 'report';
@@ -48,7 +49,7 @@ export default function SettingsView(p: Props) {
       <ul className="fr-panel fr-list settings">
         <Row
           title="History" note={p.notes.history}
-          text={`FrostSweep keeps a record of every run on ${p.computer}, so you can put files back and find where they went.${
+          text={`FrostSweep keeps a record of the last ${KEPT_RUNS} runs on ${p.computer}, so you can put files back and find where they went.${
             p.runs === null ? '' : ` ${runsKept(p.runs)}`}`}
         >
           <button id="clear-history" type="button" className="fr-button fr-button-risk" disabled={p.locked || !p.runs} onClick={p.onClearHistory}>
