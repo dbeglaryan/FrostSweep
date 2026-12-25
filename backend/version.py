@@ -4,4 +4,4 @@ A plain module that main.py imports, so the packaged backend carries it: PyInsta
 what main.py imports, and package.json is not part of that build.
 """
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"

@@ -1,6 +1,6 @@
 {
   "name": "frostsweep",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Cross-platform file organizer with smart categorization, duplicate detection, and undo support",
   "main": "electron/dist/main.js",
   "homepage": "https://github.com/dbeglaryan/FrostSweep",

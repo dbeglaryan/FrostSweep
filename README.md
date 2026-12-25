@@ -23,6 +23,18 @@ A cross-platform app that tidies a folder: it looks through the folder, shows a 
 - **Settings and About** — Settings also says how many runs are kept and can clear them, which touches no file, opens the folder with your settings, and opens the project's list of problems in your browser. About shows the version of the app and of its file service, says when they differ, and copies both with the name of your system for a problem report. [docs/USAGE.md](docs/USAGE.md#settings) says more
 - **Cross-Platform** — Windows 10 or later, macOS 13 or later, and Linux
 
+## Download
+
+Get the newest version from [Releases](https://github.com/dbeglaryan/FrostSweep/releases/latest). Nothing else needs to be installed.
+
+| System | File | First start |
+|---|---|---|
+| Windows 10 or later, 64-bit | `FrostSweep-Setup-2.1.0.exe` | Windows warns about an unknown publisher. Choose **More info**, then **Run anyway** |
+| macOS 13 or later, Apple silicon (M1 and newer) | `FrostSweep-2.1.0-arm64.dmg` | Drag FrostSweep to Applications and open it. When macOS blocks it, go to **System Settings > Privacy & Security** and choose **Open Anyway** |
+| Linux, 64-bit | `FrostSweep-2.1.0.AppImage` | Allow it to run as a program (`chmod +x`), then open it. If nothing opens, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later) |
+
+The warnings appear because the files are not signed with a paid certificate. `SHA256SUMS.txt` on the same page holds the checksum of each file, so you can check that yours is the one GitHub built. For an Intel Mac, build it from the code as below.
+
 ## Quick Start
 
 ### Prerequisites
@@ -226,7 +238,7 @@ Where a request moves files, puts them back, saves a log or changes settings, an
 
 `/api/duplicates` returns `name_duplicates`, `content_duplicates`, `files`, `unreadable`, `summary` and `left_alone`. Each set in `content_duplicates` is keyed by the md5 of its content, as before, and the sets come with the most wasted space first: the size of the file times the number of copies after the first. `files` has the `size` in bytes and the `modified` time, in seconds since 1970, of every path in a set, of names or of content. `unreadable` lists the paths that could not be compared: a file that could not be looked at or read, was gone, or changed while it was compared. `summary` keeps its four counts and adds `files_checked`, the files compared, each once, not counting those in `unreadable`; `wasted_bytes`, the wasted space of all sets, which is the most that removing the extra copies can free, because on APFS, Btrfs, XFS or ReFS copies can share their blocks on the disk; `empty_files`, which are all alike, so they are counted and never put in a set of copies, though they can share a name with another file; and `linked_files`, the other paths to a file already counted, such as a hard link, which are in no set, because removing them frees nothing. When the first path to such a file cannot be read, it is in `unreadable`, and the next path to the file is compared in its place. Only files that share a size with another file are opened. One of up to 128 KiB is read in full at once, and a bigger one is read in full only when its first and last 4 KiB match another file's. Up to 8 files are read at a time, but only one file of more than 1 MiB in full, so that a spinning disk need not jump between two long files.
 
-`/api/health` returns `status` and the backend's `version`, such as `{"status": "ok", "version": "2.0.0"}`. The number is `VERSION` in `backend/version.py`, which the packaged backend carries, and a test keeps it equal to `version` in package.json, so a client can tell whether the backend it reaches is the one it was built with.
+`/api/health` returns `status` and the backend's `version`, such as `{"status": "ok", "version": "2.1.0"}`. The number is `VERSION` in `backend/version.py`, which the packaged backend carries, and a test keeps it equal to `version` in package.json, so a client can tell whether the backend it reaches is the one it was built with.
 
 ### Codes for what stays
 
