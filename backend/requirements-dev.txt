@@ -1,0 +1,7 @@
+# Needed only for the tests and the type check (npm run test:backend)
+-r requirements.txt
+httpx
+mypy
+pytest
+# test_docs.py reads the CI file
+pyyaml

@@ -1,6 +1,9 @@
 """Tests for config management."""
 import json
+import os
+
 from core.config import (
+    _label, default_destination,
     load_config, save_config, get_categories, add_category,
     delete_category, load_recent_folders, save_recent_folder,
     update_config_from_categories,
@@ -14,12 +17,24 @@ def test_load_config_defaults(tmp_path):
     assert '.pdf' in config['documents']
 
 
-def test_load_config_merges(tmp_path):
+def test_load_config_keeps_saved_categories_only(tmp_path):
     path = tmp_path / "cfg.json"
     path.write_text(json.dumps({"documents": [".md"]}))
     config = load_config(str(path))
+    assert get_categories(config) == ["documents", "other_files"]
     assert config["documents"] == [".md"]
-    assert "image" in config
+    assert config["documents_location"] and config["other_files_location"]
+
+
+def test_a_rule_and_its_folder_are_written_with_a_capital_at_each_word():
+    """As categoryLabel of the page writes them. An apostrophe goes on with its word."""
+    for name, label in {
+        'setup_files': 'Setup Files', "kid's_drawings": "Kid's Drawings", 'kid\u2019s_things': 'Kid\u2019s Things',
+        'f\u00fcr_m\u00fcller': 'F\u00fcr M\u00fcller', '\u00e9t\u00e9_\u00e0_paris': '\u00c9t\u00e9 \u00c0 Paris',
+        '3d_models': '3D Models', 'pdf-files': 'Pdf-Files', 'e\u0301te\u0301': 'E\u0301te\u0301',
+    }.items():
+        assert _label(name) == label
+        assert os.path.basename(default_destination(name)) == ('EXE' if name == 'setup_files' else label)
 
 
 def test_load_config_malformed(tmp_path):

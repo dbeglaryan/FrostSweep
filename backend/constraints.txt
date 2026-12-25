@@ -1,0 +1,56 @@
+# The exact version of every Python package that the tests, the type check and the backend
+# build install, on Windows, macOS and Linux. Every CI install uses it, so a new release of
+# FastAPI, pytest or any other package below cannot change a run until this file changes:
+#   python -m pip install -r backend/requirements-dev.txt -c backend/constraints.txt
+# The newest annotated-doc, FastAPI, Starlette, Uvicorn and websockets need Python 3.11, so a
+# marker gives 3.10 the newest release it can install, and only 3.10 needs exceptiongroup and
+# tomli. Some lines apply on one system only: colorama, pefile and pywin32-ctypes on Windows,
+# macholib on macOS, uvloop on macOS and Linux. CONTRIBUTING.md says how to update this file.
+altgraph==0.17.5
+annotated-doc==0.0.6 ; python_version < "3.11"
+annotated-doc==0.0.7 ; python_version >= "3.11"
+annotated-types==0.8.0
+anyio==4.16.0
+ast-serialize==0.13.1
+certifi==2026.11.20
+click==8.5.1
+colorama==0.4.6
+exceptiongroup==1.3.2 ; python_version < "3.11"
+fastapi==0.162.5 ; python_version < "3.11"
+fastapi==0.168.4 ; python_version >= "3.11"
+h11==0.16.0
+httpcore==1.0.9
+httptools==0.9.0
+httpx==0.29.0
+idna==3.22
+iniconfig==2.3.1
+librt==0.17.0
+macholib==1.16.4
+mypy==2.5.0
+mypy-extensions==1.2.0
+opentelemetry-api==1.46.2
+packaging==26.4
+pathspec==1.1.1
+pefile==2024.8.26
+pluggy==1.7.0
+pydantic==2.14.4
+pydantic-core==2.50.5
+pygments==2.21.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pytest==9.2.0
+python-dotenv==1.2.4
+pywin32-ctypes==0.2.3
+pyyaml==6.0.5
+setuptools==84.2.1
+starlette==1.7.0 ; python_version < "3.11"
+starlette==1.11.2 ; python_version >= "3.11"
+tomli==2.5.0 ; python_version < "3.11"
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.54.0 ; python_version < "3.11"
+uvicorn==0.58.0 ; python_version >= "3.11"
+uvloop==0.24.0
+watchfiles==1.3.0
+websockets==16.1.1 ; python_version < "3.11"
+websockets==17.4 ; python_version >= "3.11"

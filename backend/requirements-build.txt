@@ -1,0 +1,3 @@
+# Needed only to build the packaged backend (npm run build:backend)
+-r requirements.txt
+pyinstaller==6.22.3

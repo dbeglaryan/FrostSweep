@@ -1,14 +1,38 @@
-import { Moon, Sun } from 'lucide-react';
+import { useId, useState } from 'react';
+import { currentPlatform, readThemeChoice, setThemeChoice, systemChoiceLabel, type ThemeChoice } from '../lib/theme';
 
-export default function ThemeToggle({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
+/**
+ * The appearance: the same as the system, or always light or always dark. It looks like tabs, and is
+ * three round choices, so the arrow keys pick one and a screen reader says which of the three it is.
+ */
+export default function ThemeToggle() {
+  const [choice, setChoice] = useState<ThemeChoice>(readThemeChoice);
+  const id = useId();
+  const options: { value: ThemeChoice; label: string }[] = [
+    { value: 'system', label: systemChoiceLabel(currentPlatform()) },
+    { value: 'light', label: 'Light' },
+    { value: 'dark', label: 'Dark' },
+  ];
+
+  const choose = (next: ThemeChoice) => {
+    setChoice(next);
+    setThemeChoice(next);
+  };
+
   return (
-    <button
-      onClick={onToggle}
-      className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm"
-      style={{ background: 'var(--bg-input)', color: 'var(--text)' }}
-    >
-      {dark ? <Sun size={16} /> : <Moon size={16} />}
-      {dark ? 'Light' : 'Dark'}
-    </button>
+    <div role="group" aria-labelledby={id} className="fr-setting">
+      <div id={id}>Appearance</div>
+      <div className="fr-tabs">
+        {options.map(o => (
+          <label key={o.value} className="fr-tab" data-state={choice === o.value ? 'active' : undefined}>
+            <input
+              type="radio" name="theme" value={o.value} className="fr-hidden-text"
+              checked={choice === o.value} onChange={() => choose(o.value)}
+            />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }

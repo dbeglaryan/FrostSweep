@@ -1,6 +1,7 @@
 """Tests for file organization: matching, preview, organize, undo."""
 import os
-from core.organizer import match_category_and_destination, build_preview, organize_files, undo_moves
+from core.organizer import build_preview, organize_files, undo_moves
+from core.rules import compile_rules
 from core.scanner import iter_files
 from core.config import get_default_config, get_categories
 
@@ -12,32 +13,37 @@ def _cats(config=None):
     return get_categories(config or _cfg())
 
 
+def _match(name):
+    m = compile_rules(_cfg()).match(name)
+    return m.destination, m.category
+
+
 def test_match_pdf():
-    dest, tag = match_category_and_destination('.pdf', _cfg(), _cats())
+    dest, tag = _match('report.pdf')
     assert tag == 'documents'
     assert dest is not None
 
 
 def test_match_jpg():
-    dest, tag = match_category_and_destination('.jpg', _cfg(), _cats())
-    assert tag == 'image'
+    dest, tag = _match('photo.jpg')
+    assert tag == 'images'
 
 
 def test_match_other_files():
-    dest, tag = match_category_and_destination('.psd', _cfg(), _cats())
+    dest, tag = _match('design.psd')
     assert tag == 'other_files'
     assert 'PSD' in dest
 
 
 def test_match_unknown():
-    dest, tag = match_category_and_destination('.xyz999', _cfg(), _cats())
+    dest, tag = _match('data.xyz999')
     assert dest is not None  # catch-all sends unknown exts to other_files
     assert tag == 'other_files'
     assert 'XYZ999' in dest
 
 
 def test_match_empty():
-    dest, tag = match_category_and_destination('', _cfg(), _cats())
+    dest, tag = _match('README')
     assert tag == 'other_files'
     assert dest is not None  # catch-all even for empty extension
 
@@ -98,7 +104,7 @@ def test_organize_skip_duplicates(tmp_path):
     sub = src / "sub"
     sub.mkdir()
     (src / "file.txt").write_text("a")
-    (sub / "file.txt").write_text("b")
+    (sub / "file.txt").write_text("a")
     dest = tmp_path / "dest"
     config = {'documents': ['.txt'], 'documents_location': str(dest), 'other_files': [], 'other_files_location': str(tmp_path / 'other')}
     cats = get_categories(config)
@@ -106,6 +112,18 @@ def test_organize_skip_duplicates(tmp_path):
     result = organize_files(files, config, cats, dup_strategy="Skip duplicates")
     moved = list(dest.iterdir()) if dest.exists() else []
     assert len(moved) == 1
+
+
+def test_preview_names_are_the_real_names(tmp_path):
+    src = tmp_path / "src"
+    for i in range(3):
+        (src / str(i)).mkdir(parents=True)
+        (src / str(i) / "r.pdf").write_text(str(i))
+    config = {'documents': ['.pdf'], 'documents_location': str(tmp_path / 'dest'), 'other_files': [], 'other_files_location': str(tmp_path / 'other')}
+    files = iter_files(str(src), recursive=True)
+    preview = build_preview(files, config, _cats(config))
+    result = organize_files(files, config, _cats(config))
+    assert [(p['current_path'], p['destination_path']) for p in preview] == result['moves']
 
 
 def test_organize_creates_dest(tmp_path):
@@ -121,14 +139,14 @@ def test_organize_creates_dest(tmp_path):
 
 
 def test_organize_error_handling(tmp_path, monkeypatch):
-    import shutil
+    from core import organizer
     src = tmp_path / "src"
     src.mkdir()
     (src / "file.pdf").write_text("data")
     config = {'documents': ['.pdf'], 'documents_location': str(tmp_path / 'dest'), 'other_files': [], 'other_files_location': str(tmp_path / 'other')}
     cats = get_categories(config)
     files = iter_files(str(src))
-    monkeypatch.setattr(shutil, 'move', lambda s, d: (_ for _ in ()).throw(PermissionError("denied")))
+    monkeypatch.setattr(organizer, 'safe_move', lambda *a: (_ for _ in ()).throw(PermissionError("denied")))
     result = organize_files(files, config, cats)
     assert len(result['errors']) > 0
 

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-import os
-from datetime import datetime
+from datetime import datetime, timezone
+
+from .jobs import UNWATCHED, Watch
+from .rules import compile_rules
+from .safety import file_stat, reserved_part
 
 
 def apply_filters(
@@ -14,61 +17,57 @@ def apply_filters(
     before_date: str | None = None,
     ext_whitelist: list[str] | None = None,
     ext_blacklist: list[str] | None = None,
+    job: Watch = UNWATCHED,
 ) -> list[str]:
-    whitelist = _normalize_exts(ext_whitelist) if ext_whitelist else []
-    blacklist = _normalize_exts(ext_blacklist) if ext_blacklist else []
+    """The files that pass every filter given. A file passes a list of types exactly when a
+    category with just those types would take it, so the filters agree with the plan: '.log'
+    keeps app.log.1, '.tar.gz' keeps backup.tar.gz and '*.pdf' keeps PDFs. A typed type
+    counts as one even if it is only digits, such as '.001'. job can stop it between two files.
+    """
+    # None means "no whitelist". An empty list means "nothing is allowed".
+    keep = compile_rules({'keep': ext_whitelist}) if ext_whitelist is not None else None
+    drop = compile_rules({'drop': ext_blacklist}) if ext_blacklist else None
 
     after_ts = _parse_date(after_date)
     before_ts = _parse_date(before_date)
 
     filtered: list[str] = []
     for f in files:
-        if not os.path.isfile(f):
+        job.look(f)
+        if keep is not None and keep.match(f).category != 'keep':
             continue
-        try:
-            size_mb = os.path.getsize(f) / (1024 * 1024)
-        except OSError:
+        if drop is not None and drop.match(f).category == 'drop':
             continue
-
-        ext = os.path.splitext(f)[1].lower()
-
+        if reserved_part(f):
+            # Kept without a look: Windows would show the size and date of the file it reads
+            # this name as. The plan lists it as left where it is.
+            filtered.append(f)
+            continue
+        st = file_stat(f)  # one look, and never through a link
+        if st is None:
+            continue
+        size_mb = st.st_size / (1024 * 1024)
         if min_size_mb is not None and size_mb < min_size_mb:
             continue
         if max_size_mb is not None and size_mb > max_size_mb:
             continue
-        if after_ts is not None:
-            try:
-                if os.path.getmtime(f) < after_ts:
-                    continue
-            except OSError:
-                continue
-        if before_ts is not None:
-            try:
-                if os.path.getmtime(f) > before_ts:
-                    continue
-            except OSError:
-                continue
-        if whitelist and ext not in whitelist:
+        if after_ts is not None and st.st_mtime < after_ts:
             continue
-        if blacklist and ext in blacklist:
+        if before_ts is not None and st.st_mtime > before_ts:
             continue
         filtered.append(f)
     return filtered
 
 
-def _normalize_exts(exts: list[str]) -> list[str]:
-    result: list[str] = []
-    for e in exts:
-        e = e.strip().lower()
-        if e:
-            result.append(e if e.startswith('.') else f'.{e}')
-    return result
-
-
 def _parse_date(date_str: str | None) -> float | None:
     if not date_str:
         return None
+    # Raises ValueError for text that is no date. Without its filter, a run would move more files
+    # than asked.
+    day = datetime.strptime(date_str, '%Y-%m-%d')
     try:
-        return datetime.strptime(date_str, '%Y-%m-%d').timestamp()
-    except ValueError:
-        return None
+        return day.timestamp()
+    except (OSError, OverflowError, ValueError):
+        # Too early or too late for this system's clock, as 1969 is on Windows. The date field
+        # sends such years while someone types. As a day of UTC it is less than a day off.
+        return day.replace(tzinfo=timezone.utc).timestamp()

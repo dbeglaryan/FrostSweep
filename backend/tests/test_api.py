@@ -4,11 +4,11 @@ import os
 import sys
 
 import pytest
-from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main as app_module
+from tests.client import api_client
 
 
 @pytest.fixture(autouse=True)
@@ -18,15 +18,17 @@ def reset_state(tmp_path):
     app_module._recent_path = str(tmp_path / "recent.json")
     from core.config import get_default_config
     app_module._app_config = get_default_config()
-    app_module._last_moves = []
-    app_module._last_log = None
+    # Never let a test move files into the real Downloads folder.
+    for key in [k for k in app_module._app_config if k.endswith('_location')]:
+        app_module._app_config[key] = str(tmp_path / 'sorted' / key)
     app_module._recent_folders = []
+    app_module._plan = None
     yield
 
 
 @pytest.fixture()
 def client():
-    return TestClient(app_module.app)
+    return api_client()
 
 
 def test_health(client):

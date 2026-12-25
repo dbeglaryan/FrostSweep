@@ -3,10 +3,14 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "node src/frost/build.mjs --check && node --test src/frost/test.mjs \"tests/**/*.test.mjs\"",
     "preview": "vite preview"
   },
   "dependencies": {

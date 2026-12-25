@@ -1,90 +1,549 @@
-/* Utility button classes */
-.btn-primary {
-  background: var(--accent);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-primary:hover { opacity: 0.85; }
-.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+/* The app's own styles, beside the Frost parts (src/frost). They are made of Frost values only, and
+   live in Tailwind's components layer: over the parts, and under a utility class on the element.
+   The layer order is repeated here so it holds even if this file loads before index.css. */
+@layer theme, base, frost, components, utilities;
 
-.btn-secondary {
-  background: var(--bg-input);
-  color: var(--text);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-secondary:hover { opacity: 0.85; }
-.btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+@layer components {
+  /* ---------- the window ---------- */
 
-.btn-success {
-  background: var(--success);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-success:hover { opacity: 0.85; }
-.btn-success:disabled { opacity: 0.4; cursor: not-allowed; }
+  /* The places are a list, and the frame lays out its items: down the side, or along the bottom */
+  .places { margin: 0; padding: 0; list-style: none; }
+  .places > li { display: contents; }
 
-.btn-warning {
-  background: var(--warning);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-warning:hover { opacity: 0.85; }
-.btn-warning:disabled { opacity: 0.4; cursor: not-allowed; }
+  /* The work area holds the page, which scrolls, and the strip under it, which does not */
+  .work { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .work > .fr-scroll { height: auto; min-height: 0; border-top-left-radius: inherit; }
+  /* F6 can focus the page or the strip as a whole. Their ring is drawn inside, where the edge of
+     the window cannot cut it off. */
+  .work > .fr-scroll:focus-visible, .strip:focus-visible { outline-offset: -2px; }
+  .strip {
+    display: flex;
+    align-items: center;
+    gap: var(--fr-space-2);
+    min-height: 2.5rem;
+    padding: 4px var(--fr-space-6);
+    border-top: 1px solid var(--fr-line);
+    color: var(--fr-text-2);
+    font-size: var(--fr-text-size-small);
+    line-height: var(--fr-line-small);
+  }
+  .strip > .fr-button { margin-inline-start: auto; }
+  /* Both texts are on the page, and the width of the window picks one */
+  .strip-short { display: none; }
+  @media screen and (max-width: 47.5em) {
+    .strip { padding-inline: var(--fr-space-4); }
+    .strip-long { display: none; }
+    .strip-short { display: inline; }
+  }
+  /* The cross that empties a search field, in the colour of its words. The browser draws a blue one. */
+  @media (forced-colors: none) {
+    .fr-field > input::-webkit-search-cancel-button {
+      appearance: none;
+      width: 1.5rem;
+      height: 1.5rem;
+      margin-inline: var(--fr-space-1) -6px;
+      background:
+        linear-gradient(45deg, transparent 46%, var(--fr-text-2) 46% 54%, transparent 54%) center / 11px 11px no-repeat,
+        linear-gradient(-45deg, transparent 46%, var(--fr-text-2) 46% 54%, transparent 54%) center / 11px 11px no-repeat;
+      cursor: pointer;
+    }
+  }
+  /* The key at the end of a search field goes once there is something in it */
+  .fr-search > input:not(:placeholder-shown) ~ .fr-key { display: none; }
 
-.btn-danger {
-  background: var(--danger);
-  color: #fff;
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-danger:hover { opacity: 0.85; }
-.btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
+  /* The title of a page takes the focus when the page opens. Its ring ends where these words begin. */
+  .fr-head h1 + p { margin-top: var(--fr-space-1); }
 
-.btn-accent {
-  background: var(--accent);
-  color: #fff;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-.btn-accent:hover { opacity: 0.85; }
+  /* ---------- Tidy ---------- */
 
-.input-sm {
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  outline: none;
+  /* An action inside a sentence, or beside one. Always underlined, with a target 24 px high. */
+  .btn-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.5rem;
+    padding: 0 2px;
+    border: 0;
+    border-radius: var(--fr-corner-check);
+    background: none;
+    color: var(--fr-accent);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+    cursor: pointer;
+  }
+  .btn-link:hover { color: var(--fr-accent-hover); }
+  .btn-link:disabled { color: var(--fr-text-3); text-decoration: none; cursor: not-allowed; }
+
+  /* Welcome: the folders to choose from. The chosen one has the outline of a picked item. */
+  .choices { display: grid; gap: var(--fr-space-2); max-width: var(--fr-width-text); margin: 0; padding: 0; list-style: none; }
+  .choice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0 var(--fr-space-3);
+    padding: 9px var(--fr-space-4);
+    border: 1px solid var(--fr-edge);
+    border-radius: var(--fr-corner-control);
+    cursor: pointer;
+    transition: background-color var(--fr-time-fast), border-color var(--fr-time-fast);
+  }
+  .choice:hover { background: var(--fr-hover); }
+  .choice:active { background: var(--fr-press); }
+  .choice > .fr-check { grid-row: span 2; }
+  .choice:has(> :checked) { border-color: var(--fr-control); }
+  .choice:has(> :disabled) { border-color: var(--fr-line); background: none; cursor: not-allowed; }
+  .choice:has(> :disabled) > span { color: var(--fr-text-3); }
+  .choice > .choice-line { grid-column: 2; }
+
+  /* How it works: three steps beside each other, each with its number */
+  .how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--fr-space-4) var(--fr-space-6); margin: 0; list-style: none; counter-reset: step; }
+  .how > li { display: grid; grid-template: auto 1fr / auto minmax(0, 1fr); gap: 2px var(--fr-space-3); counter-increment: step; }
+  .how > li::before { content: counter(step); grid-row: span 2; color: var(--fr-text-3); }
+  @media screen and (max-width: 47.5em) {
+    .how { grid-template-columns: minmax(0, 1fr); gap: var(--fr-space-3); }
+  }
+
+  /* The options, folded in one line under the folder. The line fills the panel, so its ring and its
+     corners are drawn inside it. */
+  .fold {
+    display: flex;
+    align-items: center;
+    gap: var(--fr-space-2);
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 6px var(--fr-space-5);
+    border: 0;
+    border-top: 1px solid var(--fr-line);
+    border-radius: 0 0 calc(var(--fr-corner-panel) - 1px) calc(var(--fr-corner-panel) - 1px);
+    background: none;
+    color: var(--fr-text-2);
+    font-size: var(--fr-text-size-note);
+    line-height: var(--fr-line-note);
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--fr-time-fast), color var(--fr-time-fast);
+  }
+  .fold:hover { background: var(--fr-hover); color: var(--fr-text); }
+  .fold:active { background: var(--fr-press); }
+  .fold[aria-expanded=true] { border-radius: 0; }
+  .fold:focus-visible { outline-offset: -2px; }
+  .fold:disabled { background: none; color: var(--fr-text-3); cursor: not-allowed; }
+  .fold-body { padding: var(--fr-space-4) var(--fr-space-5) var(--fr-space-5); border-top: 1px solid var(--fr-line); }
+  @media screen and (max-width: 47.5em) {
+    .fold, .fold-body { padding-inline: var(--fr-space-4); }
+  }
+  .chevron { transition: rotate var(--fr-time-fast); }
+  [aria-expanded=true] > .chevron { rotate: 180deg; }
+
+  .options { display: grid; gap: var(--fr-space-5); min-width: 0; }
+  .option-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); gap: 0 var(--fr-space-4); }
+  .field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: var(--fr-space-3) var(--fr-space-4); }
+  /* The box stays on the first line when the words beside it wrap */
+  .fr-option:has(> .option-words) { display: flex; align-items: flex-start; padding-block: 4px; }
+  .fr-option:has(> .option-words) > .fr-check { margin-top: 1px; }
+  .option-words { min-width: 0; }
+  /* As a flex box a date field leaves its calendar icon in the middle */
+  input[type=date].fr-field { display: block; }
+
+  /* The Change folder menu, under its button. The arrow keys move the focus, so the item that has it
+     is filled as under the pointer. */
+  .menu-anchor { position: relative; flex: none; }
+  .menu-anchor > .fr-menu { position: absolute; top: calc(100% + 6px); right: 0; width: max-content; min-width: 18rem; max-width: min(28rem, calc(100vw - 32px)); }
+  /* Where the button has no room beside the name of the folder, it begins under the name, and the
+     menu begins at the edge of the panel */
+  @media screen and (max-width: 27em) {
+    .menu-anchor { margin-inline-start: 30px; }
+    .menu-anchor > .fr-menu { right: auto; left: -46px; }
+  }
+  .menu-anchor .fr-menu-item { padding-block: 5px; }
+  .menu-anchor .fr-menu-item:focus { background: var(--fr-hover); }
+  .menu-anchor .fr-key { margin-inline-start: auto; }
+
+  /* Where files will go: the names stand under each other, then the folders, then the numbers */
+  /* No outline here either, so its words end where the numbers under it end */
+  .edit-rules { margin-inline-end: -11px; }
+  .goes > .fr-row > .goes-name { flex: 0 0 11rem; min-width: 0; overflow-wrap: anywhere; }
+  .goes > .fr-row > .goes-to { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .goes > .fr-row > .goes-size { min-width: 4.5rem; }
+  .goes > .fr-row { padding-block: 7px; }
+  @media screen and (max-width: 47.5em) {
+    .goes > .fr-row > .goes-name { flex: 1 1 0; }
+    .goes > .fr-row > .goes-to { flex: 1 0 100%; }
+  }
+
+  /* At the end of the row of the main button, while there is room. It has no outline, so its words
+     end where the strip ends, and begin where the lines over it begin. */
+  .look-again { margin-inline: auto -15px; }
+  @media screen and (max-width: 47.5em) {
+    .look-again { margin-inline: -15px 0; }
+  }
+
+  /* What can be done about a notice stands at its end, and under its words when it opens a list or
+     the window is narrow */
+  .notice-acts { display: flex; flex-wrap: wrap; align-items: center; align-self: center; gap: var(--fr-space-2); }
+  .fr-notice:has(> .notice-acts > .which, > .notice-acts > .note:not(:empty)) { flex-wrap: wrap; }
+  .notice-acts:has(> .which, > .note:not(:empty)) { flex-basis: 100%; padding-inline-start: 29px; }
+  @media screen and (max-width: 47.5em) {
+    .notice-acts { flex-basis: 100%; padding-inline-start: 29px; }
+  }
+
+  @media (forced-colors: active) {
+    .choice:has(> :checked) { outline: 2px solid Highlight; outline-offset: -2px; }
+    /* Here every button has an outline, so that is what lines up */
+    .look-again, .edit-rules { margin-inline-end: 0; }
+    .choice:has(> :disabled) > span, .fold:disabled, .btn-link:disabled { color: GrayText; }
+  }
+
+  /* ---------- dialogs: the plan, the receipt, Undo and the questions ----------
+     The frame, the head and the foot are Frost parts. Only the body scrolls, so the title and the
+     buttons stay in sight. In a very low window the whole dialog scrolls instead. */
+
+  .dlg-head { align-items: flex-start; flex-wrap: nowrap; }
+  .dlg-head > :first-child { min-height: 1.625rem; align-self: center; }
+  .dlg-head p { margin-top: 2px; }
+  /* Its cross stands over the right edge of the body, whatever the height of the title */
+  .dlg-close { margin: -6px -8px -6px 0; }
+  .dlg-head > .fr-button { flex: none; }
+  /* The one main sentence, while files move and once they have */
+  .dlg-head h2.dlg-hero { font-size: var(--fr-text-size-hero); line-height: var(--fr-line-hero); letter-spacing: -.02em; }
+  .dlg-hero ~ p, .dlg-outcome:has(> .dlg-hero) + p { margin-top: 6px; }
+  /* The icon beside a title stays on its first line */
+  .dlg-outcome { display: flex; align-items: flex-start; gap: 10px; }
+  .dlg-outcome > .fr-icon { height: var(--fr-line-large); }
+  .dlg-outcome:has(> .dlg-hero) > .fr-icon { width: 1.5rem; height: var(--fr-line-hero); }
+
+  /* A flex box, so that the tools of the plan can stay at the top of all of it. position: words for
+     screen readers scroll with the rows, and never make the dialog itself scroll. Whatever Tab, See
+     why or Show more brings into view stops below the tools: the plan keeps their height in
+     --tools-h, as they wrap and as the find status shows. While find shows its matches, --body-h keeps
+     the height the body had, so that the field stays where it is under the hands. */
+  .dlg-body { position: relative; display: flex; flex-direction: column; gap: var(--fr-space-3); flex-basis: var(--body-h, auto); padding-top: 0; scroll-padding-block: calc(var(--tools-h, 0px) + 4px) 4px; }
+  .dlg-body > * { flex: none; }
+  .dlg-body > :empty:not([role]) { display: none; }
+  .dlg-body:focus-visible { outline-offset: -2px; }
+  .fr-dialog-small > .dlg-body { padding-bottom: var(--fr-space-5); }
+  /* In a small dialog what the foot says, and what can be done about a notice, has a line of its own */
+  .fr-dialog-small > .fr-dialog-foot > p { flex-basis: 100%; padding-inline-start: 10px; }
+  .fr-dialog-small .fr-notice { flex-wrap: wrap; }
+  .fr-dialog-small .notice-acts { flex-basis: 100%; padding-inline-start: 29px; }
+  /* What stands on the glass itself begins under the title, and not at the edge of the panels */
+  .dlg-inset, .dlg-facts, .dlg-part { padding-inline: 14px 4px; }
+  .dlg-part { padding-bottom: var(--fr-space-2); font-size: var(--fr-text-size-title); line-height: var(--fr-line-title); }
+  .notices { display: flex; flex-direction: column; gap: var(--fr-space-2); }
+
+  /* What is safe, what stays and what is kept together: an icon and a sentence each */
+  .dlg-facts { display: flex; flex-direction: column; gap: 6px; }
+  .dlg-facts > p { display: flex; align-items: flex-start; gap: 10px; color: var(--fr-text-2); }
+  .dlg-facts .btn-link { margin-block: -2px; }
+  .dlg-facts b { color: var(--fr-text); }
+  .dlg-facts > p > .fr-icon { height: var(--fr-line-body); }
+
+  /* Find and Expand all stay at the top while the groups scroll under them */
+  .dlg-tools { position: sticky; top: 0; z-index: var(--fr-layer-raised); display: flex; flex-wrap: wrap; gap: var(--fr-space-2); padding-block: 4px var(--fr-space-3); margin-bottom: calc(var(--fr-space-3) * -1); background: var(--fr-clear); }
+  .dlg-tools > .fr-field { flex: 1 1 12rem; width: auto; }
+  /* Always on the page, so a screen reader hears it change. Empty, it takes no room. */
+  .find-status { flex-basis: 100%; padding-inline: 14px; color: var(--fr-text-2); }
+  .find-status:empty { position: absolute; }
+
+  /* A group: its whole header is one button. Name, where to, how many, how much. */
+  .group-head {
+    display: grid;
+    grid-template: "icon name where count size chev" auto / auto fit-content(45%) minmax(0, 1fr) auto minmax(3.75rem, auto) auto;
+    align-items: center;
+    gap: 0 var(--fr-space-3);
+    width: 100%;
+    min-height: 3rem;
+    padding: 6px 14px 6px var(--fr-space-4);
+    border: 0;
+    border-radius: calc(var(--fr-corner-control) - 1px);
+    background: none;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--fr-time-fast);
+  }
+  .group-head[aria-expanded=true] { border-end-start-radius: 0; border-end-end-radius: 0; }
+  .group-head:hover { background: var(--fr-hover); }
+  .group-head:active { background: var(--fr-press); }
+  /* Drawn inside, so the tools never cover it */
+  .group-head:focus-visible { outline-offset: -2px; }
+  .group-head > .fr-icon { grid-area: icon; color: var(--fr-text-2); }
+  .group-head > .chevron { grid-area: chev; }
+  /* Frost turns every icon of a button that opens something. Only the arrow is to turn. */
+  .group-head > .fr-icon:not(.chevron) { rotate: none; }
+  .group-name { grid-area: name; font-weight: var(--fr-weight-strong); overflow-wrap: anywhere; }
+  .group-where { grid-area: where; color: var(--fr-text-3); font-size: var(--fr-text-size-note); line-height: var(--fr-line-note); font-weight: var(--fr-weight-regular); overflow-wrap: anywhere; }
+  .group-count, .group-size { font-size: var(--fr-text-size-note); line-height: var(--fr-line-note); font-weight: var(--fr-weight-regular); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+  .group-count { grid-area: count; color: var(--fr-text-2); }
+  .group-size { grid-area: size; }
+  /* Its rows begin under its name */
+  .group-body { padding: 0 var(--fr-space-4) 6px 46px; }
+  .group-body::before { content: ""; display: block; border-top: 1px solid var(--fr-line); }
+
+  .rows td:first-child { width: 42%; color: var(--fr-text); font-size: var(--fr-text-size-body); line-height: var(--fr-line-body); font-weight: var(--fr-weight-medium); }
+  .rows td { color: var(--fr-text-2); padding-block: 6px; }
+  .rows :is(th, td):first-child { padding-inline-start: 0; }
+  .rows :is(th, td):last-child { padding-inline-end: 0; }
+  .rows tr:focus-visible { outline-offset: 0; border-radius: var(--fr-corner-check); }
+  /* A file kept together with the one above it, under it with a line that joins them */
+  .rows tr.child > td:first-child { position: relative; padding-inline-start: 22px; color: var(--fr-text-2); font-weight: var(--fr-weight-regular); }
+  .rows tr.child > td:first-child::before { content: ""; position: absolute; left: 6px; top: -4px; width: 9px; height: calc(50% + 4px); border: solid var(--fr-control); border-width: 0 0 1px 1px; border-end-start-radius: var(--fr-corner-check); }
+  .rows tr:has(+ .child) > td { border-bottom-color: transparent; }
+  .detail { display: flex; align-items: flex-start; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+  .detail > .fr-icon { height: var(--fr-line-note); }
+  .group-body > .more { padding-top: var(--fr-space-2); border-top: 1px solid var(--fr-line); }
+
+  /* Why things stay: an icon, the reason, a few names, and what can be done */
+  .stays > .fr-row { align-items: flex-start; padding-block: 9px; }
+  .stays > .fr-row > .fr-icon { height: var(--fr-line-body); }
+
+  /* A long path fills the line it begins on */
+  .place > .fr-path { word-break: break-all; }
+
+  /* The folders files go to, while they move and in the receipt: name over place, then how far */
+  .places-list { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: var(--fr-space-3); padding: 4px var(--fr-space-4); }
+  .places-list > .fr-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding-block: 7px; }
+  .places-list > .fr-row:first-child { border-top: 0; }
+  .place { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .places-list .fr-progress { width: 11rem; }
+  .place-state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 8rem; }
+  .places-list > .fr-row > .note { grid-column: 2 / -1; }
+
+  /* While files move. Stop stands beside the title, and the line of the file has the whole width. */
+  .dlg-live { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--fr-space-4); }
+  .dlg-live > div { display: contents; }
+  .dlg-live h2 { align-self: center; }
+  .dlg-live p { grid-area: 2 / 1 / auto / -1; }
+  /* The line of the file in hand keeps room for two lines, so the squares stand
+     still while the names change. */
+  .now-line { min-height: calc(var(--fr-line-body) * 2); color: var(--fr-text-2); }
+  .now-line > span { color: var(--fr-text); font-weight: var(--fr-weight-medium); }
+  .run-squares { display: grid; gap: var(--fr-space-3); }
+  .run-squares > .fr-squares { grid-template-rows: repeat(var(--rows), auto); }
+
+  /* The keys, and what each does */
+  .keys th[scope=row] { width: 9rem; font-weight: var(--fr-weight-regular); }
+  .keys :is(th, td):first-child { padding-inline-start: 0; }
+  .keys td { white-space: normal; }
+  /* What came of a button. Always on the page, and empty at first. */
+  .said { min-height: 1rem; }
+  .dlg-end { margin-inline-start: auto; }
+
+  @media screen and (max-width: 47.5em) {
+    .dlg-close { margin-block: -8px; }
+    .dlg-live > .fr-button-large { min-height: var(--fr-height-control); padding-inline: 15px; font-size: inherit; line-height: inherit; }
+    .dlg-inset, .dlg-facts, .dlg-part { padding-inline: 15px 6px; }
+    .group-head { grid-template: "icon name name chev" auto ". where where ." auto ". count size ." auto / auto auto minmax(0, 1fr) auto; padding: 9px 14px; }
+    .group-size { text-align: start; }
+    .group-body { padding-inline: 14px; }
+    /* Each file is two lines: its name and size, then its details */
+    .rows thead { display: none; }
+    .rows tr { display: grid; grid-template: "name size" auto "details details" auto / minmax(0, 1fr) auto; gap: 2px var(--fr-space-3); padding-block: 9px; border-bottom: 1px solid var(--fr-line); }
+    .rows tr:last-child { border-bottom: 0; }
+    .rows td, .rows td:first-child { width: auto; height: auto; padding: 0; border: 0; }
+    .rows td:first-child { grid-area: name; }
+    .rows td:nth-child(2) { grid-area: details; }
+    .rows td:nth-child(3) { grid-area: size; }
+    /* Here the line under a file belongs to its row. It goes where the next one is kept together with it. */
+    .rows tr:has(+ .child) { border-bottom-color: transparent; }
+    .rows tr.child > td:first-child::before { top: -14px; height: 24px; }
+    .run-squares > .fr-squares { grid-template-rows: repeat(var(--rows-narrow), auto); }
+    .places-list { padding-inline: 14px; }
+    /* The bar and its words, or the number and its button, go under the name */
+    .places-list { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .places-list > .fr-row { row-gap: 6px; }
+    .places-list > .fr-row > .place { grid-column: 2 / -1; }
+    .places-list > .fr-row > :is(.fr-progress, .fr-num:not(.place-state)) { grid-column: 2; width: auto; text-align: start; }
+    .place-state { min-width: 6rem; }
+    /* What the foot says stands over its buttons */
+    .fr-dialog-foot > p { flex-basis: 100%; }
+    .fr-dialog-small > .fr-dialog-foot > p { padding-inline: 14px 4px; }
+  }
+  @media screen and (max-height: 28.75em) {
+    .dlg-head h2.dlg-hero { font-size: var(--fr-text-size-large); line-height: var(--fr-line-large); }
+  }
+  /* The usual window at 200% zoom is low, but still has room for a title, a few rows and the buttons.
+     So the frame stays, and only the body scrolls. */
+  @media screen and (min-height: 20.01em) and (max-height: 28.75em) {
+    dialog.fr-dialog { overflow: hidden; }
+    .fr-dialog-body { flex: 0 1 auto; min-height: 0; overflow: auto; }
+    .dlg-body { flex-basis: var(--body-h, auto); }
+  }
+  /* Under that, as at 400% zoom, the whole dialog scrolls. Tools that stay would cover half of it, and
+     whatever the focus is on under them. Only the head with Stop stays, and a very long name scrolls
+     inside its line, so that the head stays small. */
+  @media screen and (max-height: 20em) {
+    .dlg-body { flex-basis: auto; }
+    .dlg-tools { position: static; }
+    .dlg-live { position: sticky; top: 0; z-index: var(--fr-layer-raised); background: var(--fr-clear); }
+    .now-line { max-height: calc(var(--fr-line-body) * 2); overflow: auto; }
+  }
+
+  /* ---------- lists of files and paths, also inside a notice ---------- */
+
+  .which { min-width: 0; }
+  .locs { margin: 6px 0 0; padding: 0; list-style: none; }
+  .locs > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--fr-space-2); padding: 5px 0; border-top: 1px solid var(--fr-line); color: var(--fr-text-2); font-size: var(--fr-text-size-small); line-height: var(--fr-line-small); }
+  .which .locs > li:first-child { border-top: 0; }
+  .where-file { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fr-space-2); color: var(--fr-text-2); font-size: var(--fr-text-size-note); line-height: var(--fr-line-note); }
+  /* What came of a button, beside or under it. Empty, it takes no room, and stays for screen readers. */
+  .note { color: var(--fr-text-2); font-size: var(--fr-text-size-small); line-height: var(--fr-line-small); overflow-wrap: anywhere; }
+  .note:empty { position: absolute; }
+
+  /* ---------- lists with buttons: what was found, the runs, the copies, the rules ----------
+     An icon, the words, and the buttons at the end. The columns belong to the whole list, so what
+     stands at the end of one row stands under what is at the end of the row above. */
+
+  .items { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--fr-space-3); }
+  .items > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: var(--fr-space-1); padding-block: 11px; border-top: 1px solid var(--fr-line); }
+  .items > li:first-child { border-top: 0; }
+  .items :is(h2, h3) { font-size: var(--fr-text-size-body); line-height: var(--fr-line-body); font-weight: var(--fr-weight-medium); }
+  /* The icon stays on the line of the name */
+  .items > li > .fr-icon { align-self: start; height: var(--fr-line-body); color: var(--fr-text-2); }
+  /* Show more puts the focus on the first new row, and Put back on the row itself */
+  .items > li:focus-visible { border-radius: var(--fr-corner-small); }
+  .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--fr-space-2); }
+  .acts > .note { flex-basis: 100%; text-align: end; }
+  /* A row has room of its own over and under it */
+  .fr-panel > .items { padding-bottom: 5px; }
+  .fr-panel > .items:first-child { padding-top: 5px; }
+  /* What Show more says stands under the rows of its panel */
+  .fr-panel > .more { padding: var(--fr-space-2) var(--fr-space-5); border-top: 1px solid var(--fr-line); }
+
+  /* ---------- History ---------- */
+
+  /* The question the page is for, over its field */
+  .ask { font-size: var(--fr-text-size-title); line-height: var(--fr-line-title); font-weight: var(--fr-weight-strong); }
+  .clear { min-height: var(--fr-height-large); }
+  /* This field has Clear beside it, so it does not need the cross of the browser. The others keep it:
+     it is their only way to be emptied with the mouse. */
+  .fr-field-large > input::-webkit-search-cancel-button { display: none; }
+  /* What a search found. With nothing to say it takes no room, and stays for screen readers. */
+  .found { display: grid; gap: var(--fr-space-2); }
+  .found:has(> :only-child:empty) { position: absolute; }
+  .found > .more { padding-top: var(--fr-space-2); border-top: 1px solid var(--fr-line); }
+  /* The main panel has room enough round it */
+  .fr-panel-main > .fr-empty { padding-block: var(--fr-space-3) var(--fr-space-2); }
+  /* Whether a run can go back has a column of its own */
+  .runs { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .state { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: var(--fr-space-3); }
+
+  /* ---------- Duplicates ---------- */
+
+  /* The folder to look in, with its option and the button in one row */
+  .look { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fr-space-3) var(--fr-space-5); padding-block: var(--fr-space-3); }
+  .look:not(.fr-panel-main) { padding-inline: var(--fr-space-5); }
+  .look.fr-panel-main { padding-block: var(--fr-space-5); }
+  .look > .fr-icon { margin-inline-end: calc(var(--fr-space-3) - var(--fr-space-5)); }
+  .look-folder { flex: 1 1 11rem; min-width: 0; }
+  .look-name { display: block; font-size: var(--fr-text-size-title); line-height: var(--fr-line-title); font-weight: var(--fr-weight-strong); overflow-wrap: anywhere; }
+  .look-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fr-space-2) var(--fr-space-4); }
+  /* An answer with its icon, which stays on the first line of the title */
+  .outcome { display: flex; align-items: flex-start; gap: var(--fr-space-3); }
+  .outcome > .fr-icon { width: 1.5rem; height: var(--fr-line-hero); }
+  /* Under each name, a line for each place a copy is in. The buttons end where the rows end. */
+  .copies { grid-template-columns: auto minmax(0, 1fr); }
+  .locs .fr-button-quiet { margin: -2px -11px -2px 0; }
+  .locs .note { flex-basis: 100%; margin-bottom: var(--fr-space-1); color: var(--fr-text); }
+  .lone-list { padding: 6px var(--fr-space-5); }
+  .lone-list > .locs { margin: 0; }
+  .lone-list > .locs > li:first-child { border-top: 0; }
+  .lone-list > .more { margin-inline: calc(var(--fr-space-5) * -1); }
+  /* A fact beside the answer, with the list it opens */
+  .aside { display: flex; align-items: flex-start; gap: 10px; padding: var(--fr-space-3) var(--fr-space-5); color: var(--fr-text-2); font-size: var(--fr-text-size-note); line-height: var(--fr-line-note); }
+  .aside .btn-link { margin-inline-start: -2px; }
+  .aside > .fr-icon { height: var(--fr-line-note); }
+
+  /* ---------- Rules ---------- */
+
+  /* The rule in hand is clear glass, with its fields under it. Its words stay where they were. */
+  .rules > .editing { margin: 6px -13px; padding: var(--fr-space-3); border: 1px solid var(--fr-control); border-radius: var(--fr-corner-control); background: var(--fr-clear); }
+  .rules > .editing + li { border-top: 0; }
+  .editor { grid-column: 2 / -1; display: grid; gap: var(--fr-space-4); max-width: var(--fr-width-text); margin-block: var(--fr-space-2) var(--fr-space-1); }
+  .add-rule { padding-block: var(--fr-space-3); }
+  .add-rule:first-child { border-top: 0; }
+  .folder-pick { display: flex; gap: var(--fr-space-2); }
+  .folder-pick > .fr-field { flex: 1; }
+  .folder-pick > .fr-button { flex: none; }
+  /* A path, at the size of the other fields */
+  .folder-pick > .fr-field { font-family: var(--fr-font-mono); }
+  .folder-pick > .fr-field::placeholder { font-family: var(--fr-font-sans); }
+  .rules .fr-hint > .fr-icon { align-self: flex-start; height: var(--fr-line-small); }
+  .rules .fr-hint { overflow-wrap: anywhere; }
+  .rules .fr-warn { color: var(--fr-warn); }
+  /* The file types of a rule and the input for more are one field */
+  .types { flex-wrap: wrap; gap: var(--fr-space-1); padding: 4px 5px; }
+  .types > input { flex: 1; min-width: 7rem; min-height: 1.75rem; padding-inline: 7px; }
+  .type { display: inline-flex; align-items: center; max-width: 100%; min-height: 1.75rem; padding-inline-start: 9px; border: 1px solid var(--fr-edge); border-radius: var(--fr-corner-small); font-size: var(--fr-text-size-note); line-height: var(--fr-line-note); overflow-wrap: anywhere; }
+  .type > button { display: grid; place-items: center; flex: none; width: 1.625rem; height: 1.625rem; padding: 0; border: 0; border-radius: var(--fr-corner-check); background: none; color: var(--fr-text-2); cursor: pointer; }
+  .type > button:hover { background: var(--fr-hover); color: var(--fr-text); }
+  .type > button:active { background: var(--fr-press); }
+  .type > button:focus-visible { outline-offset: -2px; }
+  .type > button:disabled { background: none; color: var(--fr-text-3); cursor: not-allowed; }
+  /* Two answers that belong to every rule, in one panel with a line between them */
+  .parts > * { padding: var(--fr-space-4) var(--fr-space-5); }
+  .parts > * + * { border-top: 1px solid var(--fr-line); }
+  .parts .fr-label { margin-bottom: var(--fr-space-1); padding: 0; font-size: var(--fr-text-size-title); line-height: var(--fr-line-title); font-weight: var(--fr-weight-strong); }
+  /* What is always left alone: the names stand under each other, then the reasons */
+  .always > .fr-row > b { flex: 0 0 15rem; font-weight: var(--fr-weight-medium); }
+  .always > .fr-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* It lies over the page while something is not saved, so it is made like a menu, without the
+     shadow: the strip under it would cut that off. The page has room
+     at its end, which the bar goes into. What is left under it and at its lower corners is covered,
+     or the lower halves of letters would show there. */
+  .savebar { position: sticky; bottom: -12px; z-index: var(--fr-layer-raised); display: flex; flex-wrap: wrap; align-items: center; gap: var(--fr-space-2); padding: 9px 9px 9px var(--fr-space-5); border: 1px solid var(--fr-edge); border-radius: var(--fr-corner-panel); background: var(--fr-over); }
+  .savebar::after { content: ""; position: absolute; inset: auto -1px -1px; height: var(--fr-corner-panel); border-radius: 0 0 var(--fr-corner-panel) var(--fr-corner-panel); box-shadow: 0 0 0 var(--fr-space-6) var(--fr-clear); clip-path: inset(0 0 calc(var(--fr-space-3) * -1)); pointer-events: none; }
+  /* What Tab brings into view stops above the save bar, which would cover it */
+  .fr-scroll:has(.savebar) { scroll-padding-bottom: 6rem; }
+
+  /* ---------- Settings ---------- */
+
+  .settings { padding: 5px var(--fr-space-5); }
+  .settings h2 { font-size: var(--fr-text-size-body); line-height: var(--fr-line-body); font-weight: var(--fr-weight-medium); }
+  .settings .fr-hint { max-width: var(--fr-width-text); text-wrap: pretty; }
+  /* What came of its button stands under the whole row */
+  .settings > .fr-setting:has(> .note) { flex-wrap: wrap; }
+  .settings > .fr-setting > .note { flex-basis: 100%; }
+  /* The three looks are round choices that look like tabs. The words are the label, so the ring of
+     the choice goes round them. */
+  .fr-tab:has(> input) { position: relative; display: inline-flex; align-items: center; }
+  .fr-tab:has(> input:focus-visible) { outline: 2px solid var(--fr-focus); outline-offset: -2px; }
+
+  @media screen and (max-width: 47.5em) {
+    .items, .runs, .copies { grid-template-columns: auto minmax(0, 1fr); }
+    .items > li > :is(.acts, .state) { grid-column: 2; justify-content: flex-start; }
+    .items > li > .acts { margin-top: var(--fr-space-1); }
+    .acts > .note { text-align: start; }
+    .fr-panel > .more, .lone-list, .aside, .parts > * { padding-inline: var(--fr-space-4); }
+    .look:not(.fr-panel-main), .settings { padding-inline: var(--fr-space-4); }
+    .lone-list > .more { margin-inline: calc(var(--fr-space-4) * -1); }
+    /* Beside the folder icon there is room for the name only, so what can be done goes under both */
+    .look-folder { flex-basis: 10rem; }
+    .look-acts { flex-basis: 100%; }
+    .rules > .editing { margin-inline: -9px; padding-inline: var(--fr-space-2); }
+    .rules > li > .editor { grid-column: 1 / -1; }
+    .always > .fr-row { flex-wrap: wrap; row-gap: 0; padding-block: 7px; }
+    .always > .fr-row > b { flex: 1; }
+    .always > .fr-row > span { flex-basis: 100%; padding-inline-start: 30px; }
+    .savebar { bottom: -8px; padding-inline-start: var(--fr-space-4); }
+  }
+  @media screen and (max-width: 30em) {
+    .folder-pick, .savebar { flex-wrap: wrap; }
+    .folder-pick > .fr-field, .savebar > .fr-grow { flex-basis: 100%; }
+    .savebar { padding: var(--fr-space-3); }
+    .savebar > .fr-button { flex: 1; }
+    /* The bar is two lines high here */
+    .fr-scroll:has(.savebar) { scroll-padding-bottom: 7.5rem; }
+  }
+  /* In a low window the bar would cover half of it, so it stays at the end of the page */
+  @media screen and (max-height: 28.75em) {
+    .savebar { position: static; }
+    .savebar::after { content: none; }
+  }
+  @media (forced-colors: active) {
+    .rules > .editing { border: 2px solid Highlight; }
+    .type > button:disabled { color: GrayText; }
+    /* Here every button has an outline, so that is what lines up */
+    .locs .fr-button-quiet { margin-inline-end: 0; }
+  }
 }
