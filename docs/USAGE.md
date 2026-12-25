@@ -29,8 +29,8 @@ strip says so in every view.
 
 The window title says where you are and what FrostSweep is doing, for example
 "Downloads – FrostSweep", "Looking through Downloads – FrostSweep", "Moving 128 of 212 – FrostSweep" or
-"Rules – FrostSweep". While files move or go back, the button in the taskbar shows how far they are. It
-flashes when they are done and the window is in the background.
+"Rules – FrostSweep". While files move or go back, the button in the taskbar shows how far they are, on
+Windows and macOS. It flashes when they are done and the window is in the background.
 
 ## Keyboard
 On a Mac, use Cmd instead of Ctrl.

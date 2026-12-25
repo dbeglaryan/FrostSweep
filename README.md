@@ -21,7 +21,7 @@ A cross-platform app that tidies a folder: it looks through the folder, shows a 
 - **Clear words and numbers** — Sizes, counts and times read the same everywhere: 4.2 MB, 1,204 files, today at 14:02. A problem says what happened and what to do, with at most one button, and does not show technical details. If the file service that moves the files stops, **Restart file service** starts it again, and the page goes on where it was. [docs/USAGE.md](docs/USAGE.md#when-something-goes-wrong) shows how
 - **Appearance** — In Settings: Same as Windows (Same as macOS on a Mac, Same as the system on Linux), Light or Dark. The choice is saved on this computer and applied before the window is drawn, so it never flashes the other theme. Text and controls meet the WCAG AA contrast minimum in both themes, and the app follows the system's contrast and reduced motion settings
 - **Settings and About** — Settings also says how many runs are kept and can clear them, which touches no file, opens the folder with your settings, and opens the project's list of problems in your browser. About shows the version of the app and of its file service, says when they differ, and copies both with the name of your system for a problem report. [docs/USAGE.md](docs/USAGE.md#settings) says more
-- **Cross-Platform** — Windows, macOS, and Linux
+- **Cross-Platform** — Windows 10 or later, macOS 13 or later, and Linux
 
 ## Quick Start
 
