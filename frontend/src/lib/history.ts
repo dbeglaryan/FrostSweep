@@ -92,7 +92,7 @@ export function undoRunOf(run: HistoryRun): UndoRun {
 export function receiptOfRecord({ run, folders }: RunRecord): Receipt {
   return {
     folder: run.folder, started: run.started, stopped: (run.not_reached ?? 0) > 0, moved: run.moved,
-    groups: folders, left: run.stayed ?? 0, missed: [], apart: [], stay: null,
+    groups: folders, left: run.stayed ?? 0, missed: [], apart: [], stay: null, past: true,
   };
 }
 

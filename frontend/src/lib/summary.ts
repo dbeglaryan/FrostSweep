@@ -79,7 +79,7 @@ export function tidiedWords(name: string, { when, left }: Tidied, locale?: strin
   if (left === 0) return { small: fullStop(`${name} was tidied ${when}`), title: 'Look through it again to see if anything new needs sorting.' };
   return {
     small: fullStop(`You stopped tidying ${name} ${when}`),
-    title: `Look through it again to go on with the ${left === 1 ? 'file that is' : `${formatCount(left, locale)} files that are`} left.`,
+    title: left === null ? 'Look through it again to go on.' : `Look through it again to go on with the ${left === 1 ? 'file that is' : `${formatCount(left, locale)} files that are`} left.`,
   };
 }
 

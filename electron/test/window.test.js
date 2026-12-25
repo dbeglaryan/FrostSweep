@@ -309,6 +309,36 @@ test('closing asks also when a backend that moves files answers too late', async
   assert.match(silent.asked[2], /finishing the current file/);
 });
 
+test('pressing close again asks nothing twice, however slow the backend is', async () => {
+  const slow = () => new Promise(resolve => setTimeout(() => resolve(job('organize')), 60));
+  const asked = [];
+  let open = 0;
+  const win = await openWindow({
+    python: { getApiInfo: () => API, callBackend: async (_to, route) => {
+      if (route === '/api/job') { const answer = await slow(); return { json: async () => answer }; }
+      throw LATE;  // it hangs once it is told to stop
+    } },
+    dialog: { showMessageBox: async (_win, { message }) => {
+      asked.push(message);
+      assert.equal(open += 1, 1, 'one question at a time');
+      await new Promise(resolve => setTimeout(resolve, message === STOP ? 5 : 100));
+      open -= 1;
+      return { response: message === STOP || asked.length > 2 ? 1 : 0 };
+    } },
+  });
+  const press = () => win.events.close[0]({ preventDefault() {} });
+  press();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  press();  // its answer comes after the person chose Stop and close
+  await until(() => asked.length === 2);
+  assert.match(asked[1], /finishing the current file/, 'not closed in the middle of a file without asking');
+  press();
+  press();
+  assert.equal(win.closed, 0);
+  await until(() => win.closed > 0);
+  assert.deepEqual([asked.length, asked[0], win.closed], [3, STOP, 1]);
+});
+
 test('closing asks nothing when no files moved, or that backend is gone', async () => {
   const idle = await closeLateWindow([LATE], { heard: false });
   assert.deepEqual([idle.asked, idle.win.closed], [[], 1]);

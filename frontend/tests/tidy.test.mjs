@@ -128,6 +128,7 @@ test('after a run the summary says that the folder was tidied, or after Stop tha
   assert.deepEqual(tidiedWords('Downloads', { when: at, left: 3229 }, 'en-US'), {
     small: 'You stopped tidying Downloads today at 6:36 PM.', title: 'Look through it again to go on with the 3,229 files that are left.',
   });
+  assert.equal(tidiedWords('Downloads', { when: at, left: null }).title, 'Look through it again to go on.', 'after a restart');
   assert.match(tidiedWords('Downloads', { when: at, left: 1 }).title, /the file that is left\.$/);
   // One full stop, also after a time that ends with one
   assert.equal(tidiedWords('Messy', { when: 'today at 5:28 p.m.', left: 0 }).small, 'Messy was tidied today at 5:28 p.m.');

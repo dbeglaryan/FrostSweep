@@ -114,7 +114,7 @@ export function planReducer(s: PlanState, a: PlanAction): PlanState {
 /** What the page keeps of the run that tidied a folder. */
 export interface Tidied {
   when: string;  // when it started, as the summary says it
-  left: number;  // the files a Stop kept it from, 0 when it came to its end
+  left: number | null;  // the files a Stop kept it from, 0 when it came to its end, null when their number is not known now
 }
 
 /** One request for a plan, and what its answer is filed under. */

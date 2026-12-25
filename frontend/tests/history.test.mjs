@@ -158,9 +158,10 @@ test('without runs there is nothing to search, and a history that cannot be read
 });
 
 test('the receipt of a run that was stopped says so, also from its record', () => {
+  // Not where they are: a later run can have moved them
   const receipt = receiptOfRecord({ run: run({ moved: 3011, stayed: 3230, not_reached: 3229 }), folders: [] });
   assert.equal(receiptTitle(receipt, 'en-US'), 'Stopped after 3,011 files');
-  assert.match(receiptText(receipt, NOW, 'en-US'), / 3,011 files moved before you pressed Stop\. 3,230 did not move and are still in Downloads\.$/);
+  assert.match(receiptText(receipt, NOW, 'en-US'), / 3,011 files moved before you pressed Stop\. 3,230 files did not move\.$/);
 });
 
 test('the receipt of a run comes from its record, with the folders and what stayed', () => {

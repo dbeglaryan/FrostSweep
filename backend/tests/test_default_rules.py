@@ -14,6 +14,7 @@ import pytest
 import main as app_module
 from core import journal, safety
 from core.config import (
+    DEFAULTS_KEY,
     clean_extensions, get_categories, get_default_config, load_config, save_config,
 )
 from core.scanner import split_unknown
@@ -290,6 +291,16 @@ def test_settings_that_are_damaged_or_unreadable_keep_the_defaults_of_the_instal
     assert state['_settings_warning']['code'] == (
         'settings_unreadable' if left == 'unreadable' else 'settings_damaged')
     assert get_categories(state['_app_config']) == (OLD_RULES if install == 'old' else NEW_RULES)
+
+
+@pytest.mark.parametrize('own', [{'image': ['.xcf'], 'image_location': 'C:/Art'},
+                                 {'documents_location': os.path.normpath(os.path.expanduser('~/Downloads/PDF'))}])
+def test_one_old_name_in_damaged_settings_does_not_make_an_install_an_old_one(tmp_path, monkeypatch, own):
+    """A person with the new rules can have a rule or a folder that is called like an old one."""
+    text = json.dumps({**own, **{k: v for k, v in as_loaded(get_default_config()).items() if k not in own}})
+    (tmp_path / 'frostsweep_config.json').write_text(text[:text.index(DEFAULTS_KEY) - 3])
+    (tmp_path / 'recent_folders.json').write_text('[]')
+    assert get_categories(start(tmp_path, monkeypatch)['_app_config']) == NEW_RULES
 
 
 def test_damaged_settings_that_say_nothing_get_the_new_rules(tmp_path, monkeypatch):

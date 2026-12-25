@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .journal import NOT_REACHED, Run, drive_at, file_id, path_key
+from .journal import NOT_REACHED, Run, drive_at, file_id, is_back, path_key
 from .mover import discard, is_here
 
 # A search counts the files it finds up to here. A name such as 'IMG' can be in every run, and
@@ -43,6 +43,9 @@ class Place:
     # The items of later runs that an Undo put back together with this file. What those say about
     # the name it is at is about this very file.
     returned: set[tuple[str, int]] = field(default_factory=set)
+    # When an Undo last put the file where it is. What was done at that name before says nothing
+    # about it: only one run or Undo is at work at a time.
+    since: str = ''
 
 
 def _text(path: str) -> str:
@@ -107,14 +110,15 @@ class History:
             if state in ('failed', 'plan'):
                 continue
             src, dst, end = path_key(item['src']), path_key(item['dst']), path_key(_ends_at(item))
+            began, back = str(run.info.get('started', '')), _put_back_at(item)
             for place in at_path.get(dst, ()):
                 # A run never replaces a file, so the name was free, unless it was this very file
                 # that it put there
-                place.left = place.left or (run.id, n) not in place.returned
+                place.left = place.left or (began >= place.since and (run.id, n) not in place.returned)
             if state == 'undone' and end != src:
                 for place in at_path.get(end, ()):
                     # and neither does Undo, with the same exception
-                    if (run.id, n) not in place.returned and (
+                    if back >= place.since and (run.id, n) not in place.returned and (
                             place.id is None or place.id != item.get('id', item.get('was'))):
                         place.left = True
             staying = []
@@ -126,6 +130,7 @@ class History:
                         place.path, place.id = _ends_at(item), item.get('id', item['was'])
                         place.drive = item.get('drive')
                         place.returned |= _returned_with(item)
+                        place.since = max(place.since, back)
                         if state == 'moved':
                             place.via.append((run, n))
                         at_path.setdefault(end, []).append(place)
@@ -134,6 +139,9 @@ class History:
                 elif state == 'undone' and end == src:
                     staying.append(place)  # whatever it took is back
                     place.returned |= _returned_with(item)
+                    place.since = max(place.since, back)
+                elif began < place.since:
+                    staying.append(place)  # the run was over before the file came back here
                 else:
                     place.later = run
             if staying:
@@ -183,10 +191,21 @@ class History:
     def can_go_back(self, run: Run) -> list[int]:
         """The items of this run that Undo would put back now."""
         moved = [n for n, item in run.items.items() if item['s'] == 'moved']
-        places = self.trace([(run, n, run.items[n]) for n in moved])
-        return [n for n, place in zip(moved, places)
-                if place.later is None and not self.behind_link(place, run.items[n]['src'])
-                and self.is_there(place)]
+        places = dict(zip(moved, self.trace([(run, n, run.items[n]) for n in moved])))
+        held = self.held(run, places)
+        return [n for n, place in places.items()
+                if place.later is None and run.items[n].get('set') not in held
+                and not self.behind_link(place, run.items[n]['src']) and self.is_there(place)]
+
+    def held(self, run: Run, places: dict[int, Place]) -> dict[Any, int]:
+        """The sets of files kept together that Undo of the whole run leaves where they are, each
+        with an item of it that is out of reach."""
+        found: dict[Any, int] = {}
+        for n, place in places.items():
+            if (together := run.items[n].get('set')) is not None and together not in found and (
+                    place.later is not None or self.behind_link(place, run.items[n]['src'])):
+                found[together] = n
+        return found
 
     def newest(self) -> tuple[Run, int] | None:
         """The latest run that Undo can put files back of, and how many."""
@@ -233,6 +252,8 @@ class History:
                 # Undo did not find it, or its drive is not connected. It says where the file had
                 # been, also when a later run took another one from there.
                 row.update(state='missing', now=row['now'] or _text(_ends_at(item)))
+                if is_back(item) and not self._new_link(run, item['to']):
+                    row.update(state='back', now=_text(item['to']))
         return rows
 
     def _put_back_on(self, items: Sequence[Item]) -> list[Item]:
@@ -287,6 +308,11 @@ def _ends_at(item: dict[str, Any]) -> str:
     return str(item.get('to') or item['src'] if item['s'] == 'undone' else item['dst'])
 
 
+def _put_back_at(item: dict[str, Any]) -> str:
+    """When Undo put this file back, or '' when it did not or the record does not say."""
+    return str(item.get('back') or '') if item['s'] == 'undone' else ''
+
+
 def _returned_with(item: dict[str, Any]) -> set[tuple[str, int]]:
     """The items of later runs that Undo put back together with this one."""
     return {(run_id, n) for run_id, n in item.get('via') or ()} if item['s'] == 'undone' else set()
@@ -295,7 +321,7 @@ def _returned_with(item: dict[str, Any]) -> set[tuple[str, int]]:
 def _starts_as(run: Run, item: dict[str, Any]) -> Place:
     """Where the run of this item left its file, before any later run is looked at."""
     return Place(_ends_at(item), item.get('id', item.get('was')), run, run, drive=item.get('drive'),
-                 returned=_returned_with(item))
+                 returned=_returned_with(item), since=_put_back_at(item))
 
 
 def moved_files(run: Run) -> list[int]:

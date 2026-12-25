@@ -318,7 +318,8 @@ _NEW_CATEGORIES, _NEW_FOLDERS = _only_in(DEFAULT_CONFIG, OLD_DEFAULT_CONFIG)
 def had_old_defaults(config_path: str) -> bool | None:
     """Whether the settings in a damaged file started with the old default rules, by what is left
     of it: half a file can miss the mark of the new ones, which is at its end. None when nothing
-    in it says so, or it cannot be read."""
+    in it says so, when it has names of both kinds, as with a rule of the user's own, or when it
+    cannot be read."""
     try:
         with open(config_path, 'rb') as f:
             text = f.read().decode('utf-8', 'replace')
@@ -326,10 +327,9 @@ def had_old_defaults(config_path: str) -> bool | None:
         return None
     if DEFAULTS_KEY in text:
         return False
-    for old, names in ((True, _OLD_CATEGORIES | _OLD_FOLDERS), (False, _NEW_CATEGORIES | _NEW_FOLDERS)):
-        if any(json.dumps(name) in text for name in names):
-            return old
-    return None
+    old, new = (any(json.dumps(name) in text for name in names)
+                for names in (_OLD_CATEGORIES | _OLD_FOLDERS, _NEW_CATEGORIES | _NEW_FOLDERS))
+    return old if old != new else None
 
 
 def sorted_with_old_defaults(folders: Iterable[str]) -> bool | None:

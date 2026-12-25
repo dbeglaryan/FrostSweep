@@ -51,6 +51,7 @@ NO_FREE_NAMES = "No free name for all the files kept together with it"
 CUE_NAME_TAKEN = "Its name is taken there, and a cue sheet finds its disc only under its own name"
 TWIN_NAMES = "Two of the files kept together with it differ only in capital letters or accents"
 MOVED_AGAIN = "a later run moved it"
+NOT_SETTLED = "an earlier Undo was cut off, and the folder it was in cannot be read now"
 OTHER_DRIVE = "another drive is connected in place of the one it was moved to"
 # A file of a family that moved, while another of its files could not, goes back.
 PUT_BACK = "Moved, then put back, because a file kept together with it could not move"
@@ -1048,8 +1049,8 @@ def execute_plan(
                 else:
                     try:
                         safe_move(item.source, item.target, run.part(n, item.target),
-                                  lambda: run.mark(n, 'plan', sync=True, copied=True, copy=(
-                                      journal.file_id(run.part(n, item.target)))))
+                                  lambda: run.mark(n, 'plan', sync=True, **journal.copy_made(
+                                      item.source, run.part(n, item.target))))
                     except FileExistsError:
                         why = 'name_taken'  # taken between the check and the move
         except Exception as e:
@@ -1329,14 +1330,14 @@ def undo_run(
     try:
         todo = [n for n, item in sorted(run.items.items(), reverse=True)
                 if item['s'] == 'moved' and (only is None or n in only)]
+        for n, item in sorted(run.items.items(), reverse=True):
+            # Cut off in an earlier Undo. Reading the records settles it once the folder can be read.
+            if item['s'] == 'undoing' and (only is None or n in only):
+                fail(n, 'failed', f"{os.path.basename(item['dst'])}: {NOT_SETTLED}")
         places = dict(zip(todo, record.trace([(run, n, run.items[n]) for n in todo])))
         # The sets with a file that cannot go back, by what keeps it. Not one that is gone: the
         # rest of its set would wait for it forever.
-        held: dict[Any, int] = {}
-        for n in todo:
-            if only is None and 'set' in run.items[n] and (
-                    places[n].later is not None or record.behind_link(places[n], run.items[n]['src'])):
-                held.setdefault(run.items[n]['set'], n)
+        held = record.held(run, places) if only is None else {}
         together: Any = None  # the set of the file before, from the run's record
         run.owed = len(record.runs) > 1
         for done, n in enumerate(todo):
@@ -1439,8 +1440,8 @@ def _undo_item(run: journal.Run, n: int, src: str, dst: str,
         run.mark(n, 'undoing', to=target, copied=False, **way)
         try:
             safe_move(dst, target, run.part(n, target),
-                      lambda: run.mark(n, 'undoing', sync=True, copied=True,
-                                       copy=journal.file_id(run.part(n, target))))
+                      lambda: run.mark(n, 'undoing', sync=True,
+                                       **journal.copy_made(dst, run.part(n, target))))
             return target
         except FileExistsError:
             continue

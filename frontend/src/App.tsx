@@ -557,7 +557,8 @@ export default function App() {
       const latest = await refreshUndo();
       if (stopped) return;
       // If the latest run can be undone, Tidy opens on it, with its folder tidied.
-      if (latest) startTidied(latest.folder, { when: formatWhen(latest.started), left: latest.not_reached ?? 0 });
+      // How many files are left is not known any more: the folder can have changed since.
+      if (latest) startTidied(latest.folder, { when: formatWhen(latest.started), left: latest.not_reached ? null : 0 });
       if (moving) {
         const mark = readRunMark();
         const receipt = latest === undefined ? null

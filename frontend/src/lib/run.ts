@@ -193,6 +193,7 @@ export interface Receipt {
   missed: NotDone[];          // the files that could not move, each with why
   apart: string[];            // moved, though the files they are kept together with did not
   stay: PlanCounts | null;    // what the plan left where it was
+  past?: boolean;             // of a run from the history: what it left behind can be anywhere by now
 }
 
 /** The receipt of a run, from its own reply. */
@@ -293,7 +294,7 @@ export function receiptText(r: Receipt, now: Date = new Date(), locale?: string)
     return `${from}${lost} Nothing was replaced or deleted.`;
   }
   const moved = r.moved === 0 ? '' : ` ${countFiles(r.moved, locale)} moved before you pressed Stop.`;
-  const left = r.left === 0 ? ''
+  const left = r.left === 0 ? '' : r.past ? ` ${countFiles(r.left, locale)} did not move.`
     : ` ${formatCount(r.left, locale)} did not move and ${r.left === 1 ? 'is' : 'are'} still in ${r.folder ? baseName(r.folder) : 'the folder'}.`;
   return `${from}${moved}${left}`;
 }

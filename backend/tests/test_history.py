@@ -4,6 +4,7 @@ Through the API, with invented files under tmp_path. What must hold is the same 
 run: no file is ever replaced or lost, and Undo never moves a file that is not the one its run moved.
 """
 import errno
+import itertools
 import json
 import os
 import random
@@ -13,11 +14,12 @@ import sys
 import threading
 import time
 import unicodedata
+from datetime import datetime, timedelta
 
 import pytest
 
 import main as app_module
-from core import history, journal, organizer
+from core import history, journal, mover, organizer
 from core.jobs import JobSlot
 from tests.client import api_client
 from tests.test_file_safety import _Server
@@ -439,7 +441,7 @@ def test_files_kept_together_stay_together_when_one_is_out_of_reach(box, tmp_pat
         put(tmp_path / 'other', 'IMG_1.jpg', 'IMG_1.mov', text='not these')
         make_link(out / 'image', tmp_path / 'other')
     result = undo(run)
-    assert (result['success'], result['failed']) == (1, 2)
+    assert (result['success'], result['failed'], result['remaining']) == (1, 2, 0)
     assert {f['code'] for f in result['not_put_back']} == (
         {'moved_again', 'family'} if blocked == 'later' else {'link_on_the_way'})
     assert files(src) == {'b.pdf': 'this is b.pdf'}
@@ -574,6 +576,117 @@ def test_runs_go_back_in_any_order_also_when_a_name_was_used_twice(box, tmp_path
     assert undo(first)['success'] == 1 and files(src) == {'a.pdf': 'one'}
     assert undo(third)['success'] == 1
     assert files(src) == {'a.pdf': 'one', 'a (restored).pdf': 'two'}
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """Every look at the clock is a second later than the last, as when a person does all this."""
+    seconds = itertools.count()
+    monkeypatch.setattr(journal, 'now', lambda: (
+        datetime(2026, 1, 1) + timedelta(seconds=next(seconds))).isoformat())
+
+
+@pytest.mark.parametrize('then', ['edited', 'to another drive and back'])
+def test_a_stranger_that_had_the_name_meanwhile_is_not_taken_for_the_file(box, tmp_path, clock, monkeypatch, then):
+    """While a.pdf was away, a later run moved another a.pdf from the same place. That run never
+    touched the first one, so it is not named and does not stand in the way."""
+    src, out = box
+    put(src, 'a.pdf')
+    first = tidy(src, out)
+    second = tidy(out / 'docs', tmp_path / 'two')
+    put(out / 'docs', 'a.pdf', text='a stranger')
+    third = tidy(out / 'docs', tmp_path / 'three')
+    assert undo(second)['success'] == 1
+    if then == 'edited':
+        put(out / 'docs', 'a.pdf', text='mine, edited')
+    else:
+        apart(monkeypatch, tmp_path / 'far')
+        fourth = tidy(out / 'docs', tmp_path / 'far')
+        assert undo(fourth)['success'] == 1
+    mine = files(out)['docs/a.pdf']
+    assert first in {r['id'] for r in runs() if r['can_go_back']}
+    result = undo(first)
+    assert (result['success'], result['not_put_back']) == (1, [])
+    assert files(src) == {'a.pdf': mine} and files(tmp_path / 'three') == {'docs/a.pdf': 'a stranger'}
+    assert undo(third)['success'] == 1 and files(out) == {'docs/a.pdf': 'a stranger'}
+
+
+def apart(monkeypatch, folder):
+    """Make folder another drive: a rename from or to it fails, as between two drives."""
+    real = os.rename
+
+    def rename(a, b, **kw):
+        if str(a).startswith(str(folder)) != str(b).startswith(str(folder)):
+            raise OSError(errno.EXDEV, 'different drive')
+        real(a, b, **kw)
+    monkeypatch.setattr(os, 'rename', rename)
+    monkeypatch.setattr(mover, 'CLAIMS_NAMES', False)
+
+
+class Killed(BaseException):
+    """The backend ends here."""
+
+
+def kill_at_delete(monkeypatch, path, after):
+    """End an Undo at the moment it deletes path, before or after the file is gone."""
+    real_unlink, real_append = os.unlink, journal.Run._append
+    dead = []
+
+    def unlink(p, **kw):
+        if str(p) != str(path):
+            return real_unlink(p, **kw)
+        if after:
+            real_unlink(p)
+        dead.append(p)
+        raise Killed
+
+    def append(self, *args, **kw):
+        if dead:
+            raise Killed
+        real_append(self, *args, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'unlink', unlink)
+        patch.setattr(journal.Run, '_append', append)
+        found = journal.load_all(app_module._runs_dir())
+        oldest = found[-1]
+        with pytest.raises(Killed):
+            organizer.undo_run(oldest, runs=found)
+        if oldest._file:
+            oldest._file.close()
+
+
+def test_a_crash_before_the_original_is_deleted_leaves_one_copy_also_after_a_later_run(box, tmp_path, monkeypatch):
+    src, out = box
+    put(src, 'a.pdf')
+    first = tidy(src, out)
+    apart(monkeypatch, tmp_path / 'far')
+    tidy(out / 'docs', tmp_path / 'far')  # it gets a new number there
+    kill_at_delete(monkeypatch, tmp_path / 'far' / 'docs' / 'a.pdf', after=False)
+    assert runs() and files(src) == {} and files(tmp_path / 'far') == {'docs/a.pdf': 'this is a.pdf'}
+    assert undo(first)['success'] == 1 and files(src) == {'a.pdf': 'this is a.pdf'}
+
+
+def test_a_file_that_is_back_is_not_missing_while_the_folder_it_left_cannot_be_read(box, tmp_path, monkeypatch):
+    src, out = box
+    put(src, 'a.pdf')
+    apart(monkeypatch, out)
+    first = tidy(src, out)
+    kill_at_delete(monkeypatch, out / 'docs' / 'a.pdf', after=True)
+    real = os.lstat
+
+    def denied(path, **kw):
+        if str(path).startswith(str(out / 'docs') + os.sep):
+            raise PermissionError(errno.EACCES, 'no access')
+        return real(path, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'lstat', denied)
+        [row] = ask(run_id=first)['files']
+        assert (row['state'], row['now']) == ('back', str(src / 'a.pdf'))
+        result = undo(first)
+        assert (result['success'], [f['code'] for f in result['not_put_back']]) == (0, ['failed'])
+        assert 'cannot be read now' in result['errors'][0]
+    [row] = ask(run_id=first)['files']
+    assert row['state'] == 'back' and row['put_back'] and files(src) == {'a.pdf': 'this is a.pdf'}
 
 
 def test_undoing_the_newest_run_first_leaves_no_file_missing(box, tmp_path):

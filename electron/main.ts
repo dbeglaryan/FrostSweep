@@ -328,9 +328,12 @@ function stopQuestion({ kind, current, total }: Job) {
   };
 }
 
-/** Tell the job to stop, and wait until it has ended: the file on its way is finished first. */
-async function stopJob(api: ApiInfo, id: string) {
-  for (let missed = 0; missed < 5;) {
+/**
+ * Tell the job to stop, and wait until it has ended: the file on its way is finished first. When no
+ * answer comes for a while, giveUp says whether to stop waiting.
+ */
+async function stopJob(api: ApiInfo, id: string, giveUp: () => Promise<boolean>) {
+  for (let missed = 0; ;) {
     // Another address or secret means that this backend is gone, and its job with it
     if (getApiInfo()?.token !== api.token) return;
     try {
@@ -340,6 +343,7 @@ async function stopJob(api: ApiInfo, id: string) {
       missed = 0;
     } catch {
       missed += 1;
+      if (missed % 5 === 0 && await giveUp()) return;
     }
     await new Promise(resolve => setTimeout(resolve, 200));
   }
@@ -400,11 +404,13 @@ async function createWindow() {
   const ask = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(win, question)).response === 1;
   // A big file, or a drive that does not answer, can take long. No file is lost either way: its
   // original stays until the copy is checked, and the next start looks at what was left.
-  const closeNow = () => ask({
+  // One question at a time, however often the person presses close.
+  let waiting: Promise<boolean> | null = null;
+  const closeNow = async () => closing || win.isDestroyed() || (waiting ??= ask({
     type: 'warning', title: 'FrostSweep', message: 'FrostSweep is finishing the current file.',
     detail: 'It closes as soon as that file is done. If you close it now, FrostSweep checks that file when it starts again. No file is lost.',
     buttons: ['Wait', 'Close now'], defaultId: 0, cancelId: 0, noLink: true,
-  });
+  }).finally(() => { waiting = null; }));
   // The job of a backend that answered too late, once it does answer, or null when there is nothing to wait for.
   const lateJob = async (api: ApiInfo) => {
     for (let missed = 1; !closing && getApiInfo()?.token === api.token; missed += 1) {
@@ -440,6 +446,7 @@ async function createWindow() {
         late = getApiInfo()?.token === api.token && movedBy === api.token;
         return null;
       });
+      if (closing || stopping) return; // answered meanwhile, by an earlier press
       if ((job || late) && !win.isDestroyed()) {
         if (asking) return; // the question is on screen already
         asking = true;
@@ -451,7 +458,7 @@ async function createWindow() {
         }
         stopping = true;
         job ??= await lateJob(api);
-        if (job) await stopJob(api, job.id);
+        if (job) await stopJob(api, job.id, closeNow);
       }
       leave();
     })();

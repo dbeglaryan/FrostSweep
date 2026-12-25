@@ -6,7 +6,8 @@ One JSON-lines file per run. The first line describes the run. Every other line 
   plan     about to move src to dst (all plan lines reach the disk before the first move)
            set=number: files with one number are kept together. Stop never splits them
            copied=true: a complete cross-drive copy exists, src may be deleted once it has its
-           name. copy=file_id: what tells this copy from any other file
+           name. orig and copy: what tells the file it was made of, and this copy, from any
+           other file (_marks)
            made=[...]: folders about to be created for this item, outermost first
            real=[...]: where each of them really leads, links resolved
   moved    the file is at dst
@@ -397,6 +398,21 @@ def file_id(path: str) -> list[int] | None:
     return [st.st_ino, st.st_size, st.st_mtime_ns] if st.st_ino else None
 
 
+def _marks(path: str) -> list[int] | None:
+    """As file_id, but also where a drive numbers no files: then the number is 0, and only the
+    size and the time tell. None when nothing is there or it cannot be read."""
+    try:
+        st = os.lstat(path)
+    except (OSError, ValueError):
+        return None
+    return [st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+def copy_made(src: str, part: str) -> dict[str, Any]:
+    """The fields for a complete copy of src at part, on another drive."""
+    return {'copied': True, 'orig': _marks(src), 'copy': _marks(part)}
+
+
 def drive_at(path: str) -> int | None:
     """The number of the drive that path is on, or would be on if it is not there. None where the
     number proves nothing: macOS and Linux can give a drive a new one each time it is connected.
@@ -747,13 +763,14 @@ def _recover(run: Run) -> None:
         try:
             try:
                 happened = _settle(src, dst, run.part(n, dst), bool(i.get('copied')),
-                                   i.get('id', i.get('was')), i.get('copy'))
+                                   i.get('orig') or i.get('id', i.get('was')), i.get('copy'))
             except FileExistsError:
                 # The scratch copy is the only copy and its name is taken. A hidden file is as
                 # good as lost to the user, so give it a free name now. Record that first.
                 dst = _numbered(dst)
                 run.mark(n, i['s'], sync=True, **{key: dst})
-                happened = _settle(src, dst, run.part(n, dst), True)
+                happened = _settle(src, dst, run.part(n, dst), True,
+                                   i.get('orig') or i.get('id', i.get('was')), i.get('copy'))
         except OSError as e:
             logger.error(f"Could not check {dst}: {e}")
             continue
@@ -771,21 +788,26 @@ def _numbered(path: str) -> str:
     return f"{root}_{n}{ext}"
 
 
-def _settle(src: str, dst: str, part: str, copied: bool, known: list[int] | None = None,
+def _settle(src: str, dst: str, part: str, copied: bool, orig: list[int] | None = None,
             copy: list[int] | None = None) -> bool | None:
     """Did an interrupted move happen? None means the drive is not there to ask. Raises OSError
     when the system does not say what is at one of these paths.
 
-    known tells the file at src, and copy the copy that this move made of it, as file_id does."""
+    orig tells the file that was at src, and copy the copy that this move made of it (_marks)."""
     if not copied:
         discard(part)
     if is_here(src):
-        discard(part)
-        if copied and copy and known and file_id(src) == known and file_id(dst) == copy:
-            discard(dst)  # certainly our own copy, and the file itself is where it was
-        elif os.lstat(src).st_size > 0:
-            discard_claim(dst)
-        return False
+        if not copied or orig is None or _marks(src) == orig:
+            discard(part)
+            if copied and copy and orig and _marks(dst) == copy:
+                discard(dst)  # certainly our own copy, and the file itself is where it was
+            elif os.lstat(src).st_size > 0:
+                discard_claim(dst)
+            return False
+        # Another file has the name now, or this one was edited. So the copy may be all that is
+        # left of the file that was moved, and it is kept.
+        if not is_here(part):
+            return _is_copy(dst, copy)
     if copied and is_here(part):
         # Power loss: the source delete reached the disk but this rename did not.
         # Raises FileExistsError if the name is taken now.
@@ -794,6 +816,20 @@ def _settle(src: str, dst: str, part: str, copied: bool, known: list[int] | None
     if is_here(dst):
         return True
     return False if os.path.isdir(os.path.dirname(dst)) else None
+
+
+def _is_copy(path: str, copy: list[int] | None) -> bool:
+    """Whether the file at path is this copy, also when it was edited or its drive numbers files
+    anew. Good enough to say where a file is, never to delete one."""
+    found = _marks(path)
+    return bool(found and copy and (found[0] and found[0] == copy[0] or found[1:] == copy[1:]))
+
+
+def is_back(item: dict[str, Any]) -> bool:
+    """Whether the file of an Undo that was cut off is certainly back. It stays unsettled while
+    the folder it came from cannot be read."""
+    return bool(item['s'] == 'undoing' and item.get('copied') and item.get('copy')
+                and _marks(item['to']) == item['copy'])
 
 
 @contextmanager

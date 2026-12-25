@@ -243,6 +243,32 @@ def test_recovery_leaves_both_files_when_the_original_changed_since(tmp_path):
     assert (tmp_path / "src" / "f.pdf").exists() and (tmp_path / "out" / "f.pdf").exists()
 
 
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("state", ["plan", "undoing"])
+def test_recovery_keeps_the_copy_when_another_file_got_the_old_name(tmp_path, state, named):
+    """The power went after the original was deleted. Before the next start a new download got its
+    name. The copy is all that is left of the file, whether it had its name already or not."""
+    run, item = _run_with(tmp_path)
+    old, new = (item['src'], item['dst']) if state == 'plan' else (item['dst'], item['src'])
+    part = run.part(0, new)
+    for path in (old, part):
+        with open(path, 'w') as f:
+            f.write("the only copy")
+    extra = {} if state == 'plan' else {'to': new}
+    run.mark(0, state, sync=True, **extra, **journal.copy_made(old, part))
+    run.close()
+    if named:
+        os.rename(part, new)
+    os.remove(old)
+    with open(old, 'w') as f:
+        f.write("a new download of the same name")
+    for _ in range(2):  # and the start after that
+        [loaded] = journal.load_all(str(tmp_path / "runs"))
+        assert loaded.items[0]['s'] == ('moved' if state == 'plan' else 'undone')
+        assert _names(os.path.dirname(new)) == ["f.pdf"] and _names(os.path.dirname(old)) == ["f.pdf"]
+        assert open(new).read() == "the only copy" and open(old).read() == "a new download of the same name"
+
+
 @pytest.mark.parametrize("state", ["moved", "plan"])
 def test_a_record_that_names_another_file_as_its_scratch_copy_deletes_nothing(tmp_path, state):
     run, item = _run_with(tmp_path)
