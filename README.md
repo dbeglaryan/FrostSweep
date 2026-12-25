@@ -383,7 +383,7 @@ The site is read from what the browser recorded, and only the host leaves the ba
 
 Only a regular file whose content is on this computer is read, as its own lstat shows it: never a cloud-only file (reading it would download it), a link, a name Windows reads as another, or a file below a folder that became a link, or was replaced, since the plan was made. On Windows the stream that is opened must have the number of the file the lstat saw, and it is opened so that others may still rename or remove the file: a run that moves the file while the plan asks where it came from still moves it. Nothing is written: the record also carries the system's "this came from the internet" warning, and stays as it is. Nothing is kept either. A host is part of the user's browsing history, so it goes into no plan, run record, export or log, and asking again reads the file again. Any program can write such a record, so the site is a hint for the screen, never a reason to trust a file.
 
-The record goes with the file when it moves within a drive. A move to another drive copies the file: on Windows, Python 3.12 and later copy the stream too, and the installers CI builds use 3.12. A backend run on Python 3.10 or 3.11 leaves such a copy without it.
+The record goes with the file when it moves within a drive. A move to another drive copies the file: on Windows, Python 3.12 and later copy the stream too, and the installers CI builds use 3.14. A backend run on Python 3.10 or 3.11 leaves such a copy without it.
 
 ### Undo and the history
 
