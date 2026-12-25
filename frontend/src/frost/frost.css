@@ -129,10 +129,11 @@
   }
   .fr-brand { grid-area: 1 / 1; display: flex; align-items: center; gap: 10px; padding-inline: 18px var(--fr-space-3); min-width: 0; color: var(--fr-text); font-size: var(--fr-text-size-title); line-height: var(--fr-line-title); font-weight: var(--fr-weight-strong); letter-spacing: -.01em; text-decoration: none; }
   /* The place of the program's logo: 24px here, 48px with fr-mark-large (first start, about).
+     The small one is the picture made for the pixels it gets: 24, 32 or 48. Never shrink the large one.
      Put the 24px drawing inside, with its own alt text empty: the name stands beside it.
      Left empty, it shows the mark of the nearest data-app, on paper too. A program that is not in
      marks/ puts its own logo inside; until it has one, a dashed square keeps the place. */
-  [data-app="sweep"] { --fr-mark: url("marks/sweep.svg"); --fr-mark-large: url("marks/sweep-large.svg"); }
+  [data-app="sweep"] { --fr-mark: image-set(url("marks/sweep-24.png") 1x, url("marks/sweep-32.png") 1.34x, url("marks/sweep-48.png") 2x); --fr-mark-large: url("marks/sweep-large.svg"); }
   .fr-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
   .fr-mark-large { width: 48px; height: 48px; }
   .fr-mark > * { width: 100%; height: 100%; }

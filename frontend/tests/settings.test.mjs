@@ -166,8 +166,8 @@ test('the built page may load its own files and call this computer, and nothing 
     const file = new URL(url, `http://page/${styles.fileName}`);
     assert.ok(/^\.?\/?[\w.-]+$/.test(url) && files.has(file.pathname.slice(1)), url);
   }
-  for (const name of ['figtree-400', 'figtree-500', 'figtree-600', 'geist-mono-latin', 'sweep', 'sweep-large']) {
-    assert.ok(used.some(url => new RegExp(`(^|/)${name}-[\\w-]{8}\\.(woff2|svg)$`).test(url)), name);
+  for (const name of ['figtree-400', 'figtree-500', 'figtree-600', 'geist-mono-latin', 'sweep-24', 'sweep-32', 'sweep-48', 'sweep-large']) {
+    assert.ok(used.some(url => new RegExp(`(^|/)${name}-[\\w-]{8}\\.(woff2|svg|png)$`).test(url)), name);
   }
 });
 

@@ -117,8 +117,8 @@ test('the fonts and their licences are here', () => {
 
 test('every program has its mark, small and large, and frost.css names both', () => {
   for (const app of Object.keys(tokens.apps)) {
-    for (const file of [`marks/${app}.svg`, `marks/${app}-large.svg`]) {
-      assert.match(readShared(file), /^<svg /, file);
+    for (const file of [24, 32, 48].map(size => `marks/${app}-${size}.png`).concat(`marks/${app}-large.svg`)) {
+      assert.ok(existsSync(new URL(file, import.meta.url)), file);
       assert.ok(css.includes(`url("${file}")`), `frost.css does not show ${file}`);
     }
   }

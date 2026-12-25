@@ -157,7 +157,6 @@ test('the check for a removed focus ring finds each way of writing it', () => {
 
 test('the mark is the same drawing in the page, on its tab and on the starting page', () => {
   const same = (a, b) => assert.equal(readFileSync(join(FRONTEND, 'public', a), 'utf8').trim(), readFileSync(join(FROST, 'marks', b), 'utf8').trim(), a);
-  same('favicon.svg', 'sweep.svg');
   same('icon.svg', 'sweep-large.svg');
 });
 
