@@ -1221,7 +1221,7 @@ def random_layout(rng, root):
         for _ in range(rng.randint(1, 8)):
             stem = rng.choice(STEMS)
             names.update(stem + t for t in rng.sample(TYPES, rng.randint(1, 5)))
-    every = [os.path.join(f, n) for f, names in tree.items() for n in names if not n.endswith('/')]
+    every = [os.path.join(f, n) for f, names in tree.items() for n in sorted(names) if not n.endswith('/')]
     rng.shuffle(every)
     plan, may_follow = [], []
     for path in every:
@@ -1308,10 +1308,11 @@ def test_random_layouts_never_split_a_family(tmp_path, seed):
         split = [p for p in plan + may_follow if rng.random() < 0.05]
         apart = find_families(plan, may_follow=may_follow, root=root, list_dir=lister,
                               split=split)
-        keys = {os.path.normcase(os.path.normpath(p)) for p in split}
+        # As this system compares names: on macOS 'movie.mkv' is the file 'Movie.mkv'
+        keys = {families.path_key(p) for p in split}
         for leader, followers in fams.groups().items():
             group = [leader, *followers]
-            if any(os.path.normcase(os.path.normpath(p)) in keys for p in group):
+            if any(families.path_key(p) in keys for p in group):
                 assert all(apart.member(p) == families.ALONE for p in group)
             else:
                 assert apart.groups()[leader] == followers
