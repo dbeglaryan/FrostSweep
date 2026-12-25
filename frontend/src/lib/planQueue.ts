@@ -1,4 +1,4 @@
-// Which plan the Tidy page shows, and when it asks for a new one (section 4.6 of the design).
+// Which plan the Tidy page shows, and when it asks for a new one.
 //
 // Looking through a folder is making its plan (POST /api/preview). The file service keeps only the
 // newest plan it made, and Move carries out a plan only by the id of that one. So the page asks for

@@ -22,6 +22,7 @@ export function policy(development: boolean, hashes: string[] = []): string {
     'script-src': ["'self'", ...hashes],
     'style-src': ["'self'", ...(development ? ["'unsafe-inline'"] : [])],
     'img-src': ["'self'"],
+    'font-src': ["'self'"],
     'connect-src': ['http://127.0.0.1:*', ...(development ? ["'self'", 'ws://localhost:5173', 'ws://127.0.0.1:5173'] : [])],
     'base-uri': ["'none'"],
     'form-action': ["'none'"],

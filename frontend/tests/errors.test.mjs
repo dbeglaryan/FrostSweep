@@ -487,8 +487,8 @@ test('a file that did not go back says why by its code, and names the run that h
     ['gone', 'moved-again', 'way', 'together', 'open']);
   const again = list(file('moved_again', { later_run: { run_id: 'r2', started: '2026-12-18T09:15:00' } }));
   const { text } = notPutBackProblem(again, { remaining: 0, locale: 'en-US' });
-  assert.match(text, /^a\.pdf was moved again by the run of 18 Dec 2026, .*, or changed before that\. Undo that run first, then press Put back again\.$/);
-  assert.match(describeNotDone(again[0], true), /^C:\\in\\Documents\\a\.pdf was moved again by the run of 18 Dec 2026/);
+  assert.match(text, /^a\.pdf was moved again by the run of 18 December 2026, .*, or changed before that\. Undo that run first, then press Put back again\.$/);
+  assert.match(describeNotDone(again[0], true), /^C:\\in\\Documents\\a\.pdf was moved again by the run of 18 December 2026/);
   // Closing a program helps none of these, and they are not gone
   const mixed = notPutBackProblem([...again, ...list(file('family'))], { remaining: 0, locale: 'en-US' }).text;
   assert.equal(mixed, '1 stayed with a file it is kept together with and 1 was moved again by a later run.');

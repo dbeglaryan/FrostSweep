@@ -1,6 +1,7 @@
 import { useId } from 'react';
-import { X, type LucideIcon } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useModal } from '../hooks/useModal';
+import DialogClose from './DialogClose';
 
 export interface ConfirmAction {
   label: string;
@@ -17,7 +18,7 @@ interface Props {
   onCancel: () => void;
 }
 
-const LOOKS = { main: 'btn btn-main', delete: 'btn btn-del-final' };
+const LOOKS = { main: 'fr-button fr-button-main', delete: 'fr-button fr-button-risk-final' };
 
 /** A small question before something that cannot be taken back. The page behind it cannot be used. */
 export default function ConfirmDialog({ title, text, icon: Icon, cancel, actions, onCancel }: Props) {
@@ -26,23 +27,23 @@ export default function ConfirmDialog({ title, text, icon: Icon, cancel, actions
 
   return (
     <dialog
-      ref={dialog} role="alertdialog" className="dialog small-dlg"
+      ref={dialog} role="alertdialog" className="fr-dialog fr-dialog-small fr-panel fr-panel-clear"
       aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}
       // Some Chromium builds never fire "close", so Escape is caught at "cancel" as well
       onCancel={e => { e.preventDefault(); onCancel(); }} onClose={onCancel}
     >
-      <div className="dlg-head">
-        {Icon && <Icon size={16} className="dlg-icon" aria-hidden="true" />}
-        <h2 id={`${id}-title`} className="t-title grow min-w-0 wrap-anywhere">{title}</h2>
-        <button type="button" className="btn btn-icon" aria-label="Close" onClick={onCancel}>
-          <X size={16} aria-hidden="true" />
-        </button>
+      <div className="fr-dialog-head dlg-head">
+        <div className={Icon ? 'dlg-outcome' : undefined}>
+          {Icon && <Icon className="fr-icon fr-danger" aria-hidden="true" />}
+          <h2 id={`${id}-title`} className="wrap-anywhere">{title}</h2>
+        </div>
+        <DialogClose onClick={onCancel} />
       </div>
-      <p id={`${id}-text`} className="small-dlg-text">{text}</p>
-      <div className="dlg-foot">
-        <button ref={first} type="button" className="btn" onClick={onCancel}>{cancel}</button>
+      <div className="fr-dialog-body dlg-body"><p id={`${id}-text`} className="fr-quiet wrap-anywhere">{text}</p></div>
+      <div className="fr-dialog-foot">
+        <button ref={first} type="button" className="fr-button" onClick={onCancel}>{cancel}</button>
         {actions.map(a => (
-          <button key={a.label} type="button" className={a.look ? LOOKS[a.look] : 'btn'} onClick={a.onClick}>{a.label}</button>
+          <button key={a.label} type="button" className={a.look ? LOOKS[a.look] : 'fr-button'} onClick={a.onClick}>{a.label}</button>
         ))}
       </div>
     </dialog>

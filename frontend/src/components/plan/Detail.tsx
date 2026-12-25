@@ -1,7 +1,8 @@
 import { Archive, Cloud, FileSearch, Globe, HardDrive, Info, Link, type LucideIcon } from 'lucide-react';
 import type { DetailKind, RowDetail } from '../../lib/details';
 
-// What the file leaves is said in the warn colour, and in words as well.
+// What the file leaves has the warn colour on its icon. The words say it, and stay quiet: in a synced
+// folder every file can have the same ones.
 const LOOKS: Record<DetailKind, { icon: LucideIcon; warn: boolean }> = {
   sync: { icon: Cloud, warn: true },
   drive: { icon: HardDrive, warn: true },
@@ -16,8 +17,8 @@ const LOOKS: Record<DetailKind, { icon: LucideIcon; warn: boolean }> = {
 export default function Detail({ detail }: { detail: RowDetail }) {
   const { icon: Icon, warn } = LOOKS[detail.kind];
   return (
-    <span className={warn ? 'det warn' : 'det'}>
-      <Icon size={16} aria-hidden="true" />
+    <span className="detail">
+      <Icon className={warn ? 'fr-icon fr-icon-small fr-warn' : 'fr-icon fr-icon-small'} aria-hidden="true" />
       <span>{detail.text}</span>
     </span>
   );

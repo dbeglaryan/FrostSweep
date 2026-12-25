@@ -7,18 +7,18 @@ interface Props {
   label: string;     // what the button says, such as "Show which"
   list: string[];    // one line for each file
   about: string;     // what the list holds, for screen readers
-  look?: 'btn' | 'btn-link';
+  link?: boolean;    // under a sentence it is a link, else a button
 }
 
 /** A button that opens a list of files with what there is to say about each, under a sentence that only counts them. */
-export default function WhichFiles({ label, list, about, look = 'btn' }: Props) {
+export default function WhichFiles({ label, list, about, link = false }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   return (
     <div className="which">
-      <button type="button" className={look} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <button type="button" className={link ? 'btn-link' : 'fr-button fr-button-small'} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         {label}
-        <ChevronDown size={16} aria-hidden="true" className={`chevron ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown className="fr-icon fr-icon-small chevron" aria-hidden="true" />
       </button>
       <div id={id} hidden={!open}>
         {open && (

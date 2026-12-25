@@ -16,7 +16,7 @@ export const VIEWS: readonly { id: View; label: string; key: string }[] = [
   { id: 'settings', label: 'Settings', key: ',' },
 ];
 
-/** The id of "Where did it go?" in the nav pane, which Ctrl+F puts the focus in. */
+/** The id of "Where did it go?" in the top bar, which Ctrl+F puts the focus in. */
 export const NAV_FIELD = 'nav-find';
 
 export function viewLabel(view: View): string {
@@ -73,7 +73,7 @@ export function windowTitle(view: View, folder: string, busy: Busy | null): stri
 
 export interface Strip {
   kind: 'promise' | 'last-run' | 'service';
-  long: string;   // in a window 44rem wide or more
+  long: string;   // in a window wider than 47.5rem
   short: string;  // in a narrower one
   undo: boolean;  // whether it offers "Undo all…"
 }

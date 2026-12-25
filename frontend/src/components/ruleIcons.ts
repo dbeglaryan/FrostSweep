@@ -1,6 +1,6 @@
 import { Archive, FileText, Film, Folder, Image, Music, Package, type LucideIcon } from 'lucide-react';
 
-// The icons of section 3.7, by today's rule names and by those the design gives them later (E8).
+// By the names of the rules an older version made, and by those a new install starts with.
 const ICONS = new Map<string, LucideIcon>([
   ['image', Image], ['images', Image], ['documents', FileText], ['setup_files', Package], ['installers', Package],
   ['compressed_files', Archive], ['archives', Archive], ['video', Film], ['videos', Film], ['music', Music],

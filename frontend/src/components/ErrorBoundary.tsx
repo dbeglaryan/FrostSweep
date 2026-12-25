@@ -44,21 +44,25 @@ export default class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.error) {
       return (
-        <div className="min-h-screen p-6 bg-bg text-text">
-          <div role="alert" className="card mx-auto max-w-[48rem] p-6 space-y-3">
-            <OctagonAlert size={16} className="text-danger" aria-hidden="true" />
-            <h1 className="text-xl font-semibold">{WINDOW_PROBLEM.title}</h1>
-            <p className="text-text-2">{WINDOW_PROBLEM.text}</p>
+        <div className="fr-page fr-report">
+          <div role="alert" className="fr-panel fr-panel-main">
+            <div className="outcome">
+              <OctagonAlert className="fr-icon fr-danger" aria-hidden="true" />
+              <div className="fr-grow">
+                <h1 className="max-w-fit">{WINDOW_PROBLEM.title}</h1>
+                <p className="fr-quiet fr-prose mt-2">{WINDOW_PROBLEM.text}</p>
+              </div>
+            </div>
             <div className="flex flex-wrap gap-2">
               {/* The whole page loads again, so nothing of the broken one is kept. */}
-              <button onClick={() => window.location.reload()} className="btn btn-main">
-                <RefreshCw size={16} /> {WINDOW_PROBLEM.action}
+              <button onClick={() => window.location.reload()} className="fr-button fr-button-main">
+                <RefreshCw className="fr-icon fr-icon-small" aria-hidden="true" /> {WINDOW_PROBLEM.action}
               </button>
-              <button onClick={this.copyDetails} className="btn">
-                <Copy size={16} /> Copy details
+              <button onClick={this.copyDetails} className="fr-button">
+                <Copy className="fr-icon fr-icon-small" aria-hidden="true" /> Copy details
               </button>
             </div>
-            <p role="status" className="text-xs text-text-2">{this.state.copied}</p>
+            <p role="status" className="fr-small fr-quiet">{this.state.copied}</p>
           </div>
         </div>
       );

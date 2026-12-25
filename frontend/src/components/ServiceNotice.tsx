@@ -14,8 +14,9 @@ export default function ServiceNotice({ state, onRestart }: Props) {
     <Notice tone={problem.tone} title={problem.title} text={problem.text}>
       {onRestart && (
         // Not disabled while it starts: a disabled button would lose the focus
-        <button id="restart-service" type="button" className="btn btn-main" aria-busy={state === 'busy' || undefined} onClick={onRestart}>
-          <RefreshCw size={16} aria-hidden="true" /> {state === 'busy' ? 'Restarting…' : problem.action?.label}
+        <button id="restart-service" type="button" className="fr-button fr-button-main" aria-busy={state === 'busy' || undefined} onClick={onRestart}>
+          {/* While it starts, the turning ring stands in the place of the icon */}
+          {state !== 'busy' && <RefreshCw className="fr-icon fr-icon-small" aria-hidden="true" />} {state === 'busy' ? 'Restarting…' : problem.action?.label}
         </button>
       )}
     </Notice>

@@ -19,6 +19,8 @@ const parts = {};
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'error',
+    // A cache of its own: the test files run at the same time, and would replace each other's
+    cacheDir: 'node_modules/.vite/test-undo',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   });
   for (const [name, path] of Object.entries({
@@ -36,6 +38,7 @@ const dialog = over => draw('UndoDialog', {
   phase: 'ask', run: RUN, files: 40, job: null, problem: null, report: null, changed: over?.report?.changed ?? false, more: 0, platform: 'win32',
   onShow: () => {}, onCopyPath: () => {}, onPutBack() {}, onCancel() {}, onStop() {}, onDone() {}, onOpenHistory() {}, ...over,
 });
+const words = html => html.replace(/<[^>]*>/g, '');
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const buttons = html => [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => text(m[1]));
 const reply = over => ({ success: 3, failed: 0, errors: [], conflicts: [], remaining: 0, stopped: false, ...over });
@@ -47,17 +50,17 @@ test('Undo asks first, with the safe button in focus and one that is not red', (
   assert.match(html, /role="alertdialog"/);
   assert.match(html, /Put 40 files back\?/);
   assert.ok(text(html).includes(`They go back to where they were in ${IN}. If a newer file now has the same name, FrostSweep keeps both.`));
-  assert.deepEqual(buttons(html), ['', 'Cancel', 'Put back 40 files']);
+  assert.deepEqual(buttons(html), ['Close', 'Cancel', 'Put back 40 files']);
   assert.match(html, /<button data-first="true"[^>]*>Cancel</);
-  assert.match(html, /class="btn btn-main">Put back 40 files/);
-  assert.doesNotMatch(html, /btn-del/);
+  assert.match(html, /class="fr-button fr-button-main">Put back 40 files/);
+  assert.doesNotMatch(html, /fr-button-risk/);
   assert.match(text(dialog({ run: { ...RUN, count: 1 } })), /Put 1 file back\? .*It goes back to where it was in /);
 });
 
 test('while files go back, Stop is the only button, and the counts are those of the file service', () => {
   const html = dialog({ phase: 'back', job: JOB });
   assert.match(html, /<h2[^>]*>Putting back 13 of 40 files<\/h2>/);
-  assert.match(html, /Now putting back invoice\.pdf\./);
+  assert.match(words(html), /Now putting back invoice\.pdf\./);
   assert.match(html, /role="progressbar"[^>]*aria-label="Progress of putting back"[^>]*aria-valuetext="12 of 40 files done"/);
   assert.match(html, /Do not move these files by hand until it has finished\./);
   assert.deepEqual(buttons(html), ['Stop']);
@@ -65,7 +68,7 @@ test('while files go back, Stop is the only button, and the counts are those of 
   assert.doesNotMatch(html, /alertdialog/);
   const stopping = dialog({ phase: 'stopping', job: JOB });
   assert.match(stopping, /<h2[^>]*data-first="true"[^>]*>Stopping after the current file…<\/h2>/);
-  assert.match(stopping, /Finishing invoice\.pdf, then stopping\./);
+  assert.match(words(stopping), /Finishing invoice\.pdf, then stopping\./);
   assert.match(stopping, /<button[^>]*disabled=""[^>]*>.*Stopping…</);
   // The page was loaded again, and another window started it
   assert.match(dialog({ phase: 'back', run: null, files: null }), /Putting files back/);
@@ -79,9 +82,9 @@ test('when all are back, the dialog says where, and that the folder is looked th
   assert.equal(report({ success: 2 }).text, `Both files are back where they were in ${IN}.`);
   const html = dialog({ phase: 'done', report: done });
   assert.match(html, /Downloads has changed, so FrostSweep looks through it again\./);
-  assert.deepEqual(buttons(html), ['', 'Done']);
+  assert.deepEqual(buttons(html), ['Close', 'Done']);
   assert.match(html, /<button data-first="true"[^>]*>Done</);
-  assert.doesNotMatch(html, /class="notice/);
+  assert.doesNotMatch(html, /class="fr-notice/);
   // Nothing went back, so nothing is looked through
   const none = report({ success: 0, errors: ['Nothing to undo'] });
   assert.deepEqual([none.title, none.changed, none.notBack], ['There is nothing to put back', false, []]);
@@ -108,7 +111,7 @@ test('after Stop the dialog says how many are still to go back, and offers to go
     'Stopped after 12 files', `12 files are back where they were in ${IN}. 28 files are still to go back.`, false,
   ]);
   const html = dialog({ phase: 'done', report: stopped, more: 28 });
-  assert.deepEqual(buttons(html), ['', 'Put back 28 files', 'Done']);
+  assert.deepEqual(buttons(html), ['Close', 'Put back 28 files', 'Done']);
   assert.match(html, /<button data-first="true"[^>]*>Done</);
   const none = report({ success: 0, stopped: true, remaining: 1 });
   assert.deepEqual([none.title, none.text], ['Stopped before any file went back', '1 file is still to go back.']);
@@ -122,7 +125,7 @@ test('files that could not go back are named with why, and can be tried again on
   assert.ok(buttons(html).includes('Put back 1 file'));
   const gone = dialog({ phase: 'done', report: report({ failed: 1, errors: ['c.pdf no longer exists'] }) });
   assert.match(text(gone), /c\.pdf is no longer where FrostSweep moved it, so it cannot be put back\./);
-  assert.deepEqual(buttons(gone), ['', 'Done']);
+  assert.deepEqual(buttons(gone), ['Close', 'Done']);
   const two = report({ failed: 2, errors: ['c.pdf: in use by another program', 'd.pdf no longer exists'], remaining: 1 });
   assert.ok(buttons(dialog({ phase: 'done', report: two, more: 1 })).includes('Show which'));
 });
@@ -158,7 +161,7 @@ test('an Undo that did not start says why in the dialog, and names what really r
   }
   // A question about a run whose record another window cleared can no longer be answered
   const missing = refused(404, 'This run is not in the history.', 'run_missing');
-  assert.deepEqual(buttons(missing), ['', 'Cancel', 'Open History']);
+  assert.deepEqual(buttons(missing), ['Close', 'Cancel', 'Open History']);
   assert.match(missing, /This run is no longer in History\./);
 });
 

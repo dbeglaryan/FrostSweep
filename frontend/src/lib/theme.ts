@@ -30,7 +30,7 @@ export function resolveTheme(choice: ThemeChoice, systemDark: boolean): Theme {
   return choice;
 }
 
-/** The words for the first choice name the system the app runs on (section 7.4 of the design). */
+/** The words for the first choice name the system the app runs on, so nobody has to know what "system" means. */
 export function systemChoiceLabel(platform: string): string {
   if (platform === 'win32') return 'Same as Windows';
   if (platform === 'darwin') return 'Same as macOS';

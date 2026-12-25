@@ -18,7 +18,7 @@ export interface PlanFilters extends FilterParams {
 }
 
 /**
- * The typed filters joined with "File types to sort" (section 5.4 of the design). A rule that is
+ * The typed filters joined with "File types to sort". A rule that is
  * not ticked keeps its files where they are. The file service is told the rule's name, not its file
  * types: it knows which rule each file goes with, also when the content decided it, and a Live Photo
  * goes with its photo. `problem` says why no plan can be made.
@@ -61,24 +61,24 @@ export function filterCount(f: FilterParams): number {
 
 /**
  * The choices behind the Options line, as the page keeps them. What happens to a file whose name
- * is taken is not one of them (section 5.15): makePlan always asks for the same.
+ * is taken is not one of them, because nothing is ever replaced: makePlan always asks for the same.
  */
 export interface TidyOptions {
   recursive: boolean;
   filters: FilterParams;     // as typed
   leftOut: string[];         // the rules that are not ticked in "File types to sort"
-  moveUnknown: boolean;      // the person chose to move files that fit no rule to Other (E9)
+  moveUnknown: boolean;      // the person chose to move files that fit no rule to Other
 }
 
-// Files that fit no rule stay where they are unless the person says otherwise (E9, the owner's
-// decision), also in a run on one folder. Subfolders are in by default (section 5.4).
+// Files that fit no rule stay where they are unless the person says otherwise, also in a run on one
+// folder: nothing goes to a place nobody chose for it. Subfolders are in by default.
 export const DEFAULT_OPTIONS: TidyOptions = { recursive: true, filters: {}, leftOut: [], moveUnknown: false };
 
-/** The rule that files that fit no rule go with, when the person chooses to move them (E9). */
+/** The rule that files that fit no rule go with, when the person chooses to move them. */
 export const OTHER_RULE = 'other_files';
 
 /**
- * Whether files that fit no rule move, as the plan is asked for (E9). Only when the person chose
+ * Whether files that fit no rule move, as the plan is asked for. Only when the person chose
  * it, never because of another option such as a run on one folder. They go with the Other Files
  * rule, so they stay when that rule is not ticked.
  */
@@ -116,7 +116,7 @@ const typeList = (types: string[], joiner: 'and' | 'or') =>
   joiner === 'and' ? joinAnd(types) : types.length > 1 ? `${types.slice(0, -1).join(', ')} or ${types.at(-1)}` : types[0];
 
 /**
- * The filters as one sentence for the plan, such as "Changed after 1 Dec 2026 and at least 1 MB."
+ * The filters as one sentence for the plan, such as "Changed after 1 December 2026 and at least 1 MB."
  * Empty when none are set. The limits are inclusive, as the engine applies them.
  */
 export function describeFilters(f: FilterParams, locale?: string): string {

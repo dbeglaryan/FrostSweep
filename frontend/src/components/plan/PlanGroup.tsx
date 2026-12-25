@@ -3,11 +3,11 @@ import { flushSync } from 'react-dom';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import type { PlanItem } from '../../types';
 import { childRows } from '../../lib/details';
-import { countFiles } from '../../lib/format';
+import { countFiles, formatSize } from '../../lib/format';
 import type { Origins } from '../../lib/origins';
 import { showingLine, showMoreLabel } from '../../lib/plan';
-import { rowCount } from '../../lib/summary';
-import Line from '../tidy/Line';
+import type { PathWords } from '../../lib/summary';
+import PathText from '../PathText';
 import PlanRow from './PlanRow';
 
 interface HeadProps {
@@ -16,33 +16,29 @@ interface HeadProps {
   onToggle: () => void;
   icon: LucideIcon;
   title: string;
-  where: string;  // "to Downloads\Images", or "nothing here moves"
-  count: string;  // "88 files · 318 MB", or "53 items"
+  where: PathWords;  // "to Downloads\\Images", or "nothing here moves"
+  count: string;  // "88 files", or "53 items"
+  size?: string;  // "318 MB"
   buttonRef?: Ref<HTMLButtonElement>;
 }
 
 /**
- * The header of a group (section 5.8): one button that opens and closes it, with the group's name,
- * where its files go and how many there are, then the 2 px line. The line is empty in review: it
- * fills as the files of the group move (section 5.9).
+ * The header of a group: one button that opens and closes it, with the group's name, where its files
+ * go, how many there are and their size. In a narrow window these stand under the name. The spaces
+ * keep the words apart in the button's name: a gap only parts them on screen.
  */
-export function GroupHead({ bodyId, open, onToggle, icon: Icon, title, where, count, buttonRef }: HeadProps) {
+export function GroupHead({ bodyId, open, onToggle, icon: Icon, title, where, count, size = '', buttonRef }: HeadProps) {
   return (
-    <>
-      <h3 className="grp-h">
-        <button ref={buttonRef} type="button" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-          <ChevronDown size={16} className="chev" aria-hidden="true" />
-          <Icon size={16} className="gi" aria-hidden="true" />
-          {/* Where the files go shows beside the name, or under it in a narrow window. The other
-              copy is hidden, so it is read once. The space keeps the two apart in the button's
-              name: a margin only parts them on screen. */}
-          <span className="name">{title}{' '}<small>{where}</small></span>
-          <span className="num">{count}</span>
-          <span className="dest">{where}</span>
-        </button>
-      </h3>
-      <Line value={0} />
-    </>
+    <h3>
+      <button ref={buttonRef} type="button" className="group-head" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+        <Icon className="fr-icon" aria-hidden="true" />
+        <span className="group-name">{title}</span>{' '}
+        <span className="group-where"><PathText {...where} /></span>{' '}
+        <span className="group-count">{count}</span>{' '}
+        <span className="group-size">{size}</span>
+        <ChevronDown className="fr-icon chevron" aria-hidden="true" />
+      </button>
+    </h3>
   );
 }
 
@@ -63,7 +59,7 @@ interface Props {
 }
 
 /**
- * A group of files that go into one folder (section 5.8): a table of File, Details and Size that
+ * A group of files that go into one folder: a table of File, Details and Size that
  * shows its first rows, and "Show more" for the next ones. A closed group puts no rows on the page,
  * so a plan of thousands of files opens at once.
  */
@@ -80,21 +76,21 @@ function PlanGroup({ id, groupKey, folder, icon, title, destination, items, size
     body.current?.rows[visible]?.focus();
   };
   return (
-    <section className="grp">
+    <section className="fr-panel fr-group" data-state={open ? 'open' : 'closed'}>
       <GroupHead
         bodyId={id} open={open} onToggle={() => onToggle(groupKey)} icon={icon} title={title}
-        where={`to ${destination}`} count={rowCount({ files: items.length, size })}
+        where={{ before: 'to ', path: destination }} count={countFiles(items.length)} size={formatSize(size)}
       />
-      <div id={id} hidden={!open}>
+      <div id={id} hidden={!open} className="group-body">
         {open && (
           <>
-            <table className="rows">
+            <table className="fr-table rows">
               <caption className="sr-only">{`${title}: ${countFiles(items.length)} to ${destination}`}</caption>
               <thead>
                 <tr>
                   <th scope="col">File</th>
                   <th scope="col">Details</th>
-                  <th scope="col" className="r">Size</th>
+                  <th scope="col" className="fr-num">Size</th>
                 </tr>
               </thead>
               <tbody ref={body}>

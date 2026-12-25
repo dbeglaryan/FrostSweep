@@ -11,17 +11,17 @@ export default function UnmatchedChoice({ move, to, onChange }: Props) {
   const id = useId();
   return (
     <fieldset className="min-w-0">
-      <legend className="field-label">Files that fit no rule</legend>
-      <label className="check">
-        <input type="radio" name={`${id}-unmatched`} checked={!move} onChange={() => onChange(false)} />
-        <span>
+      <legend className="fr-label">Files that fit no rule</legend>
+      <label className="fr-option">
+        <input type="radio" className="fr-check" name={`${id}-unmatched`} checked={!move} onChange={() => onChange(false)} />
+        <span className="option-words">
           Leave them where they are
-          <span className="meta block">Recommended. You can add a rule for them later.</span>
+          <span className="fr-small fr-quiet block">Recommended. You can add a rule for them later.</span>
         </span>
       </label>
-      <label className="check">
-        <input type="radio" name={`${id}-unmatched`} checked={move} onChange={() => onChange(true)} />
-        <span className="min-w-0 wrap-anywhere">Move them to {to}</span>
+      <label className="fr-option">
+        <input type="radio" className="fr-check" name={`${id}-unmatched`} checked={move} onChange={() => onChange(true)} />
+        <span className="option-words wrap-anywhere">Move them to {to}</span>
       </label>
     </fieldset>
   );

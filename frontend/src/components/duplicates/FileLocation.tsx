@@ -29,8 +29,8 @@ export default function FileLocation({ folder, path, platform, onShow, onCopyPat
   };
   return (
     <>
-      <span className="where-file">{shown}</span>
-      <button type="button" className="btn-link" aria-label={`${label}: ${shown}`} onClick={act}>{label}</button>
+      <span className="where-file fr-path">{shown}</span>
+      <button type="button" className="fr-button fr-button-quiet fr-button-small" aria-label={`${label}: ${shown}`} onClick={act}>{label}</button>
       {note && <p className="note">{note}</p>}
     </>
   );

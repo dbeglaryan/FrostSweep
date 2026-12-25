@@ -12,7 +12,7 @@ import {
 } from '../src/lib/shell.ts';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (...parts) => readFileSync(join(FRONTEND, ...parts), 'utf8');
+const read = (...parts) => readFileSync(join(FRONTEND, ...parts), 'utf8').replace(/\r\n/g, '\n');
 
 // A key press as the browser reports it. Without a code, the code is the one of the key on a US layout.
 const press = (key, mods = {}, code = undefined) => ({
@@ -403,61 +403,102 @@ test('the computer is named the way its system names it', () => {
   assert.deepEqual(['win32', 'darwin', 'linux'].map(thisComputer), ['this PC', 'this Mac', 'this computer']);
 });
 
-// The layout is CSS, so its rules are checked where they are written.
+// The layout is CSS, so its rules are checked where they are written. The frame is Frost's, and
+// src/frost/test.mjs checks that file. Here is what the app adds, and that it uses the frame.
 const CSS = read('src', 'App.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const FROST = read('src', 'frost', 'frost.css').replace(/\/\*[\s\S]*?\*\//g, '');
 function rule(css, selector) {
   const at = css.search(new RegExp(`(^|[}\\s,])${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{`));
   assert.ok(at >= 0, `a rule for ${selector}`);
   const start = css.indexOf('{', at);
   return css.slice(start + 1, css.indexOf('}', start));
 }
-function block(query) {
-  const at = CSS.indexOf(query);
-  assert.ok(at >= 0, query);
-  // The block ends where its braces balance
-  let depth = 0;
-  for (let i = CSS.indexOf('{', at); i < CSS.length; i++) {
-    if (CSS[i] === '{') depth++;
-    else if (CSS[i] === '}' && --depth === 0) return CSS.slice(CSS.indexOf('{', at) + 1, i);
+/** What is in every block of this query, one after the other. */
+function blocks(css, query) {
+  const found = [];
+  for (let at = css.indexOf(`${query} {`); at >= 0; at = css.indexOf(`${query} {`, at + 1)) {
+    let depth = 0;  // the block ends where its braces balance
+    for (let i = css.indexOf('{', at); i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) { found.push(css.slice(css.indexOf('{', at) + 1, i)); break; }
+    }
   }
-  throw new Error(`${query} is not closed`);
+  assert.ok(found.length > 0, query);
+  return found.join('\n');
 }
-const container = width => block(`@container app (max-width: ${width})`);
+const NARROW = '@media screen and (max-width: 47.5em)';
 
-test('the app root is the container, with the nav pane beside a page of at most 48rem', () => {
-  assert.match(rule(CSS, '.shell'), /container:\s*app \/ inline-size;/);
-  assert.match(rule(CSS, '.app'), /grid-template-columns:\s*13\.5rem minmax\(0, 1fr\);/);
-  assert.match(rule(CSS, '.page'), /max-width:\s*48rem;/);
-  assert.match(rule(CSS, '.scroll'), /overflow:\s*auto;/, 'the page scrolls on its own');
+test('the window is the Frost frame: brand, top bar, nav pane, and the work area with the page over the strip', () => {
+  const app = read('src', 'App.tsx');
+  const frame = ['className="fr-app"', '<AppNav', 'className="fr-work work"', '<main id="app-page" tabIndex={-1} className="fr-scroll"',
+    'className="fr-page"', '<PromiseStrip'].map(part => app.indexOf(part));
+  assert.ok(frame.every((at, i) => at > (frame[i - 1] ?? 0)), String(frame));
+  const nav = read('src', 'components', 'AppNav.tsx');
+  const parts = ['className="fr-brand"', 'className="fr-top"', 'className="fr-field fr-search"', 'className="fr-side"', 'className="fr-nav places"',
+    'className="fr-nav fr-side-end"'].map(part => nav.indexOf(part));
+  assert.ok(parts.every((at, i) => at > (parts[i - 1] ?? 0)), String(parts));
+  assert.match(rule(CSS, '.work'), /grid-template:\s*minmax\(0, 1fr\) auto/, 'the strip stays in view under the page');
+  assert.match(rule(FROST, '.fr-scroll'), /overflow:\s*auto;/, 'the page scrolls on its own');
   assert.match(rule(CSS, '.strip-short'), /display:\s*none;/, 'a wide window shows the long text');
-  assert.match(rule(CSS, '.nav-narrow'), /display:\s*none;/, 'Settings stays at the bottom of the pane');
 });
 
-test('below 44rem the nav pane is a top row of tabs, and the strip has its short text', () => {
-  const narrow = container('44rem');
-  assert.match(rule(narrow, '.app'), /grid-template-columns:\s*minmax\(0, 1fr\);/);
-  assert.match(rule(narrow, '.nav'), /flex-direction:\s*row;/);
-  assert.match(rule(narrow, '.nav-narrow'), /display:\s*inline-flex;/, 'Settings beside the brand');
-  assert.match(rule(narrow, '.nav-end'), /display:\s*none;/);
-  assert.match(rule(narrow, '.nav-list'), /flex-direction:\s*row;/);
-  assert.match(rule(narrow, '.nav-item[aria-current=page]::before'), /bottom:\s*0;[\s\S]*height:\s*2px;/, 'a 2 px underline');
-  assert.match(rule(narrow, '.scroll'), /padding:\s*16px;/);
+test('in a narrow window the pane is a bar at the bottom with every word, and the strip has its short text', () => {
+  const narrow = blocks(CSS, NARROW);
   assert.match(rule(narrow, '.strip-long'), /display:\s*none;/);
   assert.match(rule(narrow, '.strip-short'), /display:\s*inline;/);
-  assert.match(rule(narrow, '.list .acts'), /grid-column:\s*2;/, 'list actions move under the text');
+  const frame = blocks(FROST, NARROW);
+  assert.match(rule(frame, '.fr-side'), /grid-area:\s*3 \/ 1 \/ auto \/ -1;/);
+  assert.match(rule(frame, '.fr-search-close'), /display:\s*inline-flex;/, 'the field becomes a button');
+  // Frost hides what is marked as extra behind More. There is no More here, so nothing may be.
+  const nav = read('src', 'components', 'AppNav.tsx');
+  assert.doesNotMatch(nav, /fr-nav-extra|fr-nav-more|fr-hide-narrow/);
+  assert.match(rule(narrow, '.items > li > :is(.acts, .state)'), /grid-column:\s*2;/, 'list actions move under the text');
 });
 
-test('below 30rem the tabs lose their icons and may wrap', () => {
-  const tiny = container('30rem');
-  assert.match(rule(tiny, '.nav-item > svg'), /display:\s*none;/);
-  assert.match(rule(tiny, '.nav-list'), /flex-wrap:\s*wrap;/);
+test('in a low window, as at 400% zoom, the top bar and the strip scroll away with the page', () => {
+  const low = blocks(FROST, '@media screen and (max-height: 28.75em)');
+  assert.match(rule(low, '.fr-app'), /height:\s*auto;\s*min-height:\s*100dvh;/);
+  assert.match(rule(low, '.fr-work'), /overflow:\s*visible;/);
+  assert.match(rule(low, '.fr-scroll'), /overflow:\s*visible;/, 'the window scrolls, not the page alone');
+  // The app's own rules for the work area come later, so they must not bring the inner scrolling back
+  for (const own of ['.work', '.work > .fr-scroll']) assert.doesNotMatch(rule(CSS, own), /overflow|(?<!min-)height:(?!\s*auto)/, own);
 });
 
-test('in a window under 20rem high, as at 400% zoom, the top bar and the strip scroll away with the page', () => {
-  const short = block('@media (max-height: 20rem)');
-  assert.match(rule(short, '.app'), /height:\s*auto;\s*min-height:\s*100vh;/);
-  assert.match(short, /\.shell, \.app \{/, 'the shell grows with the page too');
-  assert.match(rule(short, '.scroll'), /overflow:\s*visible;/, 'the window scrolls, not the page alone');
+test('a low window keeps the frame of a dialog, and only a very low one scrolls all of it, with Stop in sight', () => {
+  // The usual window at 200% zoom is 360 px high: the title, Stop and the buttons stay
+  const low = blocks(CSS, '@media screen and (min-height: 20.01em) and (max-height: 28.75em)');
+  assert.match(rule(low, 'dialog.fr-dialog'), /overflow:\s*hidden;/);
+  assert.match(rule(low, '.fr-dialog-body'), /min-height:\s*0;\s*overflow:\s*auto;/);
+  const lowest = blocks(CSS, '@media screen and (max-height: 20em)');
+  assert.match(rule(lowest, '.dlg-tools'), /position:\s*static;/);
+  assert.match(rule(lowest, '.dlg-live'), /position:\s*sticky;\s*top:\s*0;/);
+  assert.match(rule(lowest, '.now-line'), /max-height:/, 'a very long name does not fill the window');
+  assert.doesNotMatch(blocks(CSS, '@media screen and (max-height: 28.75em)'), /dlg-tools|dlg-body/);
+});
+
+test('the save bar leaves room for what has the focus over it, also with two lines', () => {
+  const room = css => Number(/scroll-padding-bottom:\s*([\d.]+)rem/.exec(rule(css, '.fr-scroll:has(.savebar)'))[1]) * 16;
+  // Measured: it covers 66 px, and 100 px where its buttons wrap. The ring is 4 px.
+  assert.ok(room(CSS) >= 70);
+  const wrapped = blocks(CSS, '@media screen and (max-width: 30em)');
+  assert.ok(room(wrapped) >= 104);
+  assert.ok(CSS.indexOf('.fr-scroll:has(.savebar)') < CSS.indexOf('@media screen and (max-width: 30em)'), 'the later rule wins');
+});
+
+test('every search field can be emptied with the mouse', () => {
+  const hides = [...`${CSS}${FROST}`.matchAll(/([^{};]+)\{\s*display:\s*none;\s*\}/g)].map(m => m[1].trim()).filter(s => s.includes('search-cancel'));
+  assert.deepEqual(hides, ['.fr-field-large > input::-webkit-search-cancel-button']);
+  // The one without the cross of the browser has a button that clears it
+  const users = readdirSync(join(FRONTEND, 'src'), { recursive: true }).filter(f => f.endsWith('.tsx') && read('src', f).includes('fr-field-large'));
+  assert.deepEqual(users.map(f => f.replaceAll('\\', '/')), ['views/HistoryView.tsx']);
+  assert.match(read('src', 'views', 'HistoryView.tsx'), /onClick=\{\(\) => \{ p\.onQuery\(''\);[\s\S]{0,200}Clear/);
+});
+
+test('small parts of the look that are easy to lose', () => {
+  assert.match(rule(CSS, 'input[type=date].fr-field'), /display:\s*block;/, 'the calendar icon stands at the end of the field');
+  assert.match(rule(CSS, '.fr-head h1 + p'), /margin-top:\s*var\(--fr-space-1\);/, 'the ring of the title does not cross the words under it');
+  assert.match(rule(blocks(CSS, NARROW), '.rows tr:has(+ .child)'), /border-bottom-color:\s*transparent;/, 'no line cuts through files that are kept together');
+  assert.match(rule(CSS, '.savebar::after'), /var\(--fr-clear\)/, 'no cut-off words show under the save bar');
 });
 
 test('every view starts with a heading that can take the focus', () => {

@@ -14,16 +14,18 @@ interface Props {
 }
 
 /**
- * The notice of section 3.9 of the design, as plain text. Each view has its own copy, so it has no
+ * A notice on the page, as plain text. Each view has its own copy, so it has no
  * live role: the page reads an error out once, from the alert region that stays in place (App).
  */
 export default function Notice({ tone, title, text, icon, children }: Props) {
   const Icon = icon ?? ICONS[tone];
   return (
-    <div className={`notice notice-${tone}`}>
-      <Icon size={16} className="notice-icon" aria-hidden="true" />
-      <b>{title}</b>
-      {text && <p>{text}</p>}
+    <div className={tone === 'info' ? 'fr-notice' : `fr-notice fr-notice-${tone}`}>
+      <Icon className="fr-icon" aria-hidden="true" />
+      <div className="fr-grow wrap-anywhere">
+        <b className="block font-strong">{title}</b>
+        {text && <p>{text}</p>}
+      </div>
       {children && <div className="notice-acts">{children}</div>}
     </div>
   );

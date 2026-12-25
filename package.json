@@ -47,6 +47,17 @@
       {
         "from": "backend/dist/frostsweep-backend/",
         "to": "backend/"
+      },
+      {
+        "from": "frontend/src/frost/fonts",
+        "to": "licenses",
+        "filter": [
+          "OFL-*.txt"
+        ]
+      },
+      {
+        "from": "frontend/node_modules/lucide-react/LICENSE",
+        "to": "licenses/LICENSE-Lucide.txt"
       }
     ],
     "win": {

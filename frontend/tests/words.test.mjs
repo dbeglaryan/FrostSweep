@@ -1,5 +1,5 @@
 // Run with: npm test
-// The words the page never uses (section 7.1 of the design). Every piece of text in src that can
+// The words the page never uses, because a person new to computers may not know them. Every piece of text in src that can
 // reach the screen is found with the TypeScript parser: JSX text, labels, titles, and the strings
 // and templates the code builds. A word in a comment, a regular expression, an import, a class name
 // or a fixed code, such as a tab's id, is not text on the screen, so it does not count.

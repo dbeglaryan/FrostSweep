@@ -438,14 +438,14 @@ export default function App() {
     if (document.activeElement?.id !== HISTORY_FIELD) focusPageHeading();
   }, [view]);
 
-  // History, with the focus in "Where did it go?", and what was typed in the nav pane.
+  // History, with the focus in "Where did it go?", and what was typed in the top bar.
   const openFind = (query = '') => {
     if (query.trim()) setHistoryQuery(query);
     // Its heading has the focus until the field is there, and keeps it when there are no runs yet
     if (view !== 'history') chooseView('history');
     setFindFocus(n => n + 1);
   };
-  // Ctrl+F: the field of the nav pane, or that of History when it is open or the window has no pane.
+  // Ctrl+F: the field of the top bar, or that of History when it is open or the window is narrow.
   const findFile = () => {
     const field = document.getElementById(NAV_FIELD);
     if (view === 'history' || !field?.checkVisibility()) { openFind(); return; }
@@ -1376,7 +1376,7 @@ export default function App() {
       {shownProblem && (
         <Notice tone={shownProblem.tone} title={shownProblem.title} text={shownProblem.text}>
           {noticeAction && shownProblem.action && (
-            <button onClick={noticeAction} disabled={loading} className="btn">{shownProblem.action.label}</button>
+            <button onClick={noticeAction} disabled={loading} className="fr-button">{shownProblem.action.label}</button>
           )}
         </Notice>
       )}
@@ -1391,7 +1391,7 @@ export default function App() {
   // sign that the rules were saved. Every other view shows its results itself, so there the line only
   // says that the page waits.
   const statusLine = status.visible && (view === 'rules' || !configReady)
-    ? <p className="text-xs wrap-anywhere text-text-2">{status.visible}</p> : null;
+    ? <p className="fr-small fr-quiet wrap-anywhere">{status.visible}</p> : null;
 
   const rules = savedCategories ?? NO_RULES;
   const choices = welcomeChoices(known, recentList);
@@ -1463,14 +1463,13 @@ export default function App() {
 
   return (
     <>
-      {/* A container: a narrow window and a zoomed one get the same layout */}
-      <div className="shell">
-        <div className="app">
+      <div>
+        <div className="fr-app">
           <AppNav view={view} onChoose={chooseView} onFind={openFind} mac={mac} />
-          <div className="column">
+          <div className="fr-work work">
             {/* tabIndex: F6 moves the focus to the page itself, so the arrow keys scroll it */}
-            <main id="app-page" tabIndex={-1} className="scroll">
-              <div className="page">{page}</div>
+            <main id="app-page" tabIndex={-1} className="fr-scroll">
+              <div className="fr-page">{page}</div>
             </main>
             <PromiseStrip strip={stripFor(view, serviceDown, undoRun, lastRun?.moved ?? null)} locked={loading} onUndo={() => askUndo(undoRun)} />
           </div>
@@ -1529,7 +1528,7 @@ export default function App() {
           <ConfirmDialog
             title={`Delete the ${savedName(toDelete)} rule?`}
             text={deleteText(toDelete, drafts, rules, planner.options.moveUnknown, folder)}
-            icon={Trash2} cancel="Cancel" onCancel={() => setDeleting(null)}
+            icon={Trash2} cancel="Keep the rule" onCancel={() => setDeleting(null)}
             actions={[{ label: 'Delete rule', look: 'delete', onClick: () => deleteRule(toDelete) }]}
           />
         )}
@@ -1546,7 +1545,7 @@ export default function App() {
           <ConfirmDialog
             title={`Clear the history of ${plural(history.runs?.length ?? 0, 'run', 'runs')}?`}
             text="You will no longer be able to put those files back or find where they went. Your files stay where they are now."
-            icon={Trash2} cancel="Cancel" onCancel={() => setPanel(null)}
+            icon={Trash2} cancel="Keep the history" onCancel={() => setPanel(null)}
             actions={[{ label: 'Clear history', look: 'delete', onClick: clearHistory }]}
           />
         )}

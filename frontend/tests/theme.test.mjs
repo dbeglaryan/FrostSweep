@@ -104,7 +104,8 @@ test('index.html loads the boot script as a file in the head, before the app, wi
   for (const tag of html.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)) {
     assert.match(tag, /^<script\b[^>]*\bsrc="[^"]+"[^>]*><\/script>$/, `inline code needs 'unsafe-inline': ${tag}`);
   }
-  assert.match(html, /<html lang="en">/);
+  // Should the script not run, the styles follow the system by themselves
+  assert.match(html, /<html lang="en" data-theme="system"/);
   assert.match(head, /<meta name="color-scheme" content="light dark" \/>/);
 });
 

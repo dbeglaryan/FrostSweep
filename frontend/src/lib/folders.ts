@@ -1,5 +1,5 @@
 // The folders the Tidy page offers: Downloads and Desktop from the desktop app, and the folders
-// looked through lately (sections 5.1 and 5.5 of the design).
+// looked through lately.
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import { baseName } from './errors.ts';
@@ -49,7 +49,7 @@ export function pathLine(path: string, synced: string | null): string {
   return synced ? `${path}, synced with ${synced}` : path;
 }
 
-// How many folders "Recent folders" keeps (section 5.5), and how many Welcome adds (section 5.1).
+// How many folders "Recent folders" keeps, and how many Welcome adds, so that its list stays short.
 export const RECENT_LIMIT = 5;
 export const WELCOME_RECENT = 3;
 
@@ -93,7 +93,7 @@ export interface FolderChoice {
 }
 
 /**
- * Downloads, Desktop, then up to three recent folders not already listed (section 5.1). Without
+ * Downloads, Desktop, then up to three recent folders not already listed. Without
  * the desktop app the page does not know Downloads or Desktop, so only recent folders are offered.
  */
 export function welcomeChoices(known: KnownFolders | null, recent: string[]): FolderChoice[] {
@@ -106,7 +106,7 @@ export function welcomeChoices(known: KnownFolders | null, recent: string[]): Fo
   return choices;
 }
 
-/** "Recent folders" of the Change folder menu (section 5.5): up to five, each with its full path. */
+/** "Recent folders" of the Change folder menu: up to five, each with its full path. */
 export function recentChoices(recent: string[], known: KnownFolders | null): FolderChoice[] {
   return recent.slice(0, RECENT_LIMIT).map(path => ({ path, name: baseName(path), line: pathLine(path, syncedBy(path, known)) }));
 }

@@ -11,17 +11,17 @@ The pane on the left opens the views:
 - **Rules**, where you add, change and delete rules.
 - **Settings**, at the bottom of the pane: the appearance, the history, the keyboard shortcuts and help.
 
-In a window narrower than about 700 pixels, or when you zoom in, the pane becomes a row of tabs at
-the top, and **Settings** moves beside the name. The window can be made as small as 400 × 500. Its
+In a window narrower than about 760 pixels, or when you zoom in, the pane becomes a bar at the bottom.
+When the window is also very low, the bar stands at the top. The window can be made as small as 400 × 500. Its
 menu bar is hidden: press Alt or F10 to show it. It has **Choose folder…**, **Look through again**,
 **Open settings folder** and **Exit** under File, typing under Edit, the zoom and full screen under
 View, and the keyboard shortcuts, **About FrostSweep**, **Source code** and **Report a problem** under
 Help. What cannot be used right now is grey. On a Mac it is the menu bar of the system.
 
-**Where did it go?** at the top of the pane finds a file that moved: type part of its name and press
-Enter. In a narrow window, the magnifying glass beside the name opens the same field in History.
+**Where did it go?** at the top of the window finds a file that moved: type part of its name and press
+Enter. In a narrow window, the magnifying glass at the top right opens the same field in History.
 
-The strip at the bottom of the window says "Nothing moves until you approve a plan. Every run can be
+The strip under the page says "Nothing moves until you approve a plan. Every run can be
 undone, even after a restart." In Duplicates, Rules and Settings it names the last run instead, for
 example "Last run today at 14:02: moved 40 files out of Downloads. Every run can be undone.", with
 **Undo all…**. When the file service that moves the files is not running, the
@@ -147,7 +147,7 @@ the saved rules. **Close** only closes the fields. When something cannot be save
 reason is under the field to change. Opening another view asks first whether to keep editing, discard
 the changes or save them. A plan always uses the saved rules.
 
-**Delete rule** asks first. The rule is then gone at once and stays gone. Its files stay where they
+**Delete rule** asks first, and **Keep the rule** changes nothing. The rule is then gone at once and stays gone. Its files stay where they
 are the next time you tidy, or go to the folder of **Other Files** if you chose to move files that fit
 no rule.
 
@@ -264,7 +264,8 @@ moves nothing. When nothing would move, the window says "Nothing needs to move."
 **Move** replace all three.
 
 The same window then shows the move. Its title counts the files, for example "Moving 128 of 212 files",
-and the line under it names the file on its way and where it goes. Each folder has a row that says how
+and the line under it names the file on its way and where it goes. Under that, squares fill up as
+files are done. A line says how many files one square is: one, or more when there are over 320. Each folder has a row that says how
 many of its files are done, or "Waiting". There is no time left or percentage, because a few big files
 can take longer than hundreds of small ones.
 
@@ -572,13 +573,14 @@ installed, as that can hold your name.
 ## Numbers and dates
 Sizes count in steps of 1,024 and show one decimal below 10, such as 4.2 MB and 18 MB. Counts use
 the digit grouping of your system, such as 1,204 files. A time is "today at 14:02", "yesterday at
-09:15" or "18 Dec 2026, 09:15", in the 12 or 24-hour clock of your system's language.
+09:15" or "18 December 2026, 09:15", always with a 24-hour clock.
 
 ## Settings
 **Settings** (Ctrl+,) has:
 
 - **Appearance**: see below.
-- **History**: how many runs are kept, and **Clear history…**. It asks first. Afterwards you can no
+- **History**: how many runs are kept, and **Clear history…**. It asks first, and **Keep the history** changes
+  nothing. Afterwards you can no
   longer put the files of those runs back or find where they went. Your files stay where they are. A
   record FrostSweep could not finish checking, for example because its drive is not connected, is kept,
   and the page says so.

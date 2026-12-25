@@ -8,7 +8,7 @@ import { baseName } from './errors.ts';
 import { OTHER_RULE } from './filters.ts';
 import { formatCount, joinAnd } from './format.ts';
 import { categoryKey, categoryLabel, categoryNameProblem } from './plan.ts';
-import { destinationText } from './summary.ts';
+import { destinationText, type PathWords } from './summary.ts';
 
 /** A rule on the page, with the changes that are not saved yet. */
 export interface RuleDraft {
@@ -177,11 +177,13 @@ export function typesChange(before: string[], after: string[], locale?: string):
 }
 
 /** Where a rule's files go: from the folder on Tidy when it is inside it, else in full. */
-export function goesTo(d: RuleDraft, folder: string): string {
+export function goesTo(d: RuleDraft, folder: string): PathWords {
   const path = d.destination.trim();
-  if (!path) return 'Goes to a folder in Downloads';
-  const where = folder ? destinationText(folder, path) : path;
-  return d.saved === OTHER_RULE ? `Goes to ${where}, in a folder for each file type` : `Goes to ${where}`;
+  if (!path) return { before: 'Goes to a folder in Downloads' };
+  return {
+    before: 'Goes to ', path: folder ? destinationText(folder, path) : path,
+    after: d.saved === OTHER_RULE ? ', in a folder for each file type' : '',
+  };
 }
 
 /**

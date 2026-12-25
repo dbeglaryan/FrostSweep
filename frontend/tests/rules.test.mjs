@@ -125,12 +125,14 @@ test('a type in two rules says which rule wins, beside both, until the page puts
 
 test('the words of a row', () => {
   const [images, setup, other] = draftsOf(SAVED);
-  assert.equal(goesTo(images, 'C:\\in'), 'Goes to in\\Images');
-  assert.equal(goesTo(images, ''), 'Goes to C:\\in\\Images');
-  assert.equal(goesTo({ ...images, destination: '/home/me/Images' }, ''), 'Goes to /home/me/Images');
-  assert.equal(goesTo(setup, 'C:\\in'), 'Goes to D:\\Setup');
-  assert.equal(goesTo(other, 'C:\\in'), 'Goes to in\\Other, in a folder for each file type');
-  assert.equal(goesTo({ ...images, destination: ' ' }, 'C:\\in'), 'Goes to a folder in Downloads');
+  const line = w => `${w.before}${w.path ?? ''}${w.after ?? ''}`;
+  assert.equal(line(goesTo(images, 'C:\\in')), 'Goes to in\\Images');
+  assert.equal(line(goesTo(images, '')), 'Goes to C:\\in\\Images');
+  assert.equal(line(goesTo({ ...images, destination: '/home/me/Images' }, '')), 'Goes to /home/me/Images');
+  assert.equal(line(goesTo(setup, 'C:\\in')), 'Goes to D:\\Setup');
+  assert.equal(line(goesTo(other, 'C:\\in')), 'Goes to in\\Other, in a folder for each file type');
+  assert.equal(line(goesTo({ ...images, destination: ' ' }, 'C:\\in')), 'Goes to a folder in Downloads');
+  assert.equal(goesTo(other, 'C:\\in').path, 'in\\Other', 'the path alone, for the font of paths');
   const many = ['.a', '.b', '.c', '.d', '.e', '.f', '.g', '.h', '.i'];
   assert.equal(typesLine(many), '.a, .b, .c, .d, .e, .f, .g and 2 more');
   assert.equal(typesLine(many.slice(0, 7)), '.a, .b, .c, .d, .e, .f and .g');

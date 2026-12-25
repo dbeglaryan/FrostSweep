@@ -10,18 +10,18 @@ interface Props {
 }
 
 /**
- * The bottom strip of section 4.4 of the design, under the page in every view. Both texts are on the
+ * The strip under the page in every view: what is always true, or what is wrong. Both texts are on the
  * page and the width of the window shows one, so a zoomed window gets the short one too.
  */
 export default function PromiseStrip({ strip, locked, onUndo }: Props) {
   const Icon = ICONS[strip.kind];
   return (
     // tabIndex: F6 can move the focus here when the strip has no button
-    <footer id="app-strip" tabIndex={-1} className={`strip${strip.kind === 'service' ? ' strip-danger' : ''}`}>
-      <Icon size={16} className="strip-icon" />
+    <footer id="app-strip" tabIndex={-1} className="strip">
+      <Icon className={`fr-icon fr-icon-small${strip.kind === 'service' ? ' fr-danger' : ''}`} aria-hidden="true" />
       <span className="strip-long">{strip.long}</span>
       <span className="strip-short">{strip.short}</span>
-      {strip.undo && <button type="button" disabled={locked} onClick={onUndo} className="btn">Undo all…</button>}
+      {strip.undo && <button type="button" disabled={locked} onClick={onUndo} className="fr-button fr-button-small">Undo all…</button>}
     </footer>
   );
 }

@@ -1,6 +1,6 @@
 import * as path from 'path';
 
-// The folders the welcome page offers first (section 5.1 of the design): Downloads and Desktop, each
+// The folders the welcome page offers first: Downloads and Desktop, each
 // with the service that syncs it, if there is one. This only reads paths that the system and the
 // sync apps already name. It opens no folder and asks no network, so it is quick and safe to call.
 

@@ -5,6 +5,7 @@ import type { HistoryFile } from '../../types';
 import { showLabel } from '../../lib/copies';
 import { formatCount } from '../../lib/format';
 import { fileKey, fileLines, FOUND_PAGE, foundLine } from '../../lib/history';
+import PathText from '../PathText';
 import PathButton, { type PathActions } from '../PathButton';
 import { ruleIcon } from '../ruleIcons';
 
@@ -36,14 +37,14 @@ export default function MovedFileList({ found, waiting, locked, notes, onPutBack
     <section aria-labelledby={found ? 'found-title' : undefined} className="found">
       {/* Read out when it changes: the person goes on typing meanwhile */}
       <div role="status">
-        {found && <h2 id="found-title" className="t-section wrap-anywhere">{foundLine(found.query, total, more)}</h2>}
-        {waiting && <p className="text-text-2">The search goes on when the file service is running.</p>}
+        {found && <h2 id="found-title" className="wrap-anywhere">{foundLine(found.query, total, more)}</h2>}
+        {waiting && <p className="fr-quiet">The search goes on when the file service is running.</p>}
       </div>
       {found && files.length === 0 && (
-        <p className="text-text-2">Check the spelling, or type a shorter part of the name.</p>
+        <p className="fr-quiet">Check the spelling, or type a shorter part of the name.</p>
       )}
       {files.length > 0 && (
-        <ul ref={list} role="list" aria-labelledby="found-title" className="list card runs">
+        <ul ref={list} role="list" aria-labelledby="found-title" className="fr-list items">
           {files.map(file => {
             const Icon = ruleIcon(file.category);
             const [where, was] = fileLines(file);
@@ -51,21 +52,21 @@ export default function MovedFileList({ found, waiting, locked, notes, onPutBack
             const here = file.state !== 'missing' && file.now;
             return (
               <li key={fileKey(file)} tabIndex={-1}>
-                <Icon size={16} aria-hidden="true" className="list-icon" />
+                <Icon className="fr-icon" aria-hidden="true" />
                 <div className="min-w-0">
-                  <b className="wrap-anywhere">{file.name}</b>
-                  <div className="meta">{where}</div>
-                  <div className="meta">{was}</div>
+                  <b className="fr-medium wrap-anywhere">{file.name}</b>
+                  <div className="fr-note fr-quiet wrap-anywhere"><PathText {...where} /></div>
+                  <div className="fr-small fr-faint wrap-anywhere"><PathText {...was} /></div>
                   {note && <p className="note">{note}</p>}
                 </div>
                 <div className="acts">
-                  {here && <PathButton label={paths.onShow ? showLabel(paths.platform) : 'Copy path'} name={file.name} act={() => show(here)} />}
+                  {here && <PathButton label={paths.onShow ? showLabel(paths.platform) : 'Copy path'} name={file.name} act={() => show(here)} small />}
                   {file.state === 'moved' && (
                     <button
-                      type="button" className="btn" disabled={locked} aria-label={`Put back ${file.name}`}
+                      type="button" className="fr-button fr-button-small" disabled={locked} aria-label={`Put back ${file.name}`}
                       onClick={e => onPutBack(file, e.currentTarget.closest('li'))}
                     >
-                      <Undo2 size={16} aria-hidden="true" /> Put back
+                      <Undo2 className="fr-icon fr-icon-small" aria-hidden="true" /> Put back
                     </button>
                   )}
                 </div>

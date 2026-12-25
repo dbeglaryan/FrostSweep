@@ -28,13 +28,18 @@ export function copySets(report: DuplicateReport): CopySet[] {
   }).sort((a, b) => (b.space ?? 0) - (a.space ?? 0));
 }
 
-/** "4 files have exact copies. The extra copies use 296 MB." */
-export function copiesTitle(sets: CopySet[], wasted: number | undefined, locale?: string): string {
+/** "4 files have exact copies.", and "The extra copies use 296 MB." or '' when no size is known. */
+export function copiesSentences(sets: CopySet[], wasted: number | undefined, locale?: string): [string, string] {
   const extra = sets.reduce((n, set) => n + set.paths.length - 1, 0);
   const have = sets.length > 1 ? 'have exact copies' : extra > 1 ? 'has exact copies' : 'has an exact copy';
   const space = wasted === undefined ? ''
-    : ` ${extra === 1 ? 'The extra copy uses' : 'The extra copies use'} ${formatSize(wasted, locale)}.`;
-  return `${countFiles(sets.length, locale)} ${have}.${space}`;
+    : `${extra === 1 ? 'The extra copy uses' : 'The extra copies use'} ${formatSize(wasted, locale)}.`;
+  return [`${countFiles(sets.length, locale)} ${have}.`, space];
+}
+
+/** Both sentences in one, for a screen reader. */
+export function copiesTitle(sets: CopySet[], wasted: number | undefined, locale?: string): string {
+  return copiesSentences(sets, wasted, locale).filter(Boolean).join(' ');
 }
 
 /** "3 copies · 2 extra copies use 186 MB" */

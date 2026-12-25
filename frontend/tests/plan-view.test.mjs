@@ -15,6 +15,8 @@ let PlanDialog;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'error',
+    // A cache of its own: the test files run at the same time, and would replace each other's
+    cacheDir: 'node_modules/.vite/test-plan-view',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   });
   PlanDialog = (await vite.ssrLoadModule('/src/components/PlanDialog.tsx')).default;
@@ -52,7 +54,7 @@ test('the notices come before the facts, with the link to the rule', () => {
   assert.ok(places.every(p => p > 0), String(places));
   assert.deepEqual(places, places.toSorted((a, b) => a - b));
   const plain = draw({ items: [move('a.jpg')] });
-  assert.doesNotMatch(plain, /class="notice|Kept together/);
+  assert.doesNotMatch(plain, /class="fr-notice|class="notices|Kept together/);
 });
 
 test('a closed group has no rows on the page, and an open one its first 200', () => {
@@ -63,6 +65,10 @@ test('a closed group has no rows on the page, and an open one its first 200', ()
   const html = draw({ items });
   assert.equal(bodyRows(html).length, 200);
   assert.doesNotMatch(html, /\.pdf/);
+  // The header of a group is one button, and the words in it stay apart when they are read out
+  const heads = [...html.matchAll(/<h3><button[^>]*aria-expanded="(true|false)"[^>]*>(.*?)<\/button><\/h3>/g)]
+    .map(m => [m[1], m[2].replace(/<[^>]*>/g, '')]);
+  assert.deepEqual(heads, [['true', 'Images to C:\\out\\Images 300 files 300 bytes'], ['false', 'Documents to C:\\out\\Documents 250 files 250 bytes']]);
 });
 
 test('"Add a rule" and "Edit rules" each do what they say', async () => {

@@ -1,5 +1,5 @@
 // Run with: npm test
-// The Tidy page (sections 4.6 and 5.1 to 5.7 of the design): which plan is shown and when a new one
+// The Tidy page: which plan is shown and when a new one
 // is asked for, the folders it offers, the Options line, and the summary, which always adds up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ import {
 } from '../src/lib/planQueue.ts';
 import { keyLabel } from '../src/lib/shell.ts';
 import {
-  destinations, destinationText, folderSize, itemsLine, lookingThrough, nothingLine, rowCount, summaryState,
+  answerAndRest, destinations, destinationText, folderSize, itemsLine, lookingThrough, nothingLine, shareOfAll, summaryState,
 } from '../src/lib/summary.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -184,7 +184,7 @@ test('a plan made while the rules changed is made again, without a notice', () =
   assert.ok(!rulesChanged(new Error('The categories changed while the plan was being made')));
 });
 
-test('files that fit no rule stay where they are unless the person picks otherwise, also in one folder (E9)', async () => {
+test('files that fit no rule stay where they are unless the person picks otherwise, also in one folder', async () => {
   assert.deepEqual(DEFAULT_OPTIONS, { recursive: true, filters: {}, leftOut: [], moveUnknown: false });
   const every = ['image', 'documents', OTHER_RULE];
   // No other option makes them move: not a run on one folder, not a choice of file types.
@@ -217,7 +217,7 @@ test('files that fit no rule stay where they are unless the person picks otherwi
   assert.deepEqual(JSON.parse(calls[1].opts.body).filters, { leave_categories: ['image'] });
   assert.match(calls[0].url, /\/api\/preview$/);
   assert.equal(calls[0].opts.method, 'POST');
-  // A taken name is no option (section 5.15): an exact copy of a file already there stays where it
+  // A taken name is no option: an exact copy of a file already there stays where it
   // is, and a different file moves and gets a number. "Rename" would move the copy too.
   assert.deepEqual(JSON.parse(calls[0].opts.body), {
     folder: 'C:\\in', recursive: false, filters: {}, dup_strategy: 'Skip duplicates', move_unknown: false,
@@ -307,7 +307,7 @@ test('looking through a folder is making its plan: the page never asks the old w
   };
   walk(SRC);
   for (const file of files) assert.doesNotMatch(readFileSync(file, 'utf8'), /\/api\/scan\b/, file);
-  // The options rebuild the plan 300 ms after the last change (section 4.6).
+  // The options rebuild the plan 300 ms after the last change.
   assert.match(readFileSync(join(SRC, 'hooks', 'usePlan.ts'), 'utf8'), /export const UPDATE_DELAY_MS = 300;/);
   for (const old of ['SourcePicker', 'FilterPanel', 'FileTypeGrid', 'StatsPanel', 'ActionBar', 'ProgressBar', 'CategoryManager']) {
     assert.equal(existsSync(join(SRC, 'components', `${old}.tsx`)), false, old);
@@ -410,7 +410,7 @@ test('a row that stays is counted by its code, and by its sentence only when it 
   assert.equal(stayReasonOf('Something new'), 'other');
 });
 
-test('where files will go: a row per folder, most files first, the largest with a full line', () => {
+test('where files will go: a row per folder, most files first', () => {
   const rows = destinations([
     item('image', 'C:\\in\\Image\\a.jpg', 10), item('image', 'C:\\in\\Image\\b.jpg', 10),
     item('documents', 'C:\\in\\PDF\\c.pdf', 50), item('image', 'C:\\in\\PDF\\d.jpg', 1),
@@ -418,9 +418,9 @@ test('where files will go: a row per folder, most files first, the largest with 
   ]);
   assert.deepEqual(rows, [
     // Three files each: the larger row first.
-    { folder: 'C:\\in\\PDF', categories: ['documents', 'image'], files: 3, size: 101, share: 1 },
-    { folder: 'C:\\in\\Image', categories: ['image'], files: 3, size: 30, share: 1 },
-    { folder: 'D:\\Music', categories: ['music'], files: 1, size: 5, share: 1 / 3 },
+    { folder: 'C:\\in\\PDF', categories: ['documents', 'image'], files: 3, size: 101 },
+    { folder: 'C:\\in\\Image', categories: ['image'], files: 3, size: 30 },
+    { folder: 'D:\\Music', categories: ['music'], files: 1, size: 5 },
   ]);
   assert.deepEqual(destinations([]), []);
   // A row whose files leave a synced folder or this drive says so, and how many when not all do
@@ -435,8 +435,18 @@ test('where files will go: a row per folder, most files first, the largest with 
   assert.equal(destinationText('/home/me/Downloads', '/home/me/Downloads/Image'), 'Downloads/Image');
   assert.equal(destinationText('C:\\Users\\me\\Downloads', 'D:\\Sorted\\Image'), 'D:\\Sorted\\Image');
   assert.equal(destinationText('C:\\in', 'C:\\in2\\Image'), 'C:\\in2\\Image');
-  assert.equal(rowCount({ files: 88, size: 318 * 1024 ** 2 }, 'en-US'), '88 files · 318 MB');
-  assert.equal(rowCount({ files: 1, size: 1536 }, 'en-US'), '1 file · 1.5 KB');
+});
+
+test('the strip shows each folder and what stays as shares of the whole, in words too', () => {
+  const rows = [{ categories: ['images'], files: 1200 }, { categories: ['documents', 'music'], files: 58 }];
+  assert.deepEqual(shareOfAll(rows, 53, 'en-US'), { pieces: [1200, 58], stay: 53, label: 'Images 1,200, Documents and Music 58, staying 53' });
+  assert.equal(shareOfAll(rows, 0, 'en-US').label, 'Images 1,200, Documents and Music 58');
+  // The title in two parts still says the same
+  for (const title of ['212 files can go into 6 folders. 53 will stay where they are.', 'Nothing needs to move.', 'Updating the plan…']) {
+    assert.equal(answerAndRest(title).filter(Boolean).join(' '), title);
+  }
+  assert.deepEqual(answerAndRest('212 files can go into 6 folders. 53 will stay where they are.'),
+    ['212 files can go into 6 folders.', '53 will stay where they are.']);
 });
 
 test('the summary always adds up: each item moves or stays, and is counted once', () => {

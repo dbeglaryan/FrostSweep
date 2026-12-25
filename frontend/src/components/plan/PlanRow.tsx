@@ -31,12 +31,12 @@ function PlanRow({ folder, item, child, origins }: Props) {
 
   return (
     <tr ref={row} tabIndex={-1} className={child ? 'child' : undefined}>
-      <td>
+      <td className="wrap-anywhere">
         {child ? nameOf(source) : relativeTo(folder, source)}
         {child && <span className="sr-only">, kept together with the file above</span>}
       </td>
       <td>{!child && rowDetails(item, site).map(d => <Detail key={d.kind} detail={d} />)}</td>
-      <td className="r">{formatSize(item.size)}</td>
+      <td className="fr-num">{formatSize(item.size)}</td>
     </tr>
   );
 }

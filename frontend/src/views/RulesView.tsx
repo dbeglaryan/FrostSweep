@@ -51,48 +51,57 @@ export default function RulesView(p: Props) {
   ];
   return (
     <>
-      <div className="page-head">
-        <h1 tabIndex={-1} className="t-title">Rules</h1>
-        <p className="text-text-2">Rules say which folder each type of file goes to. Changes apply the next time you tidy.</p>
+      <div className="fr-head">
+        <div>
+          <h1 tabIndex={-1} className="max-w-fit">Rules</h1>
+          <p>Rules say which folder each type of file goes to. Changes apply the next time you tidy.</p>
+        </div>
       </div>
       {p.notice}
       {p.status}
       {/* The fieldset only locks every control at once, as while the rules are saved */}
-      <fieldset disabled={p.locked || !p.ready} className="page-fields">
-        {p.ready && (
-          <ul className="card list rules" aria-label="Rules">
-            {p.rules.map(rule => (
-              <RuleRow
-                key={rule.id} icon={ruleIcon(rule.saved ?? undefined)} rule={rule} editing={rule.id === p.editing} changed={isChanged(rule, p.saved)}
-                problems={p.problems.get(rule.id) ?? {}} tries={p.tries} warnings={warningLines(rule, p.warnings, p.rules)}
-                folder={p.folder} computer={computer}
-                onEdit={() => p.onEdit(rule.id)} onClose={p.onClose} onChange={patch => p.onChange(rule.id, patch)}
-                onAddTypes={() => p.onAddTypes(rule.id)} onChooseFolder={() => p.onChooseFolder(rule.id)}
-                onDelete={() => p.onDelete(rule.id)}
-              />
-            ))}
-          </ul>
-        )}
-        <div>
-          <button id={ADD_RULE_ID} type="button" className="btn" onClick={p.onAdd}><Plus size={16} aria-hidden="true" /> Add a rule</button>
+      <fieldset disabled={p.locked || !p.ready} className="fr-stack">
+        <div className="fr-panel">
+          {p.ready && (
+            <ul className="fr-list fr-panel-body items rules" aria-label="Rules">
+              {p.rules.map(rule => (
+                <RuleRow
+                  key={rule.id} icon={ruleIcon(rule.saved ?? undefined)} rule={rule} editing={rule.id === p.editing} changed={isChanged(rule, p.saved)}
+                  problems={p.problems.get(rule.id) ?? {}} tries={p.tries} warnings={warningLines(rule, p.warnings, p.rules)}
+                  folder={p.folder} computer={computer}
+                  onEdit={() => p.onEdit(rule.id)} onClose={p.onClose} onChange={patch => p.onChange(rule.id, patch)}
+                  onAddTypes={() => p.onAddTypes(rule.id)} onChooseFolder={() => p.onChooseFolder(rule.id)}
+                  onDelete={() => p.onDelete(rule.id)}
+                />
+              ))}
+            </ul>
+          )}
+          <div className="fr-panel-foot add-rule">
+            <button id={ADD_RULE_ID} type="button" className="fr-button" onClick={p.onAdd}><Plus className="fr-icon fr-icon-small" aria-hidden="true" /> Add a rule</button>
+          </div>
         </div>
-        <div className="card settings-card">
-          <UnmatchedChoice move={p.moveUnknown} to={unmatchedFolder(p.saved, p.folder)} onChange={p.onMoveUnknown} />
+        <div className="fr-panel parts">
+          {/* In a box of its own: a fieldset puts its title over its own padding */}
+          <div><UnmatchedChoice move={p.moveUnknown} to={unmatchedFolder(p.saved, p.folder)} onChange={p.onMoveUnknown} /></div>
           <div>
-            <h2 className="t-section">If a file with the same name is already there</h2>
-            <p className="mt-1 text-text-2">
+            <h2>If a file with the same name is already there</h2>
+            <p className="fr-quiet fr-prose mt-1">
               An exact copy stays where it is. A different file moves and gets a number, for example report_1.pdf.
             </p>
           </div>
         </div>
-        <section className="card settings-card always" aria-labelledby="always-left-alone">
-          <h2 id="always-left-alone" className="t-section">Always left alone</h2>
-          <p className="text-text-2">
-            These keep your projects, apps and downloads working, so FrostSweep never moves them.
-          </p>
-          <ul className="reasons">
+        <section className="fr-panel" aria-labelledby="always-left-alone">
+          <div className="fr-panel-head py-3">
+            <div className="fr-grow">
+              <h2 id="always-left-alone">Always left alone</h2>
+              <p className="fr-quiet">
+                These keep your projects, apps and downloads working, so FrostSweep never moves them.
+              </p>
+            </div>
+          </div>
+          <ul className="fr-list fr-panel-body always">
             {always.map(({ icon: Icon, what, why }) => (
-              <li key={what}><Icon size={16} aria-hidden="true" /><b>{what}</b> <span>{why}</span></li>
+              <li key={what} className="fr-row"><Icon className="fr-icon" aria-hidden="true" /><b>{what}</b> <span className="fr-quiet">{why}</span></li>
             ))}
           </ul>
         </section>

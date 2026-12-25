@@ -9,13 +9,14 @@ import type { FolderChoice } from '../lib/folders';
 import { planCounts, planTitle } from '../lib/plan';
 import type { LastRun } from '../lib/run';
 import { keyLabel, keyShortcut } from '../lib/shell';
-import { destinations, folderSize, itemsLine, nothingLine, summaryState } from '../lib/summary';
+import { answerAndRest, destinations, folderSize, itemsLine, nothingLine, shareOfAll, summaryState } from '../lib/summary';
 import Notice from '../components/Notice';
 import ChangeFolderMenu from '../components/tidy/ChangeFolderMenu';
 import PlanNotices from '../components/plan/PlanNotices';
 import FolderCard from '../components/tidy/FolderCard';
 import LastRunCard from '../components/tidy/LastRunCard';
 import OptionsPanel from '../components/tidy/OptionsPanel';
+import ShareStrip from '../components/tidy/ShareStrip';
 import PlanSummary, { LockLine, LookAgainLink } from '../components/tidy/PlanSummary';
 import Welcome from '../components/tidy/Welcome';
 import WhereFilesGo from '../components/tidy/WhereFilesGo';
@@ -83,7 +84,7 @@ export default function TidyView(p: Props) {
 
   const reviewButton = (
     <button
-      id="review-plan" type="button" className="btn btn-main" aria-keyshortcuts={keyShortcut('Enter', p.mac)}
+      id="review-plan" type="button" className="fr-button fr-button-main fr-button-large" aria-keyshortcuts={keyShortcut('Enter', p.mac)}
       // The focus comes here when looking through ends, so what would leave a synced folder is heard too
       aria-describedby={state === 'plan' && facts?.sync.length ? noticeId : undefined}
       disabled={!ready || counts === null || counts.move === 0} onClick={p.onReview}
@@ -93,8 +94,8 @@ export default function TidyView(p: Props) {
   );
   const lookAgain = <LookAgainLink onClick={p.onLookAgain} disabled={p.locked || p.serviceDown} />;
 
-  // The summary card, in the place every state of 5.2 to 5.7 shares, so the page does not jump.
-  // Each state is the same card, so its words stay one live region (see PlanSummary).
+  // The main panel, in one place for every state, so the page does not jump.
+  // Each state is the same panel, so its words stay one live region (see PlanSummary).
   let summary: ReactNode = null;
   if (state === 'down') {
     summary = (
@@ -113,8 +114,8 @@ export default function TidyView(p: Props) {
   } else if (state === 'tidied') {
     summary = (
       <PlanSummary small={`${name} was tidied ${planner.tidiedWhen}.`} title="Look through it again to see if anything new needs sorting.">
-        <button id="look-through" type="button" className="btn btn-main" aria-keyshortcuts="F5" disabled={p.locked} onClick={p.onLookAgain}>
-          <RefreshCw size={16} aria-hidden="true" /> Look through again
+        <button id="look-through" type="button" className="fr-button fr-button-main fr-button-large" aria-keyshortcuts="F5" disabled={p.locked} onClick={p.onLookAgain}>
+          <RefreshCw className="fr-icon" aria-hidden="true" /> Look through again
         </button>
         <LockLine />
       </PlanSummary>
@@ -133,19 +134,21 @@ export default function TidyView(p: Props) {
         small={items} title={updating ? 'Updating the plan…' : 'Nothing needs to move.'}
         text={nothingLine(folder, counts)} busy={updating}
       >
-        <button id="choose-another" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onChooseAnother}>
+        <button id="choose-another" type="button" className="fr-button fr-button-main fr-button-large" disabled={p.locked} onClick={p.onChooseAnother}>
           Choose another folder…
         </button>
         {/* The plan names every item that stays. It has no Move then. */}
-        {counts.stay > 0 && <button id="see-why" type="button" className="btn" disabled={!ready} onClick={p.onSeeWhy}>See why</button>}
+        {counts.stay > 0 && <button id="see-why" type="button" className="fr-button" disabled={!ready} onClick={p.onSeeWhy}>See why</button>}
         {lookAgain}
       </PlanSummary>
     );
-  } else if (state === 'plan' && counts) {
+  } else if (state === 'plan' && counts && facts) {
+    const [answer, rest] = answerAndRest(planTitle(counts));
     summary = (
       <PlanSummary
-        small={items} title={updating ? 'Updating the plan…' : planTitle(counts)} busy={updating}
-        notice={facts && <PlanNotices id={noticeId} notices={facts.sync} asked={false} onEditRule={p.onEditRule} />}
+        small={items} title={updating ? 'Updating the plan…' : answer} rest={updating ? undefined : rest} busy={updating}
+        picture={<ShareStrip {...shareOfAll(facts.rows, counts.stay)} />}
+        notice={facts.sync.length > 0 && <PlanNotices id={noticeId} notices={facts.sync} asked={false} onEditRule={p.onEditRule} />}
       >
         {reviewButton}
         <LockLine />
@@ -157,10 +160,8 @@ export default function TidyView(p: Props) {
 
   return (
     <>
-      {/* Every view starts with its heading. Tidy's is for screen readers, as the page says the rest,
-          but it shows while the keyboard has it, so the focus ring can be seen. Like the other headings,
-          the ring fits the word, not the page. */}
-      <h1 tabIndex={-1} className="t-title sr-only focus-visible:not-sr-only max-w-fit">Tidy</h1>
+      {/* Every view starts with its heading. The focus ring fits the word, not the page. */}
+      <div className="fr-head"><div><h1 tabIndex={-1} className="max-w-fit">Tidy</h1></div></div>
       {p.notice}
       {p.undoRun && p.lastRun && (
         <LastRunCard
@@ -196,12 +197,12 @@ export default function TidyView(p: Props) {
           {problem && (
             <Notice tone={problem.tone} title={problem.title} text={problem.text} icon={problem.kind === 'protected' ? Lock : undefined}>
               {problem.action?.id === 'choose-folder' && (
-                <button id="look-problem" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onChooseAnother}>
+                <button id="look-problem" type="button" className="fr-button fr-button-main" disabled={p.locked} onClick={p.onChooseAnother}>
                   {problem.action.label}
                 </button>
               )}
               {problem.action?.id === 'try-again' && (
-                <button id="look-problem" type="button" className="btn btn-main" disabled={p.locked} onClick={p.onLookAgain}>
+                <button id="look-problem" type="button" className="fr-button fr-button-main" disabled={p.locked} onClick={p.onLookAgain}>
                   {problem.action.label}
                 </button>
               )}
@@ -209,7 +210,7 @@ export default function TidyView(p: Props) {
           )}
           {/* The summary's words are read out when it appears, and again when the plan changes. */}
           {summary}
-          {state === 'looking' && <p className="meta">Looking through never changes anything.</p>}
+          {state === 'looking' && <p className="fr-small fr-quiet">Looking through never changes anything.</p>}
           {state === 'plan' && facts && (
             <WhereFilesGo
               folder={folder} rows={facts.rows} counts={facts.counts} together={facts.together} updating={updating}

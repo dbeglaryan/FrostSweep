@@ -11,7 +11,7 @@ export function nameOf(path: string): string {
   return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
 }
 
-/** The files that go into one folder, and the rules that send them there (section 5.8). */
+/** The files that go into one folder, and the rules that send them there. */
 export interface MoveGroup {
   folder: string;
   categories: string[];  // most files first; almost always one
@@ -84,8 +84,8 @@ const STAY_WORDS: Record<StayReason, [string, string]> = {
 };
 
 /**
- * The rows of "Stay where they are" in the plan (section 5.8): finer than the reasons line, so that
- * each code of the engine (E1) has its own words. A few codes that mean the same to a person share
+ * The rows of "Stay where they are" in the plan: finer than the reasons line, so that each code of
+ * the engine has its own words. A few codes that mean the same to a person share
  * a row. They come in the order of the reason each counts as. 'other' is a row whose code and
  * sentence are both new to this page.
  */
@@ -109,7 +109,7 @@ const KIND_REASONS: Record<StayKind, StayReason> = {
   other: 'other',
 };
 
-// The code the engine gives each row that stays (E1 in section 12 of the design). The code decides,
+// The code the engine gives each row that stays. The code decides,
 // because the sentence beside it may be reworded. A hidden file, one marked as a system file, and a
 // device or pipe are all files the computer uses.
 const CODE_KINDS = new Map<string, StayKind>([
@@ -233,8 +233,8 @@ export interface PlanCounts {
 }
 
 /**
- * The counting rule of section 5.3: N = m + s, always. A file the filters left out stays where it
- * is too, so it is one of s.
+ * The counting rule: every item moves or stays, so the two add up to all of them. A file the
+ * filters left out stays where it is too, so it counts as one that stays.
  */
 export function planCounts(plan: Pick<Plan, 'items' | 'skipped' | 'filtered_out' | 'synced'>): PlanCounts {
   const reasons: StayCounts = {};
@@ -275,7 +275,7 @@ export function planFooter(c: PlanCounts, locale?: string): string {
   return `${move} ${c.stay === 1 ? '1 stays where it is.' : `${formatCount(c.stay, locale)} stay where they are.`}`;
 }
 
-// --- The plan dialog (section 5.8) ---
+// --- The plan dialog ---
 
 /** The rows a group shows at first, and how many more each "Show more" adds. */
 export const PAGE = 200;
@@ -299,8 +299,8 @@ export function planDescription(folder: string, recursive: boolean, filters: str
 }
 
 /**
- * The groups that start open: every one when the plan lists 100 rows or fewer, else only the first
- * (section 5.8). Files the filters leave out are no rows, so they do not count.
+ * The groups that start open: every one when the plan lists 100 rows or fewer, else only the first,
+ * so that a long plan opens at once and can be seen as a whole. Files the filters leave out are no rows, so they do not count.
  */
 export function startOpen(keys: string[], plan: Pick<Plan, 'items' | 'skipped'>): Set<string> {
   const rows = plan.items.length + plan.skipped.length;
@@ -399,7 +399,7 @@ const STAY_ROW_WORDS: Record<Exclude<StayKind, 'other'>, [string, string, string
 };
 
 /**
- * A few of the names of a row, as the design shows them: all of them when there are three or
+ * A few of the names of a row: all of them when there are three or
  * fewer, else two and "and {k} more". Empty when the engine names none.
  */
 export function exampleLine(names: string[], count: number, locale?: string): string {
@@ -418,9 +418,9 @@ function keptWith(others: Set<string>, one: boolean, locale?: string): string {
 }
 
 /**
- * "Stay where they are" (section 5.8): a row per kind, in a fixed order, then a row for each
+ * "Stay where they are": a row per kind, in a fixed order, then a row for each
  * sentence this page does not know. Every row that stays is in one of them, and the files the
- * filters left out in the last but one, so the rows add up to s. The engine does not name those
+ * filters left out in the last but one, so the rows add up to all that stays. The engine does not name those
  * files, so their row has no names. service names what syncs the folder, for "4 only in OneDrive".
  * targets is where the plan's files go (see stayKindOf).
  */

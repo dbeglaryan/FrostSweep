@@ -6,6 +6,7 @@ import type { HistoryFile, HistoryRun, RunRecord, UndoRun } from '../types';
 import { baseName } from './errors.ts';
 import { countFiles, formatCount, formatWhen, plural } from './format.ts';
 import { folderOf } from './plan.ts';
+import type { PathWords } from './summary.ts';
 import type { Receipt } from './run.ts';
 
 /** How many files a search brings at once, and adds with each "Show more". */
@@ -16,30 +17,33 @@ export const HISTORY_FIELD = 'history-query';
 export const SEARCH_DELAY_MS = 200;
 
 export interface RunState {
+  // undoable: its files are where it put them, and none went back yet. gone: none can go back, as they
+  // are no longer there. back and partly: Undo put all or some of them back.
+  kind: 'undoable' | 'gone' | 'back' | 'partly';
   words: string;
-  done: boolean;          // files of the run are where it put them, and none went back yet
   button: string | null;  // what puts its files back, or null when none can go back
 }
 
 /** What a run still can do, in words, as a state is never a colour alone. */
 export function runState(run: HistoryRun, now: Date = new Date(), locale?: string): RunState {
-  if (run.back === 0 && run.can_go_back > 0) return { words: 'Can be undone', done: true, button: 'Undo all…' };
+  if (run.back === 0 && run.can_go_back > 0) return { kind: 'undoable', words: 'Can be undone', button: 'Undo all…' };
   if (run.back === 0) {
-    return { words: run.moved === 1 ? 'Its file is no longer there' : 'Its files are no longer there', done: false, button: null };
+    return { kind: 'gone', words: run.moved === 1 ? 'Its file is no longer there' : 'Its files are no longer there', button: null };
   }
   if (run.back === run.moved) {
     // Records of earlier versions do not say when
-    return { words: run.put_back ? `Put back ${formatWhenOn(run.put_back, now, locale)}` : 'Put back', done: false, button: null };
+    return { kind: 'back', words: run.put_back ? `Put back ${formatWhenOn(run.put_back, now)}` : 'Put back', button: null };
   }
   return {
+    kind: 'partly',
     words: `Partly put back: ${formatCount(run.back, locale)} of ${formatCount(run.moved, locale)}`,
-    done: false, button: run.can_go_back > 0 ? 'Put back the rest…' : null,
+    button: run.can_go_back > 0 ? 'Put back the rest…' : null,
   };
 }
 
-// "on 10 Dec 2026, 18:52", but "today at 18:52"
-function formatWhenOn(when: string, now: Date, locale?: string): string {
-  const words = formatWhen(when, now, { locale });
+// "on 10 December 2026, 18:52", but "today at 18:52"
+function formatWhenOn(when: string, now: Date): string {
+  const words = formatWhen(when, now);
   return /^\d/.test(words) ? `on ${words}` : words;
 }
 
@@ -55,20 +59,19 @@ export function foundLine(query: string, total: number, more: boolean, locale?: 
 }
 
 /** The lines under the name of a moved file: where it is now, and where it was. */
-export function fileLines(file: HistoryFile, now: Date = new Date(), locale?: string): string[] {
-  const moved = formatWhen(file.started, now, { locale });
-  const was = `Was in ${folderOf(file.was)} · moved ${moved}`;
+export function fileLines(file: HistoryFile, now: Date = new Date()): [PathWords, PathWords] {
+  const moved = formatWhen(file.started, now);
+  const was = (after = ''): PathWords => ({ before: 'Was in ', path: folderOf(file.was), after: ` · moved ${moved}${after}` });
   // Its name can have changed, when the old one was taken
   const named = file.now && baseName(file.now) !== file.name ? `, called ${baseName(file.now)}` : '';
-  const later = file.later_run ? formatWhen(file.later_run.started, now, { locale }) : '';
+  const later = file.later_run ? formatWhen(file.later_run.started, now) : '';
   switch (file.state) {
-    case 'moved': return [`Now in ${folderOf(file.now!)}${named}`, was];
-    case 'back': return [`Back in ${folderOf(file.now!)}${named}`, `Moved ${moved}, then put back`];
-    case 'moved_again': return [
-      file.now ? `Now in ${folderOf(file.now)}${named}` : `Moved on by the run of ${later}, or changed since`,
-      `${was}${file.now ? `, and again ${later}` : ''}`,
-    ];
-    default: return [`No longer in ${folderOf(file.now!)}`, was];
+    case 'moved': return [{ before: 'Now in ', path: folderOf(file.now!), after: named }, was()];
+    case 'back': return [{ before: 'Back in ', path: folderOf(file.now!), after: named }, { before: `Moved ${moved}, then put back` }];
+    case 'moved_again': return file.now
+      ? [{ before: 'Now in ', path: folderOf(file.now), after: named }, was(`, and again ${later}`)]
+      : [{ before: `Moved on by the run of ${later}, or changed since` }, was()];
+    default: return [{ before: 'No longer in ', path: folderOf(file.now!) }, was()];
   }
 }
 

@@ -28,6 +28,8 @@ const parts = {};
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'error',
+    // A cache of its own: the test files run at the same time, and would replace each other's
+    cacheDir: 'node_modules/.vite/test-history',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   });
   for (const [name, path] of Object.entries({
@@ -47,14 +49,14 @@ const view = ({ history = {}, ...over } = {}) => renderToStaticMarkup(createElem
 }));
 
 test('a run says in words whether its files can go back, with the button that does it', () => {
-  const state = over => { const s = runState(run(over), NOW, 'en-GB'); return [s.words, s.button]; };
-  assert.deepEqual(state(), ['Can be undone', 'Undo all…']);
-  assert.deepEqual(state({ moved: 23, can_go_back: 0, back: 23, put_back: '2026-12-10T18:52:00' }), ['Put back on 10 Dec 2026, 18:52', null]);
-  assert.deepEqual(state({ can_go_back: 0, back: 64, put_back: '2026-12-24T14:10:00' }), ['Put back today at 14:10', null]);
-  assert.deepEqual(state({ can_go_back: 0, back: 64 }), ['Put back', null], 'a record of an earlier version');
-  assert.deepEqual(state({ moved: 1140, can_go_back: 1128, back: 12 }), ['Partly put back: 12 of 1,140', 'Put back the rest…']);
-  assert.deepEqual(state({ can_go_back: 0, back: 60, gone: 4 }), ['Partly put back: 60 of 64', null], 'nothing is left to put back');
-  assert.deepEqual(state({ can_go_back: 0, gone: 64 }), ['Its files are no longer there', null]);
+  const state = over => { const s = runState(run(over), NOW, 'en-GB'); return [s.kind, s.words, s.button]; };
+  assert.deepEqual(state(), ['undoable', 'Can be undone', 'Undo all…']);
+  assert.deepEqual(state({ moved: 23, can_go_back: 0, back: 23, put_back: '2026-12-10T18:52:00' }), ['back', 'Put back on 10 December 2026, 18:52', null]);
+  assert.deepEqual(state({ can_go_back: 0, back: 64, put_back: '2026-12-24T14:10:00' }), ['back', 'Put back today at 14:10', null]);
+  assert.deepEqual(state({ can_go_back: 0, back: 64 }), ['back', 'Put back', null], 'a record of an earlier version');
+  assert.deepEqual(state({ moved: 1140, can_go_back: 1128, back: 12 }), ['partly', 'Partly put back: 12 of 1,140', 'Put back the rest…']);
+  assert.deepEqual(state({ can_go_back: 0, back: 60, gone: 4 }), ['partly', 'Partly put back: 60 of 64', null], 'nothing is left to put back');
+  assert.deepEqual(state({ can_go_back: 0, gone: 64 }), ['gone', 'Its files are no longer there', null]);
   assert.equal(runLine(run({ moved: 211, stayed: 1 })), 'Downloads · 211 moved, 1 stayed');
   assert.equal(runLine(run({ stayed: null })), 'Downloads · 64 moved');
   assert.deepEqual(undoRunOf(run({ can_go_back: 52, back: 12 })),
@@ -62,7 +64,8 @@ test('a run says in words whether its files can go back, with the button that do
 });
 
 test('a file says where it is now and where it was, also when nothing proves where a later run put it', () => {
-  const lines = over => fileLines(file(over), NOW, 'en-GB');
+  const lines = over => fileLines(file(over), NOW).map(w => `${w.before}${w.path ?? ''}${w.after ?? ''}`);
+  assert.deepEqual(fileLines(file(), NOW).map(w => w.path), [`${IN}\\Documents`, IN], 'the paths alone, for the font of paths');
   assert.deepEqual(lines(), [`Now in ${IN}\\Documents`, `Was in ${IN} · moved today at 14:02`]);
   assert.deepEqual(lines({ now: `${IN}\\Documents\\invoice_1.pdf` })[0], `Now in ${IN}\\Documents, called invoice_1.pdf`);
   assert.deepEqual(lines({ state: 'back', now: `${IN}\\invoice.pdf` }), [`Back in ${IN}`, 'Moved today at 14:02, then put back']);
@@ -86,8 +89,16 @@ test('what was found is counted, and said when nothing was', () => {
 test('every run has its receipt, and only one whose files can go back has Undo', () => {
   const html = view({ history: { runs: [run(), run({ id: 'r0', can_go_back: 0, back: 64 }), run({ id: 'ra', can_go_back: 4, back: 60 })] } });
   assert.deepEqual(buttons(html), ['Undo all…', 'Receipt', 'Receipt', 'Put back the rest…', 'Receipt']);
-  assert.match(html, /aria-label="Undo all… 18 Dec 2026, [^"]*"/, 'each button names its run');
+  assert.match(html, /aria-label="Undo all… 18 December 2026, [^"]*"/, 'each button names its run');
   assert.ok(buttons(view({ locked: true })).length === 2 && !/<button(?![^>]*disabled)/.test(view({ locked: true })));
+});
+
+test('each state of a run has its icon, and only one with files to put back has the arrow of Undo', () => {
+  const icon = over => /<span class="state [^>]*><svg[^>]*class="[^"]*lucide-([a-z0-9-]+)/.exec(view({ history: { runs: [run(over)] } }))[1];
+  const gone = icon({ can_go_back: 0, gone: 64 });
+  assert.match(gone, /slash/);
+  assert.deepEqual([icon({ can_go_back: 0, back: 64 }), icon({ can_go_back: 4, back: 60 })], ['undo-2', 'undo-2']);
+  assert.equal(new Set([gone, icon(), 'undo-2']).size, 3);
 });
 
 test('a found file can be shown and put back, and one that is back or gone cannot go back', () => {
@@ -146,19 +157,19 @@ test('the receipt of a run comes from its record, with the folders and what stay
   const folders = [{ folder: `${IN}\\Documents`, categories: ['documents'], files: 60 }, { folder: `${IN}\\Images`, categories: ['image'], files: 4 }];
   const receipt = receiptOfRecord({ run: run({ stayed: 2 }), folders });
   assert.equal(receiptTitle(receipt), 'Moved 64 files');
-  assert.equal(receiptText(receipt, NOW, 'en-GB'), `18 Dec 2026, 09:15, from ${IN}. 2 files did not move. Nothing was replaced or deleted.`);
+  assert.equal(receiptText(receipt, NOW, 'en-GB'), `18 December 2026, 09:15, from ${IN}. 2 files did not move. Nothing was replaced or deleted.`);
   const html = renderToStaticMarkup(createElement(parts.PlanDialog, {
     plan: null, phase: 'done', receipt, recursive: false, filterText: '', computer: 'this PC', mac: false, platform: 'win32', canUndo: true, putBack: 0,
     onShow: null, onOpenFolder: async () => null, onCopyPath: async () => '',
   }));
   assert.match(text(html), /Where they went .*60 files Open folder .*4 files Open folder/);
-  assert.deepEqual(buttons(html), ['', 'Open folder', 'Open folder', 'Undo all…', 'Save receipt…', 'Done']);
+  assert.deepEqual(buttons(html), ['Close', 'Open folder', 'Open folder', 'Undo all…', 'Save receipt…', 'Done']);
 });
 
 test('the nav pane has the field with its key, and a button for it in a narrow window', () => {
   const html = renderToStaticMarkup(createElement(parts.AppNav, { view: 'tidy', onChoose: nothing, onFind: nothing, mac: false }));
   assert.match(html, /<form role="search"[^>]*>.*<input[^>]*aria-label="Where did it go\?"[^>]*aria-keyshortcuts="Control\+F"[^>]*\/><kbd[^>]*>Ctrl\+F<\/kbd><\/form>/);
-  assert.match(html, /<button[^>]*aria-label="Where did it go\?"[^>]*nav-narrow/);
+  assert.match(html, /<button[^>]*aria-label="Where did it go\?"[^>]*fr-search-open/);
 });
 
 test('the requests name the run, its items and what is looked for', async () => {

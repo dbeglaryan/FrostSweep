@@ -9,10 +9,10 @@ export type ThemeChoice = 'system' | 'light' | 'dark';
 
 const CHOICES: readonly string[] = ['system', 'light', 'dark'];
 
-/** The bg and text tokens of each theme in frontend/src/index.css. */
+/** The page and its text in each theme: clear and text in frontend/src/frost/tokens.json. */
 export const THEME_COLORS = {
-  light: { bg: '#F3F5F5', text: '#172125' },
-  dark: { bg: '#12181B', text: '#E5EBED' },
+  light: { bg: '#FFFFFF', text: '#0C181E' },
+  dark: { bg: '#000000', text: '#E8F0F4' },
 } as const;
 
 // The mark is one file, which the page shows as well: from the built page, or from its source in
@@ -56,7 +56,8 @@ export function windowBackground(dark: boolean): string {
 
 /**
  * The page shown until the file service answers. It follows prefers-color-scheme, which the main
- * process sets from the saved choice through nativeTheme.themeSource before the window opens.
+ * process sets from the saved choice through nativeTheme.themeSource before the window opens. It is up
+ * for a moment only, so it uses the fonts of the system.
  */
 export function startingPage(): string {
   const { light, dark } = THEME_COLORS;

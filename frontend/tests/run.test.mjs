@@ -12,7 +12,7 @@ import { ApiError } from '../src/api/client.ts';
 import { moveGroups } from '../src/lib/plan.ts';
 import {
   apartNotice, doneLine, doneShare, groupProgress, groupState, itemOf, lookedLine, movingTitle, nowMoving, puttingBackTitle,
-  readRunMark, receiptFromRecord, receiptOf, receiptText, receiptTitle, saveRunMark, stayedLine, stopJob, undoIdOf,
+  readRunMark, receiptFromRecord, receiptOf, receiptText, receiptTitle, saveRunMark, squareLine, squaresOf, stayedLine, stopJob, undoIdOf,
 } from '../src/lib/run.ts';
 
 let vite;
@@ -20,6 +20,8 @@ let PlanDialog;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'error',
+    // A cache of its own: the test files run at the same time, and would replace each other's
+    cacheDir: 'node_modules/.vite/test-run',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   });
   PlanDialog = (await vite.ssrLoadModule('/src/components/PlanDialog.tsx')).default;
@@ -50,6 +52,7 @@ const draw = over => renderToStaticMarkup(createElement(PlanDialog, {
   plan: PLAN, recursive: true, filterText: '', computer: 'this PC', mac: false, platform: 'win32',
   onShow: async () => null, onOpenFolder: async () => null, ...over,
 }));
+const words = html => html.replace(/<[^>]*>/g, '');
 const buttons = html => [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1].replace(/<[^>]*>/g, '').trim());
 
 test('the file it has come to is not done yet', () => {
@@ -95,10 +98,44 @@ test('no time left and no percentage is ever shown, as nobody knows them', () =>
   assert.doesNotMatch(html.replace(/style="[^"]*"/g, ''), /%|\bleft\b|second|minute/);
 });
 
+test('one square is as many files as keeps them at 320 or fewer, and the words say how many', () => {
+  const of = total => { const { step, count } = squaresOf(0, total, false); return [step, count]; };
+  assert.deepEqual([1, 212, 320, 321, 640, 641, 1601, 6400, 100_000, 5_000_000].map(of),
+    [[1, 1], [1, 212], [1, 320], [2, 161], [2, 320], [5, 129], [10, 161], [20, 320], [500, 200], [20_000, 250]]);
+  assert.equal(squareLine(1), 'One square is one file.');
+  assert.equal(squareLine(2000, 'en-US'), 'One square is 2,000 files.');
+  // A square is full only once all its files are done, and one holds the file on its way
+  assert.deepEqual(squaresOf(0, 212, false), { step: 1, count: 212, full: 0, now: -1 });
+  assert.deepEqual(squaresOf(127, 212, true), { step: 1, count: 212, full: 127, now: 127 });
+  assert.deepEqual(squaresOf(999, 100_000, true), { step: 500, count: 200, full: 1, now: 1 });
+  assert.deepEqual(squaresOf(401, 402, true), { step: 2, count: 201, full: 200, now: 200 }, 'the last one can be smaller');
+  assert.deepEqual(squaresOf(402, 402, true), { step: 2, count: 201, full: 201, now: -1 });
+  for (let total = 1; total < 3000; total++) assert.ok(squaresOf(0, total, true).count <= 320, String(total));
+});
+
+test('following a run of 100,000 files stays light', () => {
+  const items = Array.from({ length: 100_000 }, (_, i) => item(`${i}.x`, i % 3 ? 'Images' : 'Documents'));
+  const groups = moveGroups(items);
+  const at = n => groupProgress(items, groups, job(n, { total: 100_000, file: items[n - 1].source })).map(p => p.done);
+  assert.deepEqual(at(1), [0, 0]);
+  const start = performance.now();
+  // Every answer of the file service over more than five minutes
+  for (let n = 1; n <= 100_000; n += 100) at(n);
+  const took = performance.now() - start;
+  assert.deepEqual(at(100_000), [66_666, 33_333]);
+  assert.ok(took < 1000, `${Math.round(took)} ms for 1,000 answers`);
+  const html = draw({ plan: { ...PLAN, items, total: items.length }, phase: 'moving', job: job(50_001, { total: 100_000, file: items[50_000].source }), files: 100_000 });
+  assert.equal(html.split('data-state="done"').length - 1, 100);
+  assert.equal(html.split('data-state="now"').length - 1, 1);
+  assert.match(html, /One square is 500 files\./);
+  assert.match(html, /aria-valuetext="50,000 of 100,000 files done"/);
+});
+
 test('while files move, Stop is the only button, and each folder has its line', () => {
   const html = draw({ phase: 'moving', job: job(4), files: 5 });
   assert.match(html, /<h2[^>]*>Moving 4 of 5 files<\/h2>/);
-  assert.match(html, /Now moving b\.pdf to Downloads\\Documents\./);
+  assert.match(words(html), /Now moving b\.pdf to Downloads\\Documents\./);
+  assert.match(html, /<span>b\.pdf<\/span>/, 'the name stands out');
   assert.match(html, /role="progressbar"[^>]*aria-label="Progress of the move"[^>]*aria-valuenow="60"[^>]*aria-valuetext="3 of 5 files done"/);
   assert.equal(html.split('role="progressbar"').length - 1, 1);
   assert.deepEqual(buttons(html), ['Stop']);
@@ -108,7 +145,7 @@ test('while files move, Stop is the only button, and each folder has its line', 
   assert.match(stopping, /<button[^>]*disabled=""[^>]*>.*Stopping…</);
   // After a reload the plan is gone, and the run is still followed
   const found = draw({ plan: null, phase: 'moving', job: job(4), files: 5 });
-  assert.match(found, /Moving 4 of 5 files.*Now moving b\.pdf\./);
+  assert.match(words(found), /Moving 4 of 5 files.*Now moving b\.pdf\./);
   assert.deepEqual(buttons(found), ['Stop']);
 });
 
@@ -153,7 +190,7 @@ test('the receipt shows where files went, what could not move, and only what can
   const receipt = receiptOf(PLAN, result([0, 1, 2, 4], [], [{ file: 'b.pdf', error: 'in use by another program' }]), NOW);
   const html = draw({ phase: 'done', receipt, canUndo: true });
   assert.match(html, /1 file stayed where it was\..*b\.pdf is open in another program\. Close it, then tidy Downloads again\./);
-  assert.deepEqual(buttons(html), ['', 'Show in folder', 'Open folder', 'Open folder', 'Undo all…', 'Save receipt…', 'Done']);
+  assert.deepEqual(buttons(html), ['Close', 'Show in folder', 'Open folder', 'Open folder', 'Undo all…', 'Save receipt…', 'Done']);
   assert.match(html, /<button data-first="true"[^>]*>Done</);
   // The notice comes before the folders
   assert.ok(html.indexOf('stayed where it was') < html.indexOf('Where they went'));
@@ -162,7 +199,7 @@ test('the receipt shows where files went, what could not move, and only what can
   assert.ok(buttons(draw({ phase: 'done', receipt: many, canUndo: true })).includes('Show which'));
   // Nothing moved, so there is nothing to undo or to save
   const none = draw({ phase: 'done', receipt: receiptOf(PLAN, result([]), NOW), canUndo: false });
-  assert.deepEqual(buttons(none), ['', 'Done']);
+  assert.deepEqual(buttons(none), ['Close', 'Done']);
   assert.match(none, /Nothing moved, so there is nothing to undo\./);
   // A browser cannot open a folder
   assert.ok(buttons(draw({ phase: 'done', receipt, canUndo: true, onOpenFolder: null, onShow: null })).includes('Copy path'));

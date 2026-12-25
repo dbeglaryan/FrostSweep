@@ -134,7 +134,9 @@ async function checkUi(evaluate) {
   });
   assert.match(await evaluate('location.href'), /^file:.*frontend\/dist\/index\.html$/);
   // The page works under its content security policy, and the policy stops a script that is put into it.
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.app')).display"), 'grid', 'the styles did not load');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.fr-app')).display"), 'grid', 'the styles did not load');
+  // A font the policy refuses, or one that is not in the package, would leave the page in another one
+  assert.equal(await evaluate("document.fonts.load('16px Figtree').then(f => f.length > 0 && f.every(x => x.status === 'loaded'))"), true, 'the fonts did not load');
   assert.deepEqual(await evaluate(`new Promise(resolve => {
     const stopped = [];
     document.addEventListener('securitypolicyviolation', e => stopped.push(e.effectiveDirective));

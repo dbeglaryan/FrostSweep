@@ -10,9 +10,9 @@ interface Props {
 export default function SaveBar({ mac, onDiscard, onSave }: Props) {
   return (
     <div className="savebar" role="region" aria-label="Unsaved changes">
-      <p className="grow">You have unsaved changes.</p>
-      <button type="button" className="btn" onClick={onDiscard}>Discard</button>
-      <button type="button" className="btn btn-main" aria-keyshortcuts={keyShortcut('S', mac)} onClick={onSave}>Save rules</button>
+      <p className="fr-grow fr-medium">You have unsaved changes.</p>
+      <button type="button" className="fr-button" onClick={onDiscard}>Discard</button>
+      <button type="button" className="fr-button fr-button-main" aria-keyshortcuts={keyShortcut('S', mac)} onClick={onSave}>Save rules</button>
     </div>
   );
 }

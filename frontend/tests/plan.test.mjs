@@ -1,5 +1,5 @@
 // Run with: npm test
-// The plan dialog (section 5.8 of the design): its title, its groups and how they open, what stays
+// The plan dialog: its title, its groups and how they open, what stays
 // and why for each code of the engine, find and "Show more". It must stay quick with 20,000 files, so
 // the last test makes a plan that large, without any file on disk. The Details of a file and the
 // notices are in details.test.mjs.
@@ -75,7 +75,7 @@ test('a group shows its first 200 files, and each "Show more" adds up to 200', (
   assert.equal(showMoreLabel(200, 201, 'en-US'), 'Show 1 more');
 });
 
-// Every code the engine gives a row that stays (E1), with the row it lands in.
+// Every code the engine gives a row that stays, with the row it lands in.
 const CODES = {
   project: 'project', app: 'app', unfinished: 'unfinished', shortcut: 'shortcut', hidden: 'hidden',
   system: 'hidden', special: 'hidden', scratch_copy: 'scratch_copy', cloud_only: 'cloud', protected: 'protected',
@@ -162,7 +162,7 @@ test('a row without a code, or with one the page does not know, is read by its s
   assert.equal(stayReasonOf('x', 'link_on_the_way'), 'other');
 });
 
-test('what stays, in the words and order of the design, with real names', () => {
+test('what stays, in plain words and a fixed order, with real names', () => {
   const skipped = [
     stays('budget.xlsx', 'Already in the right folder', 'in_place'),
     stays('website-draft', 'Project folder, kept whole (.git)', 'project'),

@@ -4,7 +4,7 @@ A cross-platform app that tidies a folder: it looks through the folder, shows a 
 
 ## Features
 
-- **One window, five views** — The pane on the left opens **Tidy**, **History**, **Duplicates**, **Rules** and, at its bottom, **Settings**. In a narrow window it becomes a row of tabs at the top. The strip at the bottom of the window says that nothing moves until you approve a plan, and in Duplicates, Rules and Settings it names the last run. The window title says where you are and what FrostSweep is doing, for example "Looking through Downloads – FrostSweep". The window can be made as small as 400 × 500, and its menu bar shows when you press Alt or F10
+- **One window, five views** — The pane on the left opens **Tidy**, **History**, **Duplicates**, **Rules** and, at its bottom, **Settings**. In a narrow window it becomes a bar at the bottom. The strip at the bottom of the window says that nothing moves until you approve a plan, and in Duplicates, Rules and Settings it names the last run. The window title says where you are and what FrostSweep is doing, for example "Looking through Downloads – FrostSweep". The window can be made as small as 400 × 500, and its menu bar shows when you press Alt or F10
 - **Keyboard** — Ctrl+1 to Ctrl+4 open Tidy, History, Duplicates and Rules, Ctrl+, opens Settings (Cmd on a Mac), and F6 moves between the pane, the page and the strip. Ctrl+O chooses a folder, F5 looks through it again, Ctrl+Enter reviews the plan, Ctrl+F finds a moved file, or a file in the plan, Ctrl+S saves the rules, and F1 shows all the keys. No key moves or puts back files on its own. [docs/USAGE.md](docs/USAGE.md#keyboard) lists them
 - **Choose a folder, see the plan** — Tidy asks "Which folder is messy?" and offers Downloads, Desktop, the folders you looked through lately and any other folder. In the desktop app you can also drop a folder on the window. FrostSweep looks through it at once and says how many files can go into how many folders and how many stay where they are, with a row for each folder files go into and the reasons the others stay. The numbers always add up. Looking through never changes anything
 - **Rules** — Each rule names file types and the folder they go to. A new install starts with Images, Documents, Installers, Archives, Music, Video and Other Files. Add, change and delete rules in the Rules view, each in place, with a bar to save or discard the changes. A message under the field says what cannot be saved, and a line beside a rule says when another rule lists the same file type and which one gets the files. Settings from an earlier version keep their rules and folders
@@ -510,6 +510,7 @@ frostsweep/
 │   │   ├── views/    Tidy, History, Duplicates, Rules and Settings
 │   │   ├── hooks/    The plan, the history, the progress of a job and the keyboard shortcuts
 │   │   ├── lib/      Words, numbers, plans, problems and the shell, without React
+│   │   ├── frost/    The shared Frost look: colours, fonts and parts. A copy, never edited here
 │   │   └── types/    TypeScript types
 │   └── tests/        Frontend unit tests
 ├── electron/         Electron main process
@@ -535,3 +536,8 @@ Installers are output to the `release/` directory. Build on the operating system
 ## License
 
 MIT - see [LICENSE](LICENSE).
+
+The fonts Figtree and Geist Mono are under the SIL Open Font License 1.1. Their licence texts are in
+[frontend/src/frost/fonts](frontend/src/frost/fonts). The icons are from [Lucide](https://lucide.dev), under
+the ISC License, and some of them under the MIT License of Feather. The installed app has all of these texts
+in its folder `licenses`.

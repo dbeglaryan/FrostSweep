@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="system" data-app="sweep">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -7,10 +7,10 @@
     <meta name="application-name" content="FrostSweep" />
     <meta name="color-scheme" content="light dark" />
     <title>FrostSweep</title>
-    <!-- Sets the theme before the first paint. A file, not inline code, so no policy needs 'unsafe-inline'. -->
+    <!-- Sets data-theme to light or dark before the first paint. A file, not inline code, so no policy needs 'unsafe-inline'. -->
     <script src="/theme-boot.js"></script>
   </head>
-  <body>
+  <body class="fr">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

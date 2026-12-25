@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { CircleCheck, Info, Save, Shield, Undo2, X } from 'lucide-react';
+import { CircleCheck, Info, Save, Shield, Undo2 } from 'lucide-react';
 import { showLabel } from '../../lib/copies';
 import { describeNotDone, notMovedProblem } from '../../lib/errors';
 import { countFiles, joinAnd } from '../../lib/format';
@@ -8,11 +8,11 @@ import { apartNotice, filesIn, putBackLine, receiptText, receiptTitle, stayedLin
 import { keyShortcut } from '../../lib/shell';
 import { destinationText } from '../../lib/summary';
 import type { FolderCount } from '../../types';
+import DialogClose from '../DialogClose';
 import Notice from '../Notice';
 import PathButton, { type PathActions } from '../PathButton';
 import type { Saved } from '../PlanDialog';
 import { ruleIcon } from '../ruleIcons';
-import Line from '../tidy/Line';
 import WhichFiles from '../WhichFiles';
 
 interface Props extends PathActions {
@@ -40,34 +40,35 @@ export default function Receipt({ id, receipt: r, saved, canUndo, putBack, mac, 
     const where = destinationText(r.folder, g.folder);
     const open = paths.onOpenFolder;
     return (
-      <li key={g.folder}>
-        <RuleIcon size={16} aria-hidden="true" />
-        <span className="name">{joinAnd(g.categories.map(categoryLabel))}</span>
-        <span className="dest">{where}</span>
-        <span className="cnt">{countFiles(filesIn(g))}</span>
-        <PathButton label={open ? 'Open folder' : 'Copy path'} name={where} act={() => (open ?? paths.onCopyPath)(g.folder)} />
-        <Line value={1} />
+      <li key={g.folder} className="fr-row">
+        <RuleIcon className="fr-icon" aria-hidden="true" />
+        <span className="place">
+          <span className="fr-medium">{joinAnd(g.categories.map(categoryLabel))}</span>{' '}
+          <span className="fr-path fr-faint">{where}</span>
+        </span>
+        <span className="fr-num fr-quiet">{countFiles(filesIn(g))}</span>
+        <PathButton small label={open ? 'Open folder' : 'Copy path'} name={where} act={() => (open ?? paths.onCopyPath)(g.folder)} />
       </li>
     );
   };
   return (
     <>
-      <div className="dlg-head">
-        <Icon size={20} aria-hidden="true" className={ok ? 'dlg-state text-ok' : 'dlg-state text-accent'} />
-        <div className="grow min-w-0">
-          <h2 id={`${id}-title`} className="t-title">{receiptTitle(r)}</h2>
-          <p id={`${id}-desc`} className="dlg-desc">{receiptText(r)}</p>
+      <div className="fr-dialog-head dlg-head">
+        <div>
+          <div className="dlg-outcome">
+            <Icon className={ok ? 'fr-icon fr-ok' : 'fr-icon fr-quiet'} aria-hidden="true" />
+            <h2 id={`${id}-title`} className="dlg-hero">{receiptTitle(r)}</h2>
+          </div>
+          <p id={`${id}-desc`} className="wrap-anywhere">{receiptText(r)}</p>
         </div>
-        <button type="button" className="btn btn-icon" aria-label="Close" onClick={onDone}>
-          <X size={16} aria-hidden="true" />
-        </button>
+        <DialogClose onClick={onDone} />
       </div>
-      <div className="dlg-body">
+      <div className="fr-dialog-body dlg-body">
         {(missed || apart || saved?.problem) && (
           <div className="notices">
             {saved?.problem && (
               <Notice tone={saved.problem.tone} title={saved.problem.title} text={saved.problem.text}>
-                {saved.problem.action?.id === 'try-again' && <button type="button" className="btn" onClick={onSave}>Try again</button>}
+                {saved.problem.action?.id === 'try-again' && <button type="button" className="fr-button fr-button-small" onClick={onSave}>Try again</button>}
               </Notice>
             )}
             {missed && (
@@ -75,7 +76,7 @@ export default function Receipt({ id, receipt: r, saved, canUndo, putBack, mac, 
                 {!one ? <WhichFiles label="Show which" list={r.missed.map(d => describeNotDone(d))} about="Files that could not move" />
                   // Only a file whose folder is known, and that is still there, can be shown
                   : one.path !== one.name && one.cause !== 'gone' && paths.onShow && (
-                    <PathButton label={showLabel(paths.platform)} name={one.name} act={() => paths.onShow!(one.path)} />
+                    <PathButton small label={showLabel(paths.platform)} name={one.name} act={() => paths.onShow!(one.path)} />
                   )}
               </Notice>
             )}
@@ -87,42 +88,36 @@ export default function Receipt({ id, receipt: r, saved, canUndo, putBack, mac, 
           </div>
         )}
         {r.groups && r.groups.length > 0 && (
-          <>
-            <h3 className="t-section mb-2">Where they went</h3>
-            <ul role="list" className="card went">{r.groups.map(row)}</ul>
-          </>
+          <div>
+            <h3 className="dlg-part">Where they went</h3>
+            <div className="fr-panel fr-group"><ul role="list" className="fr-list places-list">{r.groups.map(row)}</ul></div>
+          </div>
         )}
         {r.groups === null && r.moved !== 0 && (
-          <p>The answer of the file service did not reach this window, so it cannot list the files here. Save receipt lists every file that moved.</p>
+          <p className="dlg-inset fr-prose">The answer of the file service did not reach this window, so it cannot list the files here. Save receipt lists every file that moved.</p>
         )}
-        {putBack > 0 && (
-          <p className="together">
-            <Undo2 size={16} aria-hidden="true" />
-            <span>{putBackLine(putBack)}</span>
-          </p>
-        )}
-        {stayed && (
-          <p className="together">
-            <Shield size={16} aria-hidden="true" />
-            <span>{stayed}</span>
-          </p>
+        {(putBack > 0 || stayed) && (
+          <div className="dlg-facts">
+            {putBack > 0 && <p><Undo2 className="fr-icon fr-icon-small" aria-hidden="true" /><span>{putBackLine(putBack)}</span></p>}
+            {stayed && <p><Shield className="fr-icon fr-icon-small" aria-hidden="true" /><span>{stayed}</span></p>}
+          </div>
         )}
       </div>
-      <div className="dlg-foot">
-        <p className="msg">
+      <div className="fr-dialog-foot">
+        <p className="wrap-anywhere">
           {saved && !saved.problem ? saved.words
             : canUndo ? 'You can undo this run from History, even after a restart.'
               : r.moved === 0 ? 'Nothing moved, so there is nothing to undo.' : ''}
         </p>
         {canUndo && (
-          <button type="button" className="btn" onClick={onUndoAll}><Undo2 size={16} aria-hidden="true" /> {putBack > 0 ? 'Put back the rest…' : 'Undo all…'}</button>
+          <button type="button" className="fr-button" onClick={onUndoAll}><Undo2 className="fr-icon" aria-hidden="true" /> {putBack > 0 ? 'Put back the rest…' : 'Undo all…'}</button>
         )}
         {r.moved !== 0 && (
-          <button type="button" className="btn" aria-keyshortcuts={keyShortcut('S', mac)} onClick={onSave}>
-            <Save size={16} aria-hidden="true" /> Save receipt…
+          <button type="button" className="fr-button" aria-keyshortcuts={keyShortcut('S', mac)} onClick={onSave}>
+            <Save className="fr-icon" aria-hidden="true" /> Save receipt…
           </button>
         )}
-        <button data-first type="button" className="btn btn-main" onClick={onDone}>Done</button>
+        <button data-first type="button" className="fr-button fr-button-main" onClick={onDone}>Done</button>
       </div>
     </>
   );

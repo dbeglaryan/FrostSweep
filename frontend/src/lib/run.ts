@@ -28,14 +28,64 @@ export function doneCount(job: JobStatus | null): number {
   return Math.max(0, (job?.current ?? 0) - 1);
 }
 
-/** "127 of 212 files done", for the one progress bar. A file is done when it moved, or stayed with a reason. */
+/** "127 of 212 files done", for the progress of the run. A file is done when it moved, or stayed with a reason. */
 export function doneLine(job: JobStatus | null, files: number, locale?: string): string {
   return `${formatCount(doneCount(job), locale)} of ${countFiles(job?.total ?? files, locale)} done`;
 }
 
-/** How much of the bar is filled, from 0 to 1. */
+/** How much of the run is done, from 0 to 1. */
 export function doneShare(job: JobStatus | null): number {
   return job?.total ? doneCount(job) / job.total : 0;
+}
+
+/** The most squares a run is drawn with. More are too small to see, and too many to draw. */
+export const MOST_SQUARES = 320;
+
+/**
+ * The squares of a run of `total` files. One square is 1, 2, 5, 10, 20, 50, 100 and so on files: the
+ * first of these that needs no more than MOST_SQUARES. A square is full once all its files are done.
+ * `now` is the one with the file on its way, or -1 before the first file.
+ */
+export function squaresOf(done: number, total: number, started: boolean): { step: number; count: number; full: number; now: number } {
+  let step = 1;
+  for (let i = 1; Math.ceil(total / step) > MOST_SQUARES; i++) step = [1, 2, 5][i % 3] * 10 ** Math.floor(i / 3);
+  const count = Math.ceil(total / step);
+  const full = done >= total ? count : Math.floor(done / step);
+  return { step, count, full, now: started && full < count ? full : -1 };
+}
+
+/** "One square is 20 files.", under the squares. */
+export function squareLine(step: number, locale?: string): string {
+  return `One square is ${step === 1 ? 'one file' : countFiles(step, locale)}.`;
+}
+
+// Where each file of a plan is in it, and the places of the files of each folder, in order. Made once
+// for a plan: the page asks for them three times a second, and a plan can have 100,000 files.
+const placesKept = new WeakMap<PlanItem[], { at: Map<string, number>; inFolder: Map<string, number[]> }>();
+
+function placesIn(items: PlanItem[]) {
+  let kept = placesKept.get(items);
+  if (kept) return kept;
+  kept = { at: new Map(), inFolder: new Map() };
+  for (let i = 0; i < items.length; i++) {
+    if (!kept.at.has(items[i].source)) kept.at.set(items[i].source, i);
+    const folder = folderOf(items[i].target);
+    const places = kept.inFolder.get(folder);
+    if (places) places.push(i); else kept.inFolder.set(folder, [i]);
+  }
+  placesKept.set(items, kept);
+  return kept;
+}
+
+/** How many of these places, which are in order, come before this one. */
+function countBefore(places: number[], place: number): number {
+  let low = 0;
+  let high = places.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (places[middle] < place) low = middle + 1; else high = middle;
+  }
+  return low;
 }
 
 /**
@@ -45,8 +95,8 @@ export function doneShare(job: JobStatus | null): number {
  */
 function placeOf(items: PlanItem[], job: JobStatus | null): number {
   if (!job || job.current === 0) return -1;
-  const at = items.findIndex(i => i.source === job.file);
-  return at >= 0 ? at : Math.min(job.current, items.length) - 1;
+  const at = job.file === null ? undefined : placesIn(items).at.get(job.file);
+  return at ?? Math.min(job.current, items.length) - 1;
 }
 
 /** The file on its way, or null before the first one. */
@@ -62,13 +112,13 @@ export interface GroupProgress {
 /** How far each group of the plan is, in the order of the groups. The run takes the files in the order of the plan. */
 export function groupProgress(items: PlanItem[], groups: MoveGroup[], job: JobStatus | null): GroupProgress[] {
   const place = placeOf(items, job);
-  const done = new Map<string, number>();
-  for (let i = 0; i < place; i++) {
-    const folder = folderOf(items[i].target);
-    done.set(folder, (done.get(folder) ?? 0) + 1);
-  }
-  const now = place < 0 ? null : folderOf(items[place].target);
-  return groups.map(g => ({ done: done.get(g.folder) ?? 0, started: g.folder === now || done.has(g.folder) }));
+  if (place < 0) return groups.map(() => ({ done: 0, started: false }));
+  const { inFolder } = placesIn(items);
+  const now = folderOf(items[place].target);
+  return groups.map(g => {
+    const done = countBefore(inFolder.get(g.folder) ?? [], place);
+    return { done, started: g.folder === now || done > 0 };
+  });
 }
 
 /** "33 of 54 done", or "Waiting" before the run comes to the group. */
@@ -236,7 +286,7 @@ export function receiptTitle(r: Receipt, locale?: string): string {
 /** Under the title: when, from where, and what Stop left behind. */
 export function receiptText(r: Receipt, now: Date = new Date(), locale?: string): string {
   if (r.moved === null) return 'Another window started this run, so this one cannot say how each file went.';
-  const from = `${formatWhen(r.started, now, { start: true, locale })}${r.folder ? `, from ${r.folder}` : ''}.`;
+  const from = `${formatWhen(r.started, now, { start: true })}${r.folder ? `, from ${r.folder}` : ''}.`;
   if (!r.stopped) {
     // From the record of the run, only the number of the files that stayed is known
     const lost = r.left > 0 ? ` ${countFiles(r.left, locale)} did not move.` : '';

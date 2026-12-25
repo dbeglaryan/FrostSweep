@@ -1,14 +1,17 @@
-import { useState, type ReactNode } from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { useId, useState } from 'react';
 import { currentPlatform, readThemeChoice, setThemeChoice, systemChoiceLabel, type ThemeChoice } from '../lib/theme';
 
-// Section 5.16 of the design: follow the system, or always light or always dark.
+/**
+ * The appearance: the same as the system, or always light or always dark. It looks like tabs, and is
+ * three round choices, so the arrow keys pick one and a screen reader says which of the three it is.
+ */
 export default function ThemeToggle() {
   const [choice, setChoice] = useState<ThemeChoice>(readThemeChoice);
-  const options: { value: ThemeChoice; label: string; icon: ReactNode }[] = [
-    { value: 'system', label: systemChoiceLabel(currentPlatform()), icon: <Monitor size={16} /> },
-    { value: 'light', label: 'Light', icon: <Sun size={16} /> },
-    { value: 'dark', label: 'Dark', icon: <Moon size={16} /> },
+  const id = useId();
+  const options: { value: ThemeChoice; label: string }[] = [
+    { value: 'system', label: systemChoiceLabel(currentPlatform()) },
+    { value: 'light', label: 'Light' },
+    { value: 'dark', label: 'Dark' },
   ];
 
   const choose = (next: ThemeChoice) => {
@@ -17,19 +20,19 @@ export default function ThemeToggle() {
   };
 
   return (
-    <fieldset>
-      <legend className="mb-2 font-semibold">Appearance</legend>
-      <div className="flex flex-col gap-1">
+    <div role="group" aria-labelledby={id} className="fr-setting">
+      <div id={id}>Appearance</div>
+      <div className="fr-tabs">
         {options.map(o => (
-          <label key={o.value} className="check">
+          <label key={o.value} className="fr-tab" data-state={choice === o.value ? 'active' : undefined}>
             <input
-              type="radio" name="theme" value={o.value}
+              type="radio" name="theme" value={o.value} className="fr-hidden-text"
               checked={choice === o.value} onChange={() => choose(o.value)}
             />
-            <span className="flex items-center gap-2">{o.icon} {o.label}</span>
+            {o.label}
           </label>
         ))}
       </div>
-    </fieldset>
+    </div>
   );
 }

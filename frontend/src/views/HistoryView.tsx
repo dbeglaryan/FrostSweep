@@ -55,54 +55,60 @@ export default function HistoryView(p: Props) {
   const unreadable = unreadableNotice(history.unreadable, p.computer);
   return (
     <>
-      <div className="page-head">
-        <h1 ref={heading} tabIndex={-1} className="t-title">History</h1>
-        <p className="text-text-2">Every run is kept on {p.computer}, so you can find a moved file or put files back.</p>
+      <div className="fr-head">
+        <div>
+          <h1 ref={heading} tabIndex={-1} className="max-w-fit">History</h1>
+          <p>Every run is kept on {p.computer}, so you can find a moved file or put files back.</p>
+        </div>
       </div>
       {p.notice}
       {p.status}
       {history.problem && (
         <Notice tone={history.problem.tone} title={history.problem.title} text={history.problem.text}>
-          <button type="button" className="btn" disabled={p.locked} onClick={p.onTryAgain}>Try again</button>
+          <button type="button" className="fr-button" disabled={p.locked} onClick={p.onTryAgain}>Try again</button>
         </Notice>
       )}
       {unreadable && <Notice tone="warn" title={unreadable.title} text={unreadable.text} />}
       {history.runs === null ? (
-        !history.problem && <p className="text-text-2">The runs show here once FrostSweep has read them.</p>
+        !history.problem && <p className="fr-quiet">The runs show here once FrostSweep has read them.</p>
       ) : history.runs.length === 0 ? (
-        <div className="card empty">
-          <HistoryIcon size={16} aria-hidden="true" className="text-text-2" />
-          <h2 className="t-section">No runs yet</h2>
-          <p className="text-text-2">When you tidy a folder, every move is recorded here, so you can find a file or put it back.</p>
-          <button type="button" onClick={p.onChooseFolder} disabled={p.locked} className="btn btn-main">Choose a folder to tidy</button>
+        <div className="fr-panel fr-panel-main">
+          <div className="fr-empty">
+            <HistoryIcon className="fr-icon" aria-hidden="true" />
+            <h2>No runs yet</h2>
+            <p>When you tidy a folder, every move is recorded here, so you can find a file or put it back.</p>
+            <button type="button" onClick={p.onChooseFolder} disabled={p.locked} className="fr-button fr-button-main mt-2">Choose a folder to tidy</button>
+          </div>
         </div>
       ) : (
         <>
-          <div role="search" className="field">
-            <label htmlFor={HISTORY_FIELD}>Where did it go?</label>
-            <div className="find-row">
-              <div className="find">
-                <Search size={16} aria-hidden="true" />
-                <input
-                  ref={field} id={HISTORY_FIELD} type="search" className="input" autoComplete="off" spellCheck={false}
-                  aria-describedby={`${HISTORY_FIELD}-hint`} aria-keyshortcuts={keyShortcut('F', p.mac)}
-                  value={query} onChange={e => p.onQuery(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); p.onQuery(''); } }}
-                />
+          <div className="fr-panel fr-panel-main">
+            <div role="search">
+              <label htmlFor={HISTORY_FIELD} className="fr-label ask">Where did it go?</label>
+              <div className="fr-line gap-2">
+                <div className="fr-field fr-field-large">
+                  <Search className="fr-icon" aria-hidden="true" />
+                  <input
+                    ref={field} id={HISTORY_FIELD} type="search" autoComplete="off" spellCheck={false}
+                    aria-describedby={`${HISTORY_FIELD}-hint`} aria-keyshortcuts={keyShortcut('F', p.mac)}
+                    value={query} onChange={e => p.onQuery(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); p.onQuery(''); } }}
+                  />
+                </div>
+                {query && (
+                  <button type="button" className="fr-button clear" onClick={() => { p.onQuery(''); field.current?.focus(); }}>
+                    <X className="fr-icon fr-icon-small" aria-hidden="true" /> Clear
+                  </button>
+                )}
               </div>
-              {query && (
-                <button type="button" className="btn" onClick={() => { p.onQuery(''); field.current?.focus(); }}>
-                  <X size={16} aria-hidden="true" /> Clear
-                </button>
-              )}
+              <p id={`${HISTORY_FIELD}-hint`} className="fr-hint">Type any part of the old name.</p>
             </div>
-            <span id={`${HISTORY_FIELD}-hint`} className="meta">Type any part of the old name.</span>
+            <MovedFileList
+              found={waiting ? null : history.found} waiting={waiting} locked={p.locked} notes={p.notes}
+              onPutBack={p.onPutBack} onMore={history.showMore}
+              platform={p.platform} onShow={p.onShow} onCopyPath={p.onCopyPath}
+            />
           </div>
-          <MovedFileList
-            found={waiting ? null : history.found} waiting={waiting} locked={p.locked} notes={p.notes}
-            onPutBack={p.onPutBack} onMore={history.showMore}
-            platform={p.platform} onShow={p.onShow} onCopyPath={p.onCopyPath}
-          />
           <RunList runs={history.runs} locked={p.locked} onUndo={p.onUndo} onReceipt={p.onReceipt} />
         </>
       )}

@@ -65,6 +65,8 @@ export default function PlanDialog({ phase = 'review', problem = null, job = nul
   // throws on an open dialog.
   useEffect(() => {
     if (dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
+    // In a very low window the whole dialog scrolls. A run begins at its top, where the squares are.
+    if (phase === 'moving') dialogRef.current?.scrollTo(0, 0);
     dialogRef.current?.querySelector<HTMLElement>('[data-first]')?.focus();
   }, [phase]);
 
@@ -111,7 +113,7 @@ export default function PlanDialog({ phase = 'review', problem = null, job = nul
       onKeyDown={onKeyDown}
       aria-labelledby={`${id}-title`}
       aria-describedby={phase === 'review' || phase === 'out-of-date' ? `${id}-desc ${id}-notices` : `${id}-desc`}
-      className="dialog plan-dlg"
+      className="fr-dialog fr-panel fr-panel-clear"
     >
       <p role="status" className="sr-only"><span key={spoken.n}>{spoken.words}</span></p>
       {running ? (

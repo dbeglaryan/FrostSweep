@@ -14,33 +14,30 @@ interface Props {
   children: ReactNode;   // the options panel
 }
 
-/**
- * The folder card of sections 5.2 to 5.4: the folder, "Change folder", and the Options line that
- * opens the options under it.
- */
+/** The folder, "Change folder", and the Options line that opens the options under it. */
 export default function FolderCard({ folder, isProtected, service, menu, optionsLine, open, onToggle, locked, children }: Props) {
   const id = useId();
   const Icon = isProtected ? Lock : service ? Cloud : Folder;
   return (
-    <section aria-labelledby={`${id}-name`} className="card">
-      <div className="folder-head">
-        <span className="ficon" aria-hidden="true"><Icon size={16} /></span>
-        <div className="folder-name">
-          <h2 id={`${id}-name`} className="t-section wrap-anywhere">{baseName(folder)}</h2>
-          <p className="meta">{service ? `${folder} · Synced with ${service}` : folder}</p>
+    <section aria-labelledby={`${id}-name`} className="fr-panel">
+      <div className="fr-panel-head py-3">
+        <Icon className="fr-icon" aria-hidden="true" />
+        <div className="fr-grow">
+          <h2 id={`${id}-name`} className="wrap-anywhere">{baseName(folder)}</h2>
+          <p className="fr-small fr-quiet"><span className="fr-path">{folder}</span>{service && <>{' '}<span className="inline-block">· Synced with {service}</span></>}</p>
         </div>
         {menu}
       </div>
       <button
-        type="button" className="opts-btn" disabled={locked}
+        type="button" className="fold" disabled={locked}
         aria-expanded={open} aria-controls={open ? `${id}-options` : undefined} onClick={onToggle}
       >
-        <SlidersHorizontal size={16} aria-hidden="true" />
-        <span>Options:</span>
-        <span className="grow">{optionsLine}</span>
-        <ChevronDown size={16} aria-hidden="true" className={`chevron ${open ? 'rotate-180' : ''}`} />
+        <SlidersHorizontal className="fr-icon fr-icon-small" aria-hidden="true" />
+        <span className="fr-medium">Options:</span>
+        <span className="fr-grow">{optionsLine}</span>
+        <ChevronDown className="fr-icon fr-icon-small chevron" aria-hidden="true" />
       </button>
-      {open && <div id={`${id}-options`} className="opts-panel">{children}</div>}
+      {open && <div id={`${id}-options`} className="fold-body">{children}</div>}
     </section>
   );
 }

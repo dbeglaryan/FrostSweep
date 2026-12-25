@@ -15,6 +15,8 @@ let vite;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'error',
+    // A cache of its own: the test files run at the same time, and would replace each other's
+    cacheDir: 'node_modules/.vite/test-rules-view',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   });
   load.RulesView = (await vite.ssrLoadModule('/src/views/RulesView.tsx')).default;
@@ -40,7 +42,7 @@ const draw = (over = {}) => renderToStaticMarkup(createElement(load.RulesView, {
 test('a row per rule, each with an Edit button of its own name, and no field until one is edited', () => {
   const html = draw();
   for (const name of ['Images', 'Installers', 'Other Files']) assert.ok(html.includes(`aria-label="Edit the ${name} rule"`), name);
-  assert.match(html, /Goes to in\\Images/);
+  assert.match(html, /Goes to <span class="fr-path break-all">in\\Images<\/span>/, 'only the path is in the font for paths');
   assert.doesNotMatch(html, /Delete rule|<input(?![^>]*type="radio")|Save rules/);
   assert.match(html, /report_1\.pdf/, 'the number the engine adds to a name');
   assert.equal((html.match(/<b>/g) ?? []).length, 7, 'the seven things that are always left alone');
@@ -54,8 +56,8 @@ test('the rule being edited has its fields, each with its message, and a button 
   const folder = /<input id="rule-folder-images"[^>]*>/.exec(html)[0];
   assert.match(folder, /aria-invalid="true"/);
   const [problem] = /aria-describedby="([^"]*)"/.exec(folder)[1].split(' ');
-  assert.ok(html.includes(`id="${problem}" role="alert" class="field-problem">A rule cannot send files to a system folder.`));
-  for (const field of ['name', 'folder', 'types']) assert.ok(html.includes(`<label for="rule-${field}-images">`), field);
+  assert.match(html, new RegExp(`<p id="${problem}" role="alert" class="fr-hint fr-hint-error"><svg.*?</svg> A rule cannot send files to a system folder\\.</p>`));
+  for (const field of ['name', 'folder', 'types']) assert.ok(html.includes(`<label class="fr-label" for="rule-${field}-images">`), field);
   assert.match(html, /Delete rule/);
   assert.match(html, /You have unsaved changes\./);
   assert.match(html, /aria-keyshortcuts="Control\+S"[^>]*>Save rules/);
@@ -65,7 +67,7 @@ test('every refused save is read out, also the same one again while the focus is
   const html = draw({
     editing: 'images', problems: new Map([['images', { name: 'No name.', folder: 'No folder.', types: 'No type.' }]]),
   });
-  for (const words of ['No name.', 'No folder.', 'No type.']) assert.match(html, new RegExp(`<p [^>]*role="alert"[^>]*>${words}`));
+  for (const words of ['No name.', 'No folder.', 'No type.']) assert.match(html, new RegExp(`<p [^>]*role="alert"[^>]*><svg.*?</svg> ${words}</p>`));
   // A new key makes a new element, which is what a screen reader reads out.
   const row = source('components/rules/RuleRow.tsx');
   assert.equal(row.split('<p key={p.tries}').length - 1, 2);
@@ -83,7 +85,7 @@ test('the same words twice in a row are read out twice, in the status region tha
 test('a rule called Constructor has no message and no number that nobody gave it', () => {
   const saved = [{ name: 'constructor', extensions: [], destination: 'D:\\c' }, ...SAVED];
   const html = draw({ rules: draftsOf(saved), saved, editing: 'constructor' });
-  assert.doesNotMatch(html, /field-problem|aria-invalid/);
+  assert.doesNotMatch(html, /fr-hint-error|aria-invalid/);
   const options = renderToStaticMarkup(createElement(load.OptionsPanel, {
     options: { recursive: true, filters: {}, leftOut: ['constructor'], moveUnknown: false }, onChange() {}, rules: saved,
     folder: 'C:\\in', counts: { images: 2 }, locked: false,
@@ -144,12 +146,16 @@ test('files that fit no rule are one choice, the same on Rules and in the option
 
 test('a question is an alert dialog named by its title and described by its text, with one red button', () => {
   const html = renderToStaticMarkup(createElement(load.ConfirmDialog, {
-    title: 'Delete the Music rule?', text: 'Files stay.', cancel: 'Cancel', onCancel() {},
+    title: 'Delete the Music rule?', text: 'Files stay.', cancel: 'Keep the rule', onCancel() {},
     actions: [{ label: 'Delete rule', look: 'delete', onClick() {} }],
   }));
   const id = name => new RegExp(`${name}="([^"]+)"`).exec(html)[1];
   assert.match(html, /role="alertdialog"/);
   assert.ok(html.includes(`<h2 id="${id('aria-labelledby')}"`));
   assert.ok(html.includes(`<p id="${id('aria-describedby')}"`));
-  assert.equal(html.split('btn-del-final').length - 1, 1);
+  assert.equal(html.split('fr-button-risk-final').length - 1, 1);
+  // The safe button names what is kept, wherever something cannot be undone
+  const app = source('App.tsx');
+  const asked = app.split('<ConfirmDialog').slice(1).map(part => part.slice(0, part.indexOf('/>')));
+  assert.deepEqual(asked.map(part => /cancel="([^"]+)"/.exec(part)[1]), ['Keep the rule', 'Keep editing', 'Keep the history']);
 });

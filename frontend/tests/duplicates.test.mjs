@@ -18,6 +18,8 @@ let vite;
 before(async () => {
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'error',
+    // A cache of its own: the test files run at the same time, and would replace each other's
+    cacheDir: 'node_modules/.vite/test-duplicates',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   });
   load.DuplicatesView = (await vite.ssrLoadModule('/src/views/DuplicatesView.tsx')).default;
@@ -80,7 +82,7 @@ test('an older file service that sends no sizes still gets a report', () => {
 
 test('every place of every copy is listed from the folder, each with a button of its own name', () => {
   const html = draw(REPORT);
-  assert.match(html, /<div role="status"[^>]*><h2[^>]*>2 files have exact copies\. The extra copies use 187 MB\.<\/h2>/);
+  assert.match(html, /<div role="status"[^>]*><h2[^>]*>2 files have exact copies\. <span>The extra copies use 187 MB\.<\/span><\/h2>/);
   for (const place of ['setup-3.2 (1).exe', 'Installers\\setup-3.2.exe', 'old\\setup-3.2.exe', 'report.pdf', 'report (2).pdf']) {
     assert.ok(html.includes(`>Downloads\\${place}</span>`), place);
     assert.ok(html.includes(`aria-label="Show in folder: Downloads\\${place}"`), place);

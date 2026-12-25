@@ -13,7 +13,7 @@ interface Props {
 }
 
 /**
- * "Change folder" and its menu (section 5.5 of the design). Up and Down move, Home and End go to the
+ * "Change folder" and its menu. Up and Down move, Home and End go to the
  * ends, Enter chooses, and Esc closes the menu and gives the focus back to "Change folder".
  */
 export default function ChangeFolderMenu({ recent, onChooseAnother, onChoose, onClear, disabled, shortcut, keys }: Props) {
@@ -67,38 +67,38 @@ export default function ChangeFolderMenu({ recent, onChooseAnother, onChoose, on
   return (
     <div className="menu-anchor">
       <button
-        ref={button} type="button" disabled={disabled} className="btn"
-        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? `${id}-menu` : undefined}
+        ref={button} type="button" disabled={disabled} className="fr-button"
+        data-state={open ? 'open' : undefined} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? `${id}-menu` : undefined}
         onClick={() => { setStart('first'); setOpen(!open); }} onKeyDown={onButtonKey}
       >
-        Change folder <ChevronDown size={16} aria-hidden="true" />
+        Change folder <ChevronDown className="fr-icon fr-icon-small chevron" aria-hidden="true" />
       </button>
       {open && (
-        <div ref={menu} id={`${id}-menu`} role="menu" aria-label="Change folder" className="menu folder-menu" onKeyDown={onMenuKey}>
-          <button type="button" role="menuitem" tabIndex={-1} aria-keyshortcuts={keys} className="menu-row" onClick={choose(onChooseAnother)}>
-            <FolderOpen size={16} aria-hidden="true" />
-            <span className="grow">Choose another folder…</span>
-            <kbd>{shortcut}</kbd>
+        <div ref={menu} id={`${id}-menu`} role="menu" aria-label="Change folder" className="fr-menu" onKeyDown={onMenuKey}>
+          <button type="button" role="menuitem" tabIndex={-1} aria-keyshortcuts={keys} className="fr-menu-item" onClick={choose(onChooseAnother)}>
+            <FolderOpen className="fr-icon fr-icon-small" aria-hidden="true" />
+            <span className="fr-grow">Choose another folder…</span>
+            <kbd className="fr-key">{shortcut}</kbd>
           </button>
           {recent.length > 0 && (
             <>
-              <div role="separator" className="sep" />
+              <div role="separator" className="fr-menu-line" />
               <div role="group" aria-labelledby={`${id}-recent`}>
-                <div id={`${id}-recent`} role="presentation" className="mlabel">Recent folders</div>
+                <div id={`${id}-recent`} role="presentation" className="fr-small fr-faint px-2.5 pt-1.5 pb-0.5">Recent folders</div>
                 {recent.map(f => (
-                  <button key={f.path} type="button" role="menuitem" tabIndex={-1} className="menu-row" onClick={choose(() => onChoose(f.path))}>
-                    {f.line === f.path ? <Folder size={16} aria-hidden="true" /> : <Cloud size={16} aria-hidden="true" />}
-                    <span className="grow min-w-0">
+                  <button key={f.path} type="button" role="menuitem" tabIndex={-1} className="fr-menu-item" onClick={choose(() => onChoose(f.path))}>
+                    {f.line === f.path ? <Folder className="fr-icon fr-icon-small" aria-hidden="true" /> : <Cloud className="fr-icon fr-icon-small" aria-hidden="true" />}
+                    <span className="fr-grow">
                       <span className="block">{f.name}</span>
-                      <span className="sub">{f.line}</span>
+                      <span className={`block wrap-anywhere fr-quiet ${f.line === f.path ? 'fr-path' : 'fr-small'}`}>{f.line}</span>
                     </span>
                   </button>
                 ))}
               </div>
-              <div role="separator" className="sep" />
-              <button type="button" role="menuitem" tabIndex={-1} className="menu-row" onClick={choose(onClear)}>
-                <X size={16} aria-hidden="true" />
-                <span className="grow">Clear recent folders</span>
+              <div role="separator" className="fr-menu-line" />
+              <button type="button" role="menuitem" tabIndex={-1} className="fr-menu-item" onClick={choose(onClear)}>
+                <X className="fr-icon fr-icon-small" aria-hidden="true" />
+                <span className="fr-grow">Clear recent folders</span>
               </button>
             </>
           )}

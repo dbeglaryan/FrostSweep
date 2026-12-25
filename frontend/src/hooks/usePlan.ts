@@ -7,7 +7,7 @@ import {
   type Choice, type Shown,
 } from '../lib/planQueue';
 
-/** How long the options must stay the same before the plan is made again (section 4.6). */
+/** How long the options must stay the same before the plan is made again, so that typing a date asks once. */
 export const UPDATE_DELAY_MS = 300;
 
 const NO_RULES: CategoryData[] = [];
@@ -31,7 +31,7 @@ interface Target {
 }
 
 /**
- * The Tidy page's plan (section 4.6 of the design). Choosing a folder makes its plan at once, and
+ * The Tidy page's plan. Choosing a folder makes its plan at once, and
  * the plan is made again 300 ms after the last change of the options. Looking through never moves
  * anything: Move needs the plan's id, and only the plan dialog's Move sends it.
  */

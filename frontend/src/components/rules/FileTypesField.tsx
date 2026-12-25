@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { X } from 'lucide-react';
+import { CircleAlert, X } from 'lucide-react';
 import { typesChange } from '../../lib/rules';
 
 interface Props {
@@ -34,15 +34,15 @@ export default function FileTypesField({ id, types, typed, problem, tries, onTyp
     }
   };
   return (
-    <div className="field">
-      <label htmlFor={id}>File types</label>
-      <div className="tagfield">
+    <div>
+      <label className="fr-label" htmlFor={id}>File types</label>
+      <div className="fr-field types">
         {types.map(type => (
-          <span key={type} className="tag">
+          <span key={type} className="type">
             {type}
             {/* The button goes with its type, so the focus goes on to the input */}
             <button type="button" aria-label={`Remove ${type}`} onClick={() => { onRemove(type); input.current?.focus(); }}>
-              <X size={14} aria-hidden="true" />
+              <X className="fr-icon fr-icon-small" aria-hidden="true" />
             </button>
           </span>
         ))}
@@ -55,8 +55,8 @@ export default function FileTypesField({ id, types, typed, problem, tries, onTyp
       {/* The key makes the words new each time, so the same ones are read out again */}
       <p role="status" className="sr-only"><span key={said.n}>{said.words}</span></p>
       {/* The focus stays in the input when Enter adds nothing, so the reason is read out */}
-      {problem && <p key={tries} id={`${id}-problem`} role="alert" className="field-problem">{problem}</p>}
-      <p id={`${id}-hint`} className="meta">Type a file type such as .opus and press Enter.</p>
+      {problem && <p key={tries} id={`${id}-problem`} role="alert" className="fr-hint fr-hint-error"><CircleAlert className="fr-icon fr-icon-small" aria-hidden="true" /> {problem}</p>}
+      <p id={`${id}-hint`} className="fr-hint">Type a file type such as .opus and press Enter.</p>
     </div>
   );
 }

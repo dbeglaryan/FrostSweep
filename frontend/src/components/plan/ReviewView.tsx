@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, Search, Shield, ShieldCheck, X } from 'lucide-react';
+import { Link, Search, Shield, ShieldCheck } from 'lucide-react';
 import { getOrigins } from '../../api/client';
 import type { Plan } from '../../types';
 import { driveNotice, syncNotices, togetherLine } from '../../lib/details';
@@ -13,6 +13,7 @@ import {
 } from '../../lib/plan';
 import { keyShortcut } from '../../lib/shell';
 import { destinationText } from '../../lib/summary';
+import DialogClose from '../DialogClose';
 import Notice from '../Notice';
 import { ruleIcon } from '../ruleIcons';
 import PlanGroup from './PlanGroup';
@@ -97,6 +98,10 @@ export default function ReviewView({
   }, [query, applied]);
 
   const changeQuery = (value: string) => {
+    const body = bodyRef.current;
+    // Fewer rows would make the dialog lower at every key, and move the field while somebody types
+    if (value.trim() === '') body?.style.removeProperty('--body-h');
+    else if (query.trim() === '') body?.style.setProperty('--body-h', `${body.offsetHeight}px`);
     setQuery(value);
     if (value.trim() === '') setApplied('');
   };
@@ -169,25 +174,23 @@ export default function ReviewView({
   return (
     <>
       {/* Plain blocks, not header and footer, so the dialog adds no landmarks to the page. */}
-      <div className="dlg-head">
-        <div className="grow min-w-0">
-          <h2 id={`${id}-title`} className="t-title">{planDialogTitle(counts, plan.total_size_bytes)}</h2>
-          <p id={`${id}-desc`} className="dlg-desc">
+      <div className="fr-dialog-head dlg-head">
+        <div>
+          <h2 id={`${id}-title`}>{planDialogTitle(counts, plan.total_size_bytes)}</h2>
+          <p id={`${id}-desc`} className="wrap-anywhere">
             {planDescription(plan.folder, recursive, filterText, counts.move > 0)}
           </p>
         </div>
-        <button type="button" className="btn btn-icon" aria-label="Close" onClick={onCancel}>
-          <X size={16} aria-hidden="true" />
-        </button>
+        <DialogClose onClick={onCancel} />
       </div>
 
-      <div ref={bodyRef} className="dlg-body">
+      <div ref={bodyRef} className="fr-dialog-body dlg-body">
         {/* What needs the person comes first */}
         {problem && (
           <div className="notices">
             <Notice tone={problem.tone} title={problem.title} text={problem.text}>
               {problem.kind === 'destination' ? (
-                <button type="button" className="btn" onClick={() => onEditRule(null)}>Edit rules</button>
+                <button type="button" className="fr-button fr-button-small" onClick={() => onEditRule(null)}>Edit rules</button>
               ) : undefined}
             </Notice>
           </div>
@@ -195,17 +198,17 @@ export default function ReviewView({
         <div id={`${id}-notices`}>
           <PlanNotices id={`${id}-leaving`} notices={notices} asked onEditRule={onEditRule} />
         </div>
-        <div className="facts">
+        <div className="dlg-facts">
           {/* A plan that moves nothing makes no run, so there is nothing to undo either. */}
           {counts.move > 0 && !used && (
-            <p className="ok">
-              <ShieldCheck size={16} aria-hidden="true" />
-              <span><b>Nothing has moved yet.</b> Nothing is replaced or deleted, and you can undo the whole run later.</span>
+            <p>
+              <ShieldCheck className="fr-icon fr-icon-small fr-ok" aria-hidden="true" />
+              <span><b className="font-medium">Nothing has moved yet.</b> Nothing is replaced or deleted, and you can undo the whole run later.</span>
             </p>
           )}
           {counts.stay > 0 && (
             <p>
-              <Shield size={16} aria-hidden="true" />
+              <Shield className="fr-icon fr-icon-small" aria-hidden="true" />
               <span>
                 {stayLine(counts)}{' '}
                 <button type="button" className="btn-link" onClick={seeWhy}>See why</button>
@@ -214,62 +217,64 @@ export default function ReviewView({
           )}
           {together && (
             <p>
-              <Link size={16} aria-hidden="true" />
+              <Link className="fr-icon fr-icon-small" aria-hidden="true" />
               <span>{together}</span>
             </p>
           )}
         </div>
 
         <div ref={toolsRef} className="dlg-tools">
-          <div className="find">
-            <Search size={16} aria-hidden="true" />
+          <div className="fr-field">
+            <Search className="fr-icon fr-icon-small" aria-hidden="true" />
             <label className="sr-only" htmlFor={`${id}-find`}>Find a file in this plan</label>
             <input
-              ref={findRef} id={`${id}-find`} className="input" type="search" placeholder="Find a file in this plan"
+              ref={findRef} id={`${id}-find`} type="search" placeholder="Find a file in this plan"
               aria-keyshortcuts={keyShortcut('F', mac)} value={query}
               onChange={e => changeQuery(e.target.value)} onKeyDown={onFindKey}
             />
           </div>
-          <button type="button" className="btn" onClick={toggleAll} disabled={visible.length === 0}>
+          <button type="button" className="fr-button" onClick={toggleAll} disabled={visible.length === 0}>
             {allOpen ? 'Collapse all' : 'Expand all'}
           </button>
-          <p role="status" className="find-status">{found ? findStatus(applied, found.count) : ''}</p>
+          <p role="status" className="find-status fr-note">{found ? findStatus(applied, found.count) : ''}</p>
         </div>
 
-        {groups.map((g, i) => {
-          if (!visibleSet.has(g.folder)) return null;
-          const match = found?.groups.get(g.folder);
-          return (
-            <PlanGroup
-              key={g.folder} id={`${id}-g${i}`} groupKey={g.folder} folder={plan.folder}
-              icon={ruleIcon(g.categories[0])} title={joinAnd(g.categories.map(categoryLabel))}
-              destination={destinationText(plan.folder, g.folder)}
-              items={match?.items ?? g.items} size={match?.size ?? g.size}
-              open={isOpen(g.folder)} shown={(finding ? shownInFind : shown)[g.folder] ?? PAGE}
-              onToggle={toggle} onShowMore={showMore} origins={origins}
+        <div>
+          {groups.map((g, i) => {
+            if (!visibleSet.has(g.folder)) return null;
+            const match = found?.groups.get(g.folder);
+            return (
+              <PlanGroup
+                key={g.folder} id={`${id}-g${i}`} groupKey={g.folder} folder={plan.folder}
+                icon={ruleIcon(g.categories[0])} title={joinAnd(g.categories.map(categoryLabel))}
+                destination={destinationText(plan.folder, g.folder)}
+                items={match?.items ?? g.items} size={match?.size ?? g.size}
+                open={isOpen(g.folder)} shown={(finding ? shownInFind : shown)[g.folder] ?? PAGE}
+                onToggle={toggle} onShowMore={showMore} origins={origins}
+              />
+            );
+          })}
+          {visibleSet.has(STAY) && (
+            <StayGroup
+              id={`${id}-stay`} rows={foundStay ?? stay} count={found ? found.stay.length : counts.stay}
+              open={isOpen(STAY)} onToggle={() => toggle(STAY)} buttonRef={stayRef}
+              onAddRule={onAddRule} onEditRules={() => onEditRule(null)}
             />
-          );
-        })}
-        {visibleSet.has(STAY) && (
-          <StayGroup
-            id={`${id}-stay`} rows={foundStay ?? stay} count={found ? found.stay.length : counts.stay}
-            open={isOpen(STAY)} onToggle={() => toggle(STAY)} buttonRef={stayRef}
-            onAddRule={onAddRule} onEditRules={() => onEditRule(null)}
-          />
-        )}
+          )}
+        </div>
       </div>
 
-      <div className="dlg-foot">
-        <p className="msg">{used ? (outOfDate ? 'Review a new plan to see what changed.' : 'This plan cannot run any more.') : planFooter(counts)}</p>
-        <button data-first type="button" onClick={onCancel} className="btn">
+      <div className="fr-dialog-foot">
+        <p>{used ? (outOfDate ? 'Review a new plan to see what changed.' : 'This plan cannot run any more.') : planFooter(counts)}</p>
+        <button data-first type="button" onClick={onCancel} className="fr-button">
           {counts.move === 0 || (used && !outOfDate) ? 'Close' : 'Cancel'}
         </button>
         {/* The place of Move, which this plan no longer has */}
         {used && problem?.kind !== 'destination' && (
-          <button type="button" onClick={onReviewAgain} className="btn btn-main">Review a new plan</button>
+          <button type="button" onClick={onReviewAgain} className="fr-button fr-button-main">Review a new plan</button>
         )}
         {counts.move > 0 && !used && (
-          <button type="button" onClick={onApprove} className="btn btn-main">Move {countFiles(counts.move)}</button>
+          <button type="button" onClick={onApprove} className="fr-button fr-button-main">Move {countFiles(counts.move)}</button>
         )}
       </div>
     </>

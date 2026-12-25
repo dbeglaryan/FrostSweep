@@ -1,8 +1,9 @@
 // Run with: npm test
-// Sizes, counts, plurals, dates and durations, as section 7.2 of the design writes them. Each call
+// Sizes, counts, plurals, dates and durations, as every view writes them. Each call
 // names its locale, so the results are the same on any computer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   countFiles, countFileTypes, countFolders, countItems, countRuns, extraCopiesUse, formatCount, formatDate,
   formatDay, formatNumber, formatSize, formatTimeLeft, formatWhen, joinAnd, plural, receiptName, sentence,
@@ -14,7 +15,7 @@ const MB = 1024 ** 2;
 const GB = 1024 ** 3;
 
 test('sizes have one decimal below 10 and none from 10 up', () => {
-  // The examples of section 7.2
+  // One in each unit
   assert.deepEqual([48 * KB, 412 * KB, 4.2 * MB, 18 * MB, 1.2 * GB].map(size), ['48 KB', '412 KB', '4.2 MB', '18 MB', '1.2 GB']);
   // Both sides of 10, in each unit
   assert.equal(size(9.9 * KB), '9.9 KB');
@@ -65,41 +66,39 @@ test('plurals', () => {
 
 test('today, yesterday and other days', () => {
   const now = new Date(2026, 11, 24, 15, 0);
-  const gb = { locale: 'en-GB' };
-  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, gb), 'today at 14:02');
-  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, { ...gb, start: true }), 'Today at 14:02');
-  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now, gb), 'yesterday at 09:15');
-  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now, { ...gb, start: true }), 'Yesterday at 09:15');
-  assert.equal(formatWhen(new Date(2026, 11, 18, 9, 15), now, gb), '18 Dec 2026, 09:15');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now), 'today at 14:02');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, { start: true }), 'Today at 14:02');
+  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now), 'yesterday at 09:15');
+  assert.equal(formatWhen(new Date(2026, 11, 23, 9, 15), now, { start: true }), 'Yesterday at 09:15');
+  assert.equal(formatWhen(new Date(2026, 11, 18, 9, 15), now), '18 December 2026, 09:15');
   // Two days ago is a date, even at the same time of day
-  assert.equal(formatWhen(new Date(2026, 11, 22, 15, 0), now, gb), '22 Dec 2026, 15:00');
+  assert.equal(formatWhen(new Date(2026, 11, 22, 15, 0), now), '22 December 2026, 15:00');
   // Yesterday across a month and a year
-  assert.equal(formatWhen(new Date(2026, 1, 28, 23, 59), new Date(2026, 2, 1, 0, 1), gb), 'yesterday at 23:59');
-  assert.equal(formatWhen(new Date(2026, 11, 31, 22, 0), new Date(2027, 0, 1, 8, 0), gb), 'yesterday at 22:00');
+  assert.equal(formatWhen(new Date(2026, 1, 28, 23, 59), new Date(2026, 2, 1, 0, 1)), 'yesterday at 23:59');
+  assert.equal(formatWhen(new Date(2026, 11, 31, 22, 0), new Date(2027, 0, 1, 8, 0)), 'yesterday at 22:00');
   // The engine writes local times without a zone
-  assert.equal(formatWhen('2026-12-24T14:02:11', now, gb), 'today at 14:02');
-  assert.equal(formatWhen('not a time', now, gb), 'not a time');
+  assert.equal(formatWhen('2026-12-24T14:02:11', now), 'today at 14:02');
+  assert.equal(formatWhen('not a time', now), 'not a time');
 });
 
-test('the clock follows the locale: 24 hours or AM and PM', () => {
+test('the clock has 24 hours on every computer', () => {
   const now = new Date(2026, 11, 24, 15, 0);
-  const us = { locale: 'en-US' };
-  assert.equal(formatWhen(new Date(2026, 11, 24, 14, 2), now, us), 'today at 2:02 PM');
-  assert.equal(formatWhen(new Date(2026, 11, 18, 9, 15), now, us), '18 Dec 2026, 9:15 AM');
-  assert.equal(formatWhen(new Date(2026, 11, 24, 0, 5), now, us), 'today at 12:05 AM');
-  assert.equal(formatWhen(new Date(2026, 11, 24, 12, 0), now, us), 'today at 12:00 PM');
-  assert.equal(formatWhen(new Date(2026, 11, 24, 0, 5), now, { locale: 'de-DE' }), 'today at 00:05');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 0, 5), now), 'today at 00:05');
+  assert.equal(formatWhen(new Date(2026, 11, 24, 12, 0), now), 'today at 12:00');
+  // Nothing asks the computer how it writes a time
+  assert.doesNotMatch(readFileSync(new URL('../src/lib/format.ts', import.meta.url), 'utf8'), /hourCycle|hour12|toLocale|DateTimeFormat/);
 });
 
 test('months are never numbers alone', () => {
   for (let month = 0; month < 12; month++) {
-    assert.match(formatDate(new Date(2026, month, 1)), /^1 [A-Z][a-z]{2} 2026$/);
+    assert.match(formatDate(new Date(2026, month, 1)), /^1 [A-Z][a-z]{2,8} 2026$/);
   }
-  assert.equal(formatDay('2026-12-01'), '1 Dec 2026');
-  assert.equal(formatDay('2026-01-31'), '31 Jan 2026');
+  assert.equal(formatDate(new Date(2026, 9, 14)), '14 October 2026');
+  assert.equal(formatDay('2026-12-01'), '1 December 2026');
+  assert.equal(formatDay('2026-01-31'), '31 January 2026');
 });
 
-test('the time left while moving (section 5.9)', () => {
+test('the time left while moving', () => {
   // Nothing in the first 5 seconds, and nothing when 10 seconds or less are left
   assert.equal(formatTimeLeft(300, 4), null);
   assert.equal(formatTimeLeft(10, 30), null);
@@ -122,7 +121,7 @@ test('lists are joined with "and"', () => {
   // The reasons a file did not move are whole clauses, so a comma keeps the last two apart
   assert.equal(joinAnd(['a', 'b', 'c'], true), 'a, b, and c');
   assert.equal(joinAnd(['a', 'b'], true), 'a and b');
-  assert.equal(sentence('changed after 1 Dec 2026'), 'Changed after 1 Dec 2026');
+  assert.equal(sentence('changed after 1 December 2026'), 'Changed after 1 December 2026');
 });
 
 test('the name offered for a receipt', () => {

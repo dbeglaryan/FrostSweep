@@ -8,7 +8,7 @@ import {
   reasonsLine, relativeTo, stayLine, stayRows,
 } from '../src/lib/plan.ts';
 
-// "File types to sort" ticks whole rules (section 5.4). A type belongs to the first rule that lists
+// "File types to sort" ticks whole rules. A type belongs to the first rule that lists
 // it, as the engine sorts, so ".JPG" in documents is image's.
 const RULES = [
   { name: 'image', extensions: ['.jpg', '.png'], destination: '/d/Image' },
@@ -58,16 +58,16 @@ test('a type a ticked rule takes as part of a longer one can still move', () => 
 test('filters are described in one sentence', () => {
   assert.equal(describeFilters({}), '');
   assert.equal(describeFilters({ ext_blacklist: ['.tmp'], min_size_mb: 0 }, 'en-US'), 'At least 0 MB and no .tmp files.');
-  assert.equal(describeFilters({ after_date: '2026-12-01', min_size_mb: 1 }, 'en-US'), 'Changed after 1 Dec 2026 and at least 1 MB.');
+  assert.equal(describeFilters({ after_date: '2026-12-01', min_size_mb: 1 }, 'en-US'), 'Changed after 1 December 2026 and at least 1 MB.');
   assert.equal(
     describeFilters({ before_date: '2026-01-31', max_size_mb: 2.5, ext_whitelist: ['.pdf', '.docx'], ext_blacklist: ['.iso', '.tmp'] }, 'en-US'),
-    'Changed before 31 Jan 2026, at most 2.5 MB, only .pdf and .docx files and no .iso or .tmp files.');
+    'Changed before 31 January 2026, at most 2.5 MB, only .pdf and .docx files and no .iso or .tmp files.');
   // An empty list of allowed types lets nothing through
   assert.equal(describeFilters({ ext_whitelist: [] }), 'No file types.');
 });
 
 test('the plan is grouped by the folder files go into, most files first', () => {
-  // Section 5.8: one group per destination, so one rule with two folders is two groups
+  // One group per destination, so one rule with two folders is two groups
   const item = (category, target) => ({ source: 's', target, category, size: 2, renamed: false });
   const g = moveGroups([item('b', 'C:\\o\\b\\1'), item('a', '/o/x/1'), item('a', '/o/y/2'), item('a', '/o/y/3')]);
   assert.deepEqual(g.map(x => [x.folder, x.categories, x.items.length, x.size]), [

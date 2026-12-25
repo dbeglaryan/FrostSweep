@@ -1,10 +1,13 @@
-// Sizes, counts, plurals, dates and durations, in the words of section 7.2 of the design.
-// Digit grouping and the 12 or 24-hour clock follow the system's locale. Every function takes a
-// locale as its last argument, so tests get the same result on any computer.
+// Sizes, counts, plurals, dates and durations, in one place so that every view writes them the same way.
+// Digit grouping follows the system's locale. The functions that need it take a locale as their last
+// argument, so tests get the same result on any computer. Dates and times are written as English words
+// with a 24-hour clock everywhere, as the app is in English.
 
 const UNITS = ['KB', 'MB', 'GB', 'TB', 'PB'];
 // The words around a date are English, so its month is too. A month is never a number alone.
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+];
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
@@ -86,7 +89,7 @@ export function extraCopiesUse(n: number, locale?: string): string {
 
 /**
  * "a", "a and b", "a, b and c". With serialComma, "a, b, and c": the reasons a file could not move
- * are whole clauses, and the comma keeps the last two apart (section 6.2).
+ * are whole clauses, and the comma keeps the last two apart.
  */
 export function joinAnd(parts: string[], serialComma = false): string {
   if (parts.length <= 1) return parts.join('');
@@ -101,41 +104,33 @@ export function sentence(phrase: string): string {
 
 const twoDigits = (n: number) => String(n).padStart(2, '0');
 
-/** Whether the locale's clock has AM and PM. */
-export function uses12Hours(locale?: string): boolean {
-  const cycle = new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions().hourCycle;
-  return cycle === 'h11' || cycle === 'h12';
+/** "14:02", on every computer. */
+export function formatTime(date: Date): string {
+  return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
 }
 
-/** "14:02" or "2:02 PM", by the locale's clock. The words stay English either way. */
-export function formatTime(date: Date, locale?: string): string {
-  const h = date.getHours();
-  const m = twoDigits(date.getMinutes());
-  return uses12Hours(locale) ? `${(h + 11) % 12 + 1}:${m} ${h < 12 ? 'AM' : 'PM'}` : `${twoDigits(h)}:${m}`;
-}
-
-/** "18 Dec 2026". */
+/** "18 December 2026". */
 export function formatDate(date: Date): string {
   return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 }
 
-/** A date field's value, "2026-12-01", as "1 Dec 2026". Read as written, so no time zone moves it. */
+/** A date field's value, "2026-12-01", as "1 December 2026". Read as written, so no time zone moves it. */
 export function formatDay(isoDay: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
   return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}` : isoDay;
 }
 
 /**
- * When something happened: "today at 14:02", "yesterday at 09:15", otherwise "18 Dec 2026, 09:15".
+ * When something happened: "today at 14:02", "yesterday at 09:15", otherwise "18 December 2026, 09:15".
  * With start, the first word has a capital: "Today at 14:02". A time the engine wrote without a
  * zone, such as "2026-12-24T14:02:11", is read as this computer's time, which is how it was written.
  */
 export function formatWhen(
-  when: Date | string, now: Date = new Date(), { start = false, locale }: { start?: boolean; locale?: string } = {},
+  when: Date | string, now: Date = new Date(), { start = false }: { start?: boolean } = {},
 ): string {
   const date = typeof when === 'string' ? new Date(when) : when;
   if (Number.isNaN(date.getTime())) return typeof when === 'string' ? when : '';
-  const time = formatTime(date, locale);
+  const time = formatTime(date);
   const sameDay = (a: Date, b: Date) =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   if (sameDay(date, now)) return `${start ? 'Today' : 'today'} at ${time}`;
@@ -146,7 +141,7 @@ export function formatWhen(
 }
 
 /**
- * The time left while files move (section 5.9), or null while it is too early to guess or too
+ * The time left while files move, or null while it is too early to guess or too
  * little is left to matter. Below a minute it is rounded to 10 seconds, below an hour to minutes.
  */
 export function formatTimeLeft(secondsLeft: number, secondsElapsed: number): string | null {
@@ -162,7 +157,7 @@ export function formatTimeLeft(secondsLeft: number, secondsElapsed: number): str
   return 'More than an hour left';
 }
 
-/** The name "Save receipt…" offers (section 5.10): "FrostSweep receipt 2026-12-24 14-02.csv". */
+/** The name "Save receipt…" offers: "FrostSweep receipt 2026-12-24 14-02.csv". */
 export function receiptName(date: Date): string {
   const day = `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
   return `FrostSweep receipt ${day} ${twoDigits(date.getHours())}-${twoDigits(date.getMinutes())}.csv`;

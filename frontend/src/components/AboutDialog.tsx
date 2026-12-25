@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
-import { Copy, ExternalLink, X } from 'lucide-react';
+import { Copy, ExternalLink } from 'lucide-react';
 import { useModal } from '../hooks/useModal';
 import { detailsText, serviceLine, shownVersion, versionMismatch, type AppInfo } from '../lib/about';
+import DialogClose from './DialogClose';
 import FrostSweepMark from './FrostSweepMark';
 
 interface Props {
@@ -33,33 +34,35 @@ export default function AboutDialog({ info, computer, onSource, onClose }: Props
 
   return (
     <dialog
-      ref={dialog} className="dialog small-dlg mid-dlg about-dlg" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}
+      ref={dialog} className="fr-dialog fr-dialog-small fr-panel fr-panel-clear" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}
       // Some Chromium builds never fire "close", so Escape is caught at "cancel" as well
       onCancel={e => { e.preventDefault(); onClose(); }} onClose={onClose}
     >
-      <div className="dlg-head">
-        <FrostSweepMark size={40} />
-        <div className="grow min-w-0">
-          <h2 id={`${id}-title`} className="t-title">FrostSweep</h2>
-          {version !== null && <p className="text-text-2">Version {version}</p>}
+      <div className="fr-dialog-head dlg-head">
+        <div className="fr-line gap-4">
+          <FrostSweepMark large />
+          <div>
+            <h2 id={`${id}-title`}>FrostSweep</h2>
+            {version !== null && <p>Version {version}</p>}
+          </div>
         </div>
-        <button type="button" className="btn btn-icon" aria-label="Close" onClick={onClose}><X size={16} aria-hidden="true" /></button>
+        <DialogClose onClick={onClose} />
       </div>
-      <div className="small-dlg-text">
+      <div className="fr-dialog-body dlg-body">
         <p id={`${id}-text`}>Sorts a folder into folders, shows the plan first, and can undo it.</p>
-        <dl className="about-facts">
+        <dl className="fr-facts">
           <dt>App</dt><dd>{info.app ?? 'Open in a browser'}</dd>
           <dt>File service</dt><dd>{serviceLine(info)}{mismatch && ` ${mismatch.text}`}</dd>
           <dt>Privacy</dt><dd>Works offline. Your files and their names never leave {computer}.</dd>
         </dl>
-        <p role="status" className="meta"><span key={said.n}>{said.words}</span></p>
+        <p role="status" className="said fr-small fr-quiet"><span key={said.n}>{said.words}</span></p>
       </div>
-      <div className="dlg-foot">
-        <button type="button" className="btn" onClick={copy}><Copy size={16} aria-hidden="true" /> Copy details</button>
+      <div className="fr-dialog-foot">
+        <button type="button" className="fr-button" onClick={copy}><Copy className="fr-icon" aria-hidden="true" /> Copy details</button>
         {onSource && (
-          <button type="button" className="btn" onClick={openSource}><ExternalLink size={16} aria-hidden="true" /> Source code</button>
+          <button type="button" className="fr-button" onClick={openSource}><ExternalLink className="fr-icon" aria-hidden="true" /> Source code</button>
         )}
-        <button ref={first} type="button" className="btn dlg-end" onClick={onClose}>Close</button>
+        <button ref={first} type="button" className="fr-button dlg-end" onClick={onClose}>Close</button>
       </div>
     </dialog>
   );

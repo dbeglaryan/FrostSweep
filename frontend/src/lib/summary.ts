@@ -1,12 +1,19 @@
-// The words and rows of the summary on the Tidy page (sections 5.3, 5.7 and 5.11 of the design).
+// The words and rows of the summary on the Tidy page.
 // Every number comes from the plan, which is already made, so the summary always adds up.
 //
 // Runtime imports name the .ts file, so the unit tests can load this module in Node.
 import type { Plan, PlanItem } from '../types';
 import type { RowDetail } from './details.ts';
 import { baseName } from './errors.ts';
-import { countFiles, countItems, formatCount, formatSize, joinAnd, plural } from './format.ts';
-import { moveGroups, reasonsLine, relativeTo, type PlanCounts } from './plan.ts';
+import { countItems, formatCount, formatSize, joinAnd, plural } from './format.ts';
+import { categoryLabel, moveGroups, reasonsLine, relativeTo, type PlanCounts } from './plan.ts';
+
+/** A line with a path in it, in its parts: only the path is in the font for paths. */
+export interface PathWords {
+  before: string;
+  path?: string;
+  after?: string;
+}
 
 /** One row of "Where files will go": a folder files go into, and the rules that send them there. */
 export interface Destination {
@@ -14,7 +21,6 @@ export interface Destination {
   categories: string[];  // most files first; almost always one
   files: number;
   size: number;
-  share: number;         // the row's files as a part of the largest row's, from 0 to 1
   details?: RowDetail[]; // that its files leave a synced folder or this drive, when some do
 }
 
@@ -37,27 +43,44 @@ function groupDetails(items: PlanItem[], locale?: string): RowDetail[] {
 }
 
 /**
- * One row per folder that files go into, most files first. The largest row has a full line. The
- * groups of the plan dialog are the same, in the same order.
+ * One row per folder that files go into, most files first. The groups of the plan dialog are the same,
+ * in the same order.
  */
 export function destinations(items: PlanItem[]): Destination[] {
-  const groups = moveGroups(items);
-  const most = groups[0]?.items.length ?? 0;
-  return groups.map(g => {
+  return moveGroups(items).map(g => {
     const details = groupDetails(g.items);
     return {
       folder: g.folder,
       categories: g.categories,
       files: g.items.length,
       size: g.size,
-      share: most > 0 ? g.items.length / most : 0,
       ...(details.length > 0 ? { details } : {}),
     };
   });
 }
 
+/** The whole folder as shares: the files each destination gets, and the items that stay. */
+export interface ShareOfAll {
+  pieces: number[];  // in the order of the rows
+  stay: number;
+  label: string;     // the same in words
+}
+
+/** What the strip in the summary shows, and its words for a screen reader: "Images 74, Documents 58, staying 53". */
+export function shareOfAll(rows: Pick<Destination, 'categories' | 'files'>[], stay: number, locale?: string): ShareOfAll {
+  const words = rows.map(r => `${joinAnd(r.categories.map(categoryLabel))} ${formatCount(r.files, locale)}`);
+  if (stay > 0) words.push(`staying ${formatCount(stay, locale)}`);
+  return { pieces: rows.map(r => r.files), stay, label: words.join(', ') };
+}
+
+/** The first sentence of a title, which is the answer, and what follows it, which stands quietly under it. */
+export function answerAndRest(title: string): [string, string | undefined] {
+  const end = title.indexOf('. ');
+  return end < 0 ? [title, undefined] : [title.slice(0, end + 1), title.slice(end + 2)];
+}
+
 /**
- * Where a destination is, as section 7.2 shows it: from the tidied folder when it is inside it
+ * Where a destination is: from the tidied folder when it is inside it
  * ("Downloads\Images"), else in full.
  */
 export function destinationText(folder: string, path: string): string {
@@ -95,7 +118,7 @@ export function itemsLine(folder: string, c: PlanCounts, locale?: string, size: 
   return `${items} (${formatSize(size.bytes, locale)}${out.length > 0 ? `, without ${joinAnd(out)}` : ''}).`;
 }
 
-/** Which state of sections 5.2 to 5.7 the summary is in, or null while there is nothing to say. */
+/** Which state the summary is in, or null while there is nothing to say. */
 export type SummaryState = 'down' | 'looking' | 'problem' | 'tidied' | 'filters' | 'nothing' | 'plan' | null;
 
 /**
@@ -128,16 +151,11 @@ export function lookingThrough(s: { serviceDown: boolean; waiting: 'look' | 'upd
   return !s.serviceDown && s.waiting === 'look';
 }
 
-/** Under "Nothing needs to move." (section 5.7): why each item stays. */
+/** Under "Nothing needs to move.": why each item stays. */
 export function nothingLine(folder: string, c: PlanCounts, locale?: string): string {
   const name = baseName(folder);
   if (c.total === 0) return `There are no files in ${name}.`;
   const reasons = reasonsLine(c.reasons, locale, c.service);
   if (c.total === 1) return `The only item in ${name} is in place or stays for a reason: ${reasons}.`;
   return `All ${formatCount(c.total, locale)} items are in place or stay for a reason: ${reasons}.`;
-}
-
-/** "88 files · 318 MB" on a row of "Where files will go". */
-export function rowCount(d: Pick<Destination, 'files' | 'size'>, locale?: string): string {
-  return `${countFiles(d.files, locale)} · ${formatSize(d.size, locale)}`;
 }

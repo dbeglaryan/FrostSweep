@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
-import { CircleCheck, Info, Square, X } from 'lucide-react';
+import { CircleCheck, Info, Square } from 'lucide-react';
 import type { JobStatus } from '../api/client';
 import type { UndoRun } from '../types';
 import { useSpoken } from '../hooks/useSpoken';
@@ -7,12 +7,14 @@ import { showLabel } from '../lib/copies';
 import { baseName, notPutBackProblem, type Problem } from '../lib/errors';
 import { countFiles } from '../lib/format';
 import {
-  doneLine, doneShare, notBackLines, nowPuttingBack, puttingBackTitle, UNDO_STOP_LINE, undoQuestion,
+  notBackLines, nowPuttingBack, puttingBackTitle, UNDO_STOP_LINE, undoQuestion,
   type UndoPhase, type UndoReport,
 } from '../lib/run';
+import DialogClose from './DialogClose';
 import Notice from './Notice';
+import NowLine from './NowLine';
 import PathButton, { type PathActions } from './PathButton';
-import Line from './tidy/Line';
+import Squares from './Squares';
 import WhichFiles from './WhichFiles';
 
 interface Props extends Omit<PathActions, 'onOpenFolder'> {
@@ -87,7 +89,7 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
   return (
     <dialog
       ref={dialogRef} role={phase === 'ask' ? 'alertdialog' : undefined}
-      className={`dialog small-dlg${report ? ' mid-dlg' : ''}`}
+      className="fr-dialog fr-dialog-small fr-panel fr-panel-clear"
       aria-labelledby={`${id}-title`} aria-describedby={problem ? `${id}-problem ${id}-text` : `${id}-text`}
       // Some Chromium builds never fire "close", so Escape is caught at "cancel" as well
       onCancel={e => { e.preventDefault(); close(); }}
@@ -95,23 +97,26 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
       onKeyDown={onKeyDown}
     >
       <p role="status" className="sr-only"><span key={spoken.n}>{spoken.words}</span></p>
-      <div className="dlg-head">
-        {report && <Icon size={20} aria-hidden="true" className={report.all ? 'dlg-state text-ok' : 'dlg-state text-accent'} />}
-        <div className="grow min-w-0">
+      <div className={running ? 'fr-dialog-head dlg-head dlg-live' : 'fr-dialog-head dlg-head'}>
+        <div className={report ? 'dlg-outcome' : undefined}>
+          {report && <Icon className={report.all ? 'fr-icon fr-ok' : 'fr-icon fr-quiet'} aria-hidden="true" />}
           {/* Stop cannot be pressed twice, so while it stops the title has the focus */}
-          <h2 id={`${id}-title`} data-first={phase === 'stopping' || undefined} tabIndex={-1} className="t-title max-w-fit wrap-anywhere">{title}</h2>
+          <h2 id={`${id}-title`} data-first={phase === 'stopping' || undefined} tabIndex={-1} className="max-w-fit wrap-anywhere">{title}</h2>
         </div>
-        {!running && (
-          <button type="button" className="btn btn-icon" aria-label="Close" onClick={close}><X size={16} aria-hidden="true" /></button>
-        )}
+        {running ? (
+          <button data-first={phase === 'back' || undefined} type="button" className="fr-button" disabled={phase === 'stopping'} onClick={p.onStop}>
+            <Square className="fr-icon" aria-hidden="true" /> {phase === 'stopping' ? 'Stopping…' : 'Stop'}
+          </button>
+        ) : <DialogClose onClick={close} />}
       </div>
-      <div className="small-dlg-text">
+      <div className="fr-dialog-body dlg-body">
         {problem && (
           <div id={`${id}-problem`} className="notices"><Notice tone={problem.tone} title={problem.title} text={problem.text} /></div>
         )}
         {/* A question about a run that is no longer in the history has nothing left to say */}
-        {!missingRun && <p id={`${id}-text`}>{text}</p>}
-        {running && <div className="overall"><Line name="Progress of putting back" value={doneShare(job)} label={doneLine(job, files ?? 0)} /></div>}
+        {running ? <NowLine id={`${id}-text`} words={text ?? ''} name={job?.file ? baseName(job.file) : null} />
+          : !missingRun && <p id={`${id}-text`} className="fr-quiet wrap-anywhere">{text}</p>}
+        {running && <Squares tall name="Progress of putting back" job={job} files={files} />}
         {report && (notBack || report.kept) && (
           <div className="notices">
             {notBack && (
@@ -122,7 +127,7 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
             {report.kept && (
               <Notice tone="info" title={report.kept.title} text={report.kept.text}>
                 {report.kept.list.length > 0 ? <WhichFiles label="Show which" list={report.kept.list} about={report.kept.title} /> : (
-                  <PathButton
+                  <PathButton small
                     label={p.onShow ? showLabel(p.platform) : 'Copy path'} name={baseName(report.kept.path)}
                     act={() => (p.onShow ?? p.onCopyPath)(report.kept!.path)}
                   />
@@ -132,29 +137,22 @@ export default function UndoDialog({ phase, run, files, job, problem, report, ch
           </div>
         )}
       </div>
-      <div className="dlg-foot">
-        {running && (
-          <>
-            <p className="msg">{UNDO_STOP_LINE}</p>
-            <button data-first={phase === 'back' || undefined} type="button" className="btn" disabled={phase === 'stopping'} onClick={p.onStop}>
-              <Square size={16} aria-hidden="true" /> {phase === 'stopping' ? 'Stopping…' : 'Stop'}
-            </button>
-          </>
-        )}
+      <div className="fr-dialog-foot">
+        {running && <p>{UNDO_STOP_LINE}</p>}
         {phase === 'ask' && run && (
           <>
-            {looks && <p className="msg">{looks}</p>}
-            <button data-first type="button" className="btn" onClick={p.onCancel}>Cancel</button>
+            {looks && <p className="wrap-anywhere">{looks}</p>}
+            <button data-first type="button" className="fr-button" onClick={p.onCancel}>Cancel</button>
             {missingRun
-              ? <button type="button" className="btn btn-main" onClick={p.onOpenHistory}>Open History</button>
-              : <button type="button" className="btn btn-main" onClick={p.onPutBack}>Put back {countFiles(run.count)}</button>}
+              ? <button type="button" className="fr-button fr-button-main" onClick={p.onOpenHistory}>Open History</button>
+              : <button type="button" className="fr-button fr-button-main" onClick={p.onPutBack}>Put back {countFiles(run.count)}</button>}
           </>
         )}
         {report && (
           <>
-            <p className="msg">{looks}</p>
-            {more > 0 && <button type="button" className="btn" onClick={p.onPutBack}>Put back {countFiles(more)}</button>}
-            <button data-first type="button" className="btn btn-main" onClick={p.onDone}>Done</button>
+            {looks && <p className="wrap-anywhere">{looks}</p>}
+            {more > 0 && <button type="button" className="fr-button" onClick={p.onPutBack}>Put back {countFiles(more)}</button>}
+            <button data-first type="button" className="fr-button fr-button-main" onClick={p.onDone}>Done</button>
           </>
         )}
       </div>

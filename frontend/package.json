@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --test \"tests/**/*.test.mjs\"",
+    "test": "node src/frost/build.mjs --check && node --test src/frost/test.mjs \"tests/**/*.test.mjs\"",
     "preview": "vite preview"
   },
   "dependencies": {

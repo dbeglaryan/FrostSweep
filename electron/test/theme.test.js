@@ -10,16 +10,10 @@ const path = require('node:path');
 const DIST = path.join(__dirname, '..', 'dist');
 const theme = require(path.join(DIST, 'theme.js'));
 
-// The window colours must be the page's own tokens, or the window flashes a different colour.
-const CSS = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'index.css'), 'utf8');
-function token(selector, name) {
-  const start = CSS.indexOf(`${selector} {`);
-  assert.ok(start >= 0, `index.css has ${selector}`);
-  const body = CSS.slice(start, CSS.indexOf('}', start));
-  return body.match(new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6});`))[1];
-}
-const LIGHT = { bg: token(':root, [data-theme=light]', 'bg'), text: token(':root, [data-theme=light]', 'text') };
-const DARK = { bg: token('[data-theme=dark]', 'bg'), text: token('[data-theme=dark]', 'text') };
+// The window colours must be those of the page, or the window flashes a different colour.
+const { color } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'frost', 'tokens.json'), 'utf8'));
+const LIGHT = { bg: color.clear.light, text: color.text.light };
+const DARK = { bg: color.clear.dark, text: color.text.dark };
 
 let root;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'frostsweep-theme-')); });
@@ -53,7 +47,7 @@ test('the starting page uses the tokens of both themes, the mark and no script',
   assert.ok(url.startsWith('data:text/html;charset=utf-8,'));
   const html = decodeURIComponent(url.slice(url.indexOf(',') + 1));
   for (const colour of [LIGHT.bg, LIGHT.text, DARK.bg, DARK.text]) assert.ok(html.includes(colour), colour);
-  assert.match(html, /@media \(prefers-color-scheme:dark\)\{html\{color-scheme:dark;background:#12181B/);
+  assert.ok(html.includes(`@media (prefers-color-scheme:dark){html{color-scheme:dark;background:${DARK.bg}`));
   assert.match(html, /<svg width="48" height="48" aria-hidden="true" /);
   assert.ok(html.includes('Starting FrostSweep\u2026'));
   assert.ok(!/<script/i.test(html));
