@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .jobs import UNWATCHED, Watch
 from .rules import compile_rules
@@ -62,7 +62,12 @@ def apply_filters(
 def _parse_date(date_str: str | None) -> float | None:
     if not date_str:
         return None
+    # Raises ValueError for text that is no date. Without its filter, a run would move more files
+    # than asked.
+    day = datetime.strptime(date_str, '%Y-%m-%d')
     try:
-        return datetime.strptime(date_str, '%Y-%m-%d').timestamp()
-    except ValueError:
-        return None
+        return day.timestamp()
+    except (OSError, OverflowError, ValueError):
+        # Too early or too late for this system's clock, as 1969 is on Windows. The date field
+        # sends such years while someone types. As a day of UTC it is less than a day off.
+        return day.replace(tzinfo=timezone.utc).timestamp()

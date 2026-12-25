@@ -10,6 +10,7 @@ One JSON-lines file per run. The first line describes the run. Every other line 
            real=[...]: where each of them really leads, links resolved
   moved    the file is at dst
   failed   nothing moved, also because the run was stopped before it came to this item
+           why=sentence: the reason, for the exported log
   undoing  about to move dst back to "to"
            at=path: where the file was, when a later run had moved it on from dst
            via=[[run, item], ...]: the items of those later runs, which this puts back too
@@ -199,13 +200,13 @@ class Run:
         except OSError as e:
             logger.error(f"Undo journal write failed: {e}")
 
-    def never_started(self, items: list[int]) -> None:
+    def never_started(self, items: list[int], why: str) -> None:
         """Record that a stopped run did not come to these items, in one write: there can be
         thousands. If it fails, recovery finds the files where they were."""
         for n in items:
-            self.items[n]['s'] = 'failed'
+            self.items[n].update(s='failed', why=why)
         try:
-            self._append([{'n': n, 's': 'failed'} for n in items], sync=True)
+            self._append([{'n': n, 's': 'failed', 'why': why} for n in items], sync=True)
         except OSError as e:
             logger.error(f"Undo journal write failed: {e}")
 
@@ -527,12 +528,30 @@ def newest_undoable(runs: list[Run]) -> Run | None:
 
 
 def log_rows(run: Run) -> list[dict[str, Any]]:
-    """The run in the shape of the CSV export."""
-    return [
-        {'time': i.get('time', ''), 'original_path': i['src'], 'new_path': i['dst'],
-         'category': i.get('category', ''), 'dry_run': False}
-        for i in run.items.values() if i['s'] not in ('plan', 'failed')
-    ]
+    """The run in the shape of the CSV export: each file it was to move, and what came of it.
+
+    state is 'moved', 'back' (Undo put it back, at the time put_back), 'gone' (Undo did not find
+    it) or 'not_moved', for the reason why. Records of earlier versions give no reason. put_back_as
+    is where Undo put a file whose old name was taken by then: another file is at original_path.
+    """
+    rows: list[dict[str, Any]] = []
+    for i in run.items.values():
+        if i['s'] == 'plan':
+            continue  # on a drive that is not connected, so what came of it is not known
+        # A file the run put back itself is one it did not move, though its name can be new.
+        stayed = i['s'] == 'failed' or bool(i.get('during'))
+        back = i['s'] == 'undone' and not stayed
+        to = i.get('to', i['src'])
+        rows.append({
+            'time': i.get('time', ''), 'original_path': i['src'],
+            'new_path': i['dst'] if not stayed else i.get('to', '') if i.get('during') else '',
+            'category': i.get('category', ''), 'dry_run': False,
+            'state': 'not_moved' if stayed else {'undone': 'back', 'gone': 'gone'}.get(i['s'], 'moved'),
+            'put_back': i.get('back', '') if i['s'] == 'undone' else '',
+            'why': i.get('why', '') if stayed else '',
+            'put_back_as': to if back and path_key(to) != path_key(i['src']) else '',
+        })
+    return rows
 
 
 def has_runs(folder: str) -> bool:

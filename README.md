@@ -94,6 +94,8 @@ The **Appearance** choice is not in them. The page keeps it in its own storage, 
 
 `frostsweep_config.json` holds the whole list of rules (the file calls them categories), so a rule you delete stays deleted after a restart. A file you write by hand is used as it is: rules it does not list are not added. Without any rules in it, the defaults are used.
 
+A save writes the file whole or not at all, so a full disk or a power cut never leaves half of one, and a save that fails is an error and changes nothing. If the file is damaged when FrostSweep starts, it is kept beside the new one, as `frostsweep_config.json.damaged-` with the date and time, and FrostSweep starts with the default rules. If it is there but cannot be read, for example because another program has it open, the default rules are in use, and nothing is saved until it can be read again. A page that loaded the default rules before that could still send them as the whole list, so the first `PUT /api/config` after it that changes or leaves out one of your own rules keeps a copy of the file first, as `frostsweep_config.json.before-` with the date and time. `warnings` says so in each case (see [Warnings about the categories](#warnings-about-the-categories)).
+
 A new install starts with the rules Images, Documents, Installers, Archives, Music and Video, each moving files into a folder of the same name in Downloads, and Other Files for the files that fit none of them. Settings saved by an earlier version keep their rules, names and folders exactly. An install that has already been used, which shows in `recent_folders.json` or a run in the `runs` folder, but never saved settings keeps the earlier defaults (documents, image, music, video, setup_files and compressed_files, into `Downloads/PDF`, `Image`, `Music`, `Video`, `EXE` and `ZIP`), because its files are already in those folders. The backend saves the settings when it first starts, so a later start never takes a new install for an older one.
 
 A new install's settings also hold `"frostsweep:defaults": 2`, which says that they started with the new defaults. It is no rule, because its value is not a list, and every save keeps it. A folder left blank or out stands for the default folder of the defaults the settings started with. So in settings without that mark, such as those an earlier version saved, Documents gets `Downloads/PDF`, beside the files that version put there, and not a second folder, `Downloads/Documents`. A rule only one of the defaults has, such as `setup_files` or `installers`, gets that one's folder, and any other rule `Downloads/<Name>`, such as `Downloads/3D Models`.
@@ -168,6 +170,8 @@ FROSTSWEEP_TOKEN="choose something long" python backend/main.py --port 19600 --c
 
 With `--port 0` the backend takes any free port. Once it listens, it prints `FrostSweep listens on port` and the number on a line of its own. The desktop shell starts it that way and calls it only after that line, so it never sends the secret to another program that took a port first.
 
+With `--parent-pid` and the number of a process, the backend ends when that process is gone. The desktop shell passes its own number, because it cannot stop the backend when it crashes or is killed. A run or an Undo is stopped then as by `/api/job/cancel`: the file in hand is finished, and so is the record. Without `--parent-pid`, as when you start it by hand, the backend stays until you stop it.
+
 Two more things are checked first, for `/api/health` too:
 
 - The `Host` header must be `127.0.0.1` or `localhost`, with or without a port, or the call gets 403 `wrong_host`. A web page can point its own name at this computer after it has loaded, and its calls still carry that name.
@@ -212,7 +216,9 @@ Send `{"plan_id": "..."}` to `/api/organize` to carry out that plan. Only the ne
 
 Scan, preview, organize and duplicates also return `left_alone`: a count per reason, the total, and up to 200 of the files and folders left alone, folders first and kept projects and apps at the top. Organize also returns `created_dirs`, the folders the run made. Preview and organize take `move_unknown`: `true` or `false` decides whether files that no category takes move (`how` `unlisted` or `no_type`), and `null` (the default) moves them in a run on one folder only. The window always sends it, `false` unless the person chose to move files that fit no rule. A numbered copy or a packed `.tar` of a type a category lists is taken by that category, so it moves either way, and so is a file whose first bytes show such a type, where they are read (see [Reading the first bytes](#reading-the-first-bytes)). A blank folder gives 400, and so does, on Windows, a folder whose name Windows reads as another name. A folder that may not be organized gives 403. A destination that is not a full path, is in a protected folder as written, or whose name Windows reads as another name, gives 400 when it is saved, and a blank one is checked as the default folder it stands for. Saving opens no link in a destination, so one that reaches a protected folder through a link, or is on a drive or share that does not answer, is saved, and preview and organize give 400 for it instead. Preview, organize with `folder` and the approval of a plan give 400, naming the category and the link, when a destination goes through a link inside the folder being sorted. If an older settings file has a destination that is refused, preview and organize give 400 and nothing moves. A category name that holds `/`, `\` or `:`, or is only dots, gives 400, and so does any save while an older settings file holds one. In `PUT /api/config`, each category's `name` must be text, `destination` text or `null`, and `extensions` a list of text, or it gives 422.
 
-`GET /api/config`, `PUT /api/config`, `POST /api/categories` and `DELETE /api/categories/{name}` all return `config` (the saved settings: each category's list of types and its `<name>_location`, and in a new install's settings `frostsweep:defaults`, which is no category; see [Where settings are stored](#where-settings-are-stored)), `categories` and `warnings`, a list of what a settings page can point out about the categories (see [Warnings about the categories](#warnings-about-the-categories)). Saving takes types the way the rules read them and saves them so: lower case, with one leading dot, without a `*`, spaces or marks nobody sees, and each once. `*.PDF` and `pdf` are saved as `.pdf`.
+`GET /api/config`, `PUT /api/config`, `POST /api/categories` and `DELETE /api/categories/{name}` all return `config` (the saved settings: each category's list of types and its `<name>_location`, and in a new install's settings `frostsweep:defaults`, which is no category; see [Where settings are stored](#where-settings-are-stored)), `categories` and `warnings`, a list of what a settings page can point out about the categories (see [Warnings about the categories](#warnings-about-the-categories)). Saving takes types the way the rules read them and saves them so: lower case, with one leading dot, without a `*`, spaces or marks nobody sees, and each once. `*.PDF` and `pdf` are saved as `.pdf`. All of them are 500 `settings_not_saved` when the settings cannot be saved, and then nothing has changed.
+
+Where a request moves files, puts them back, saves a log or changes settings, and in `filters`, a field that the endpoint does not know is refused with 422, so a misspelled filter never lets more files move than you asked for. `after_date` and `before_date` are days such as `2024-12-31`, and blank is no filter. Any other text, and a size that is negative or no number, gives 422 too. Replies are JSON in ASCII, with any other character as `\u` and its number, because a file name can hold what is no text in UTF-8.
 
 `/api/scan` and `/api/duplicates` leave a saved web page and its folder alone, as a plan does, and count them in `left_alone`. `/api/scan` returns `extensions`, the last extension of each file it found, composed (NFC) so that `é` is spelled one way, and `stats`, whose `breakdown` counts each file in the category the plan would give it. A scan of one folder reads first bytes where a plan of that folder does by default, so `invoice` holding a PDF counts under the category that lists `.pdf`. A scan with subfolders opens no file and counts by names only, as does `extensions`. The type filters of preview and organize, `ext_whitelist` and `ext_blacklist` in `filters`, read a list of types the way a category does: a file passes exactly when a category with just those types would take it. So `.log` keeps `app.log.1` too, `.tar.gz` keeps `backup.tar.gz`, `*.pdf` works, and leaving out `.exe` leaves out `setup.exe.1`. A typed number such as `.001` counts as a type, and an empty `ext_whitelist` keeps nothing, as before. Filters read names only: `invoice` has no type there, even when its first bytes sort it with the PDFs.
 
@@ -421,16 +427,34 @@ Each of `files` has `run_id`, `item`, `started`, `name`, `was` (its old path), `
 
 `DELETE /api/history` deletes the records and returns `forgotten` and `kept`. After that, nothing can be put back or found. It is refused with 409 `busy` while any job runs. It keeps a record that cannot be read, and that of a run with a file on its way to a drive that is not connected, because only the record knows where that file is.
 
-`POST /api/export-log` takes `run_id` beside `save_path`, for the log of that run. Without it, the log is that of the latest run.
+`POST /api/export-log` takes `run_id` beside `save_path`, for the log of that run. Without it, the log is that of the latest run that moved a file. `save_path` is a full path that ends in `.csv`, `.txt` or `.log`. The log is written whole or not at all, so a log that is there already survives a failed export. One that you made read-only is not replaced, and the export gives 403 `export_failed`.
+
+The log is CSV in UTF-8, with the mark at its start that Excel needs. It has a row for each file the run set out to move:
+
+| Column | What it holds |
+|--------|---------------|
+| `time` | When the file moved |
+| `original_path`, `new_path` | Where it was, and where the run put it. `new_path` is blank for a file that stayed |
+| `category` | The category that took it |
+| `dry_run` | Always `False` |
+| `state` | `moved`, `back` (Undo put it back), `gone` (Undo did not find it) or `not_moved` |
+| `put_back` | When Undo put it back |
+| `why` | Why it did not move. Blank for a run of an earlier version |
+| `put_back_as` | Where Undo put it when its old name was taken by then, so that another file is at `original_path`. Blank otherwise |
+
+A file that no longer fitted the plan when the run began, such as one that was gone or edited by then, is in the reply of the run only.
 
 ### Warnings about the categories
 
-Each row of `warnings` has `code`, `extension`, `categories` and `detail`, a sentence for people. Saving still works when there are warnings, so a settings file from an earlier version can always be saved.
+Each row of `warnings` has `code`, `extension`, `categories` and `detail`, a sentence for people. Saving still works when there are warnings, so a settings file from an earlier version can always be saved. Three of them are about the settings file itself, with a blank `extension` and no `categories`: see [Where settings are stored](#where-settings-are-stored).
 
 | `code` | What it points out |
 |--------|--------------------|
 | `overlap` | Two or more categories list `extension`, in `categories`, the one its files go to first. Other Files is always last |
 | `never_matches` | `extension` has more than two parts, such as `.js.map.gz`. Only the last two parts of a name are read, so no file matches it |
+| `settings_damaged` | The settings file was damaged when it was read. `detail` names the file it is kept as |
+| `settings_unreadable` | The settings file cannot be read now, so the default rules are in use and nothing can be saved. `GET /api/config` tries to read it again |
+| `settings_kept` | The settings file could not be read at first, and then a whole list of rules took the place of the rules in it. `detail` names the copy that is kept of it |
 
 ### Error replies
 
@@ -458,11 +482,12 @@ Every error reply has `detail` and `code`. `detail` is the same text as before: 
 | 404 | `run_missing` | No run in the history has this `run_id` |
 | 400 | `unknown_items` | `items` has a number that the run does not have, or came without `run_id` |
 | 500 | `journal_write_failed` | The undo record could not be saved or opened, for example in a settings folder FrostSweep may not write to. Organize then moves nothing, Undo puts nothing back and the export writes no log. `GET /api/undo` and the history give it too. Has `cause` |
+| 500 | `settings_not_saved` | The settings could not be saved, or their file could not be read before. Nothing was changed. Has `cause` |
 | 400 | `nothing_to_export` | No run has a log to export yet |
-| 400 | `export_folder_missing` | The folder to save the log in does not exist |
-| 400 | `export_file_type` | The log cannot be saved as that type of file |
+| 400 | `export_folder_missing` | The folder to save the log in does not exist, or `save_path` is not a full path |
+| 400 | `export_file_type` | The log can only be saved as `.csv`, `.txt` or `.log` |
 | 403 or 500 | `export_failed` | The log could not be written. Has `cause` |
-| 422 | `invalid_request` | The request has the wrong shape |
+| 422 | `invalid_request` | The request has the wrong shape, a field that is not known, or a value that cannot be used, such as a date that is none |
 | 404 | `not_found` | No endpoint has this path |
 | 405 | `method_not_allowed` | The endpoint does not take this method |
 | 500 | `internal_error` | Something unexpected went wrong. The backend's log has the details |

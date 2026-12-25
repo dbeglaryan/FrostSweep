@@ -108,6 +108,7 @@ class JobSlot:
         self._job: Job | None = None
         self._newest_plan = 0  # goes up with each job that a plan makes way for
         self._next: Kind | None = None  # a job that waits for the plan being made to end
+        self._closed = False  # this backend is ending
 
     @contextmanager
     def run(self, kind: Kind, plan_wait: float = 0) -> Iterator[Job]:
@@ -124,6 +125,8 @@ class JobSlot:
             if self._job is not None:
                 raise JobBusy(self._job.kind)
             job = self._job = Job(kind)
+            if self._closed:
+                job.stop()  # it asks before its first file, so it changes nothing
         try:
             yield job
         finally:
@@ -176,3 +179,10 @@ class JobSlot:
                 return False
             self._job.stop()
             return True
+
+    def close(self) -> None:
+        """Tell the job that is running to stop, and any that comes after it, for good."""
+        with self._changed:
+            self._closed = True
+            if self._job is not None:
+                self._job.stop()

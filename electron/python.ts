@@ -30,7 +30,9 @@ const LISTENS = /^FrostSweep listens on port (\d+)\r?$/m;
 function getBackendCommand(): { command: string; args: string[] } {
   // Port 0: the backend takes any free one itself and says which. A port chosen here would be free
   // until the backend is up, and another program that took it meanwhile would be told the secret.
-  const args = ['--port', '0', '--config-dir', app.getPath('userData')];
+  // The parent is this process: when it crashes or is killed, it cannot stop the backend, so the
+  // backend sees that it is gone, finishes the file it is moving and ends.
+  const args = ['--port', '0', '--config-dir', app.getPath('userData'), '--parent-pid', String(process.pid)];
   if (app.isPackaged) {
     const ext = process.platform === 'win32' ? '.exe' : '';
     return { command: path.join(process.resourcesPath, 'backend', `frostsweep-backend${ext}`), args };

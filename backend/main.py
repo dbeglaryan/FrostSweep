@@ -9,13 +9,16 @@ import csv
 import errno
 import hmac
 import io
+import json
 import logging
+import math
 import os
 import sys
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -23,12 +26,12 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from core import config as cfg
-from core import duplicates, families, history, journal, safety, scanner, syncroots
+from core import duplicates, families, history, journal, parent, safety, scanner, syncroots
 from core.config import ConfigDict
 from core.families import Families
 from core.filters import apply_filters
@@ -42,9 +45,20 @@ from version import VERSION
 
 logger = logging.getLogger(__name__)
 
+
+class AsciiJSONResponse(JSONResponse):
+    """JSON in which every other character than ASCII is written as its number. A file name on
+    disk can hold half a character, which JSON sent as UTF-8 cannot, and one such name would turn
+    the whole reply into an error. A client reads the same text either way."""
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, allow_nan=False, separators=(',', ':')).encode('ascii')
+
+
 # No redirects: the address a redirect names comes from the call itself, and a client that
 # follows it sends its headers along. A path with a slash too many is a 404.
-app = FastAPI(title="FrostSweep API", version=VERSION, redirect_slashes=False)
+app = FastAPI(title="FrostSweep API", version=VERSION, redirect_slashes=False,
+              default_response_class=AsciiJSONResponse)
 
 
 # --- Who may call ---
@@ -161,6 +175,14 @@ def _used_before() -> bool:
 
 _app_config: ConfigDict = cfg.load_config(_config_path, _used_before())
 _recent_folders: list[str] = cfg.load_recent_folders(_recent_path)
+# What was wrong with the settings file when it was read, as a row of the settings' warnings.
+_settings_warning: dict[str, Any] | None = None
+# True while the settings file is there and cannot be read. The defaults are in use then, and must
+# not be saved over the user's own rules.
+_settings_unread = False
+# True once the user's rules could be read after all. Whoever loaded the settings before that still
+# shows the defaults, and can send them as the whole list.
+_defaults_were_shown = False
 # The newest plan only: (id, source folder, plan, left-alone summary). It runs once.
 _plan: tuple[str, str, Plan, dict[str, Any]] | None = None
 _categories_version = 0  # goes up whenever the categories change
@@ -173,6 +195,8 @@ _jobs = JobSlot()
 # How long a job waits for the undo record while another FrostSweep, or a look at what Undo would
 # do, has it. A second job in this backend does not wait: _jobs refuses it at once.
 JOB_WAIT_SECONDS = 2.0
+# How long the start waits for a settings file that another program holds.
+SETTINGS_WAIT_SECONDS = 1.0
 # How long a job waits for the plan being made to stop, which takes a moment only.
 PLAN_WAIT_SECONDS = 5.0
 STATUS_WAIT_SECONDS = 0.5  # two status calls may overlap; shorter than Electron's 2 second limit
@@ -198,19 +222,104 @@ def _config_reply() -> dict[str, Any]:
     """The settings as every settings endpoint returns them. Call with _state_lock held. A copy,
     because the reply is written after the lock is free again."""
     return {"config": copy.deepcopy(_app_config), "categories": _categories(),
-            "warnings": cfg.rule_warnings(_app_config)}
+            "warnings": [*([_settings_warning] if _settings_warning else []),
+                         *cfg.rule_warnings(_app_config)]}
+
+
+def _file_warning(code: str, detail: str) -> dict[str, Any]:
+    """A row of the settings' warnings about the file, so about no type and no category."""
+    return {'code': code, 'extension': '', 'categories': [], 'detail': detail}
+
+
+def _read_settings(wait: float = 0) -> None:
+    """Take the settings from their file. Call with _state_lock held, or at the start.
+
+    A file that holds no settings is kept under another name, because the next save would take its
+    place. One that cannot be read stays where it is, and nothing is saved until it can be.
+    """
+    global _app_config, _settings_warning, _settings_unread, _defaults_were_shown
+    used_before = _used_before()
+    warning: dict[str, Any] | None = None
+    unread = False
+    saved: ConfigDict | None = None
+    try:
+        try:
+            saved = cfg.read_config(_config_path, wait)
+        except cfg.DamagedConfig as e:
+            kept = cfg.keep_damaged(_config_path)
+            logger.error(f"The settings file was damaged ({e}). It is kept as {kept}")
+            warning = _file_warning('settings_damaged', (
+                "The settings file was damaged, so FrostSweep started with its default rules. "
+                f"The damaged file is kept as {os.path.basename(kept)} in the same folder."))
+    except OSError as e:
+        if _settings_unread:
+            return  # as it was, so a plan made with the defaults meanwhile can still run
+        logger.error(f"The settings file cannot be read: {e}")
+        unread = True
+        warning = _file_warning('settings_unreadable', (
+            "The settings file cannot be read, so the default rules are in use and no change can "
+            "be saved. Another program may have the file open."))
+    # The defaults in use since the file could not be read stay: files may be sorted with them.
+    if saved is not None or not _settings_unread:
+        _app_config = cfg.config_to_use(saved, used_before)
+    _defaults_were_shown = _settings_unread and saved is not None
+    _settings_warning, _settings_unread = warning, unread
+    _categories_changed()
+
+
+def _use_settings(config: ConfigDict) -> None:
+    """Save these settings, and only then use them. Call with _state_lock held. Raises ApiError
+    when they cannot be saved, and then nothing has changed."""
+    global _app_config
+    if _settings_unread:
+        # Also once it can be read again: these settings were made from the defaults, and whoever
+        # sent them has not seen the user's own rules yet. get_config reads those.
+        raise ApiError(500, 'settings_not_saved',
+                       "Nothing was changed, because the settings file could not be read. "
+                       "Load the settings again first.", cause='other')
+    try:
+        cfg.save_config(_config_path, config)
+    except OSError as e:
+        raise ApiError(500, 'settings_not_saved',
+                       f"Nothing was changed, because the settings could not be saved: {e}",
+                       cause=_write_cause(e)) from e
+    if config is not _app_config:
+        _app_config = config
+        _categories_changed()
+
+
+def _keep_rules_not_shown(config: ConfigDict) -> str | None:
+    """Keep a copy of the settings file when this whole list of rules changes or leaves out one of
+    the user's own, and may have been made from the defaults. Returns the path of the copy, or None
+    when none is needed. Call with _state_lock held.
+
+    Who reads the settings proves nothing about who sends them: the page keeps what it loaded, and
+    the desktop shell asks for them too. So the first such list is saved, as it can be right, and
+    nothing is lost if it is not.
+    """
+    if not _defaults_were_shown or all(config.get(k) == v for k, v in _app_config.items()):
+        return None
+    try:
+        return cfg.keep_copy(_config_path)
+    except OSError as e:
+        raise ApiError(500, 'settings_not_saved',
+                       "Nothing was changed, because the rules saved before could not be kept: "
+                       f"{e}", cause=_write_cause(e)) from e
 
 
 def _save_first_rules() -> None:
-    """Save the rules of an install that has none saved yet. Called once, at start.
+    """Save the rules of an install that has none saved yet. Called whenever its file was read.
 
     Which defaults an install starts with depends on whether it was used before
     (_used_before). Using it leaves recent folders and runs behind, so unless its rules are
     saved now, a new install would be taken for an older one at its next start and its files
     would go to other folders.
     """
-    if not os.path.lexists(_config_path):
-        cfg.save_config(_config_path, _app_config)
+    if not _settings_unread and not os.path.lexists(_config_path):
+        try:
+            cfg.save_config(_config_path, _app_config)
+        except OSError as e:  # FrostSweep still works, and each change says that it is not saved
+            logger.error(f"The first settings could not be saved: {e}")
 
 
 # --- Error replies ---
@@ -234,7 +343,7 @@ _STATUS_CODES = {404: 'not_found', 405: 'method_not_allowed'}
 
 def _reply(status: int, code: str, detail: Any, headers: Mapping[str, str] | None = None,
            **extra: str) -> JSONResponse:
-    return JSONResponse({"detail": detail, "code": code, **extra}, status, headers=headers)
+    return AsciiJSONResponse({"detail": detail, "code": code, **extra}, status, headers=headers)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -248,7 +357,9 @@ def _http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
 @app.exception_handler(RequestValidationError)
 def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
     # detail keeps FastAPI's own list of what is wrong with the request, as before.
-    return _reply(422, 'invalid_request', jsonable_encoder(exc.errors()))
+    # It repeats what was sent, and JSON has no NaN or infinity.
+    return _reply(422, 'invalid_request', jsonable_encoder(exc.errors(), custom_encoder={
+        float: lambda number: number if math.isfinite(number) else str(number)}))
 
 
 @app.exception_handler(Exception)
@@ -363,26 +474,37 @@ def _validate_folder(folder: str) -> str:
 
 def _validate_save_path(save_path: str) -> str:
     """Validate an export save path. Must be in a user-writable location."""
-    resolved = os.path.realpath(os.path.expanduser(save_path))
-    parent = os.path.dirname(resolved)
-    if not os.path.isdir(parent):
-        raise ApiError(400, 'export_folder_missing', f"Parent directory does not exist: {parent}")
+    path = os.path.expanduser(save_path)
+    # Without a folder, or on Windows without a drive, it would land wherever this process works.
+    if not os.path.isabs(path) or (os.name == 'nt' and not os.path.splitdrive(path)[0]):
+        raise ApiError(400, 'export_folder_missing',
+                       f"Give the full path to save the log at. '{save_path}' is not one.")
+    resolved = os.path.realpath(path)
+    folder = os.path.dirname(resolved)
+    if not os.path.isdir(folder):
+        raise ApiError(400, 'export_folder_missing', f"Parent directory does not exist: {folder}")
     ext = os.path.splitext(resolved)[1].lower()
-    if ext not in ('.csv', '.json', '.txt', '.log', '.xlsx'):
-        why = "Export only supports .csv, .json, .txt, .log files"
+    # The log is CSV text. As .json it could also take the place of FrostSweep's own settings.
+    if ext not in ('.csv', '.txt', '.log'):
+        why = "Export only supports .csv, .txt, .log files"
         raise ApiError(400, 'export_file_type', why)
     return resolved
 
 
 # --- Pydantic models ---
+class Strict(BaseModel):
+    """For a request that moves files or changes settings. A misspelled field is refused: left out
+    without a word, a filter or a list of items would let more files move than were asked for."""
+    model_config = {'extra': 'forbid'}
+
 class ScanRequest(BaseModel):
     folder: str
     recursive: bool = False
 
-class FilterParams(BaseModel):
-    min_size_mb: float | None = None
-    max_size_mb: float | None = None
-    after_date: str | None = None
+class FilterParams(Strict):
+    min_size_mb: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    max_size_mb: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    after_date: str | None = None  # such as 2024-12-31. Blank is no filter
     before_date: str | None = None
     ext_whitelist: list[str] | None = None
     ext_blacklist: list[str] | None = None
@@ -390,10 +512,17 @@ class FilterParams(BaseModel):
     # the file that leads the files kept together with it.
     leave_categories: list[str] | None = None
 
+    @field_validator('after_date', 'before_date')
+    @classmethod
+    def _is_a_day(cls, value: str | None) -> str | None:
+        if value:
+            datetime.strptime(value, '%Y-%m-%d')  # as the filter reads it
+        return value
+
 # "Rename" adds a number to a taken name. "Skip duplicates" leaves identical copies behind.
 DupStrategy = Literal["Rename", "Skip duplicates"]
 
-class OrganizeRequest(BaseModel):
+class OrganizeRequest(Strict):
     plan_id: str | None = None  # carry out this plan; everything else is then ignored
     folder: str = ""  # without a plan: plan this folder and carry it out in one step
     recursive: bool = False
@@ -405,11 +534,11 @@ class OrganizeRequest(BaseModel):
 class CancelRequest(BaseModel):
     id: str  # the job as /api/job names it
 
-class UndoRequest(BaseModel):
+class UndoRequest(Strict):
     run_id: str | None = None  # the run to undo, or None for the latest with files to put back
     items: list[int] | None = None  # only these files of that run, by their number in it
 
-class PreviewRequest(BaseModel):
+class PreviewRequest(Strict):
     folder: str
     recursive: bool = False
     filters: FilterParams = Field(default_factory=FilterParams)
@@ -424,22 +553,22 @@ class DuplicatesRequest(BaseModel):
     folder: str
     recursive: bool = False
 
-class AddCategoryRequest(BaseModel):
+class AddCategoryRequest(Strict):
     name: str
     extensions: list[str] = []
     destination: str | None = None
 
-class ExportLogRequest(BaseModel):
+class ExportLogRequest(Strict):
     save_path: str
-    run_id: str | None = None  # None: the latest run with a log
+    run_id: str | None = None  # None: the latest run that moved a file
 
-class CategoryIn(BaseModel):
+class CategoryIn(Strict):
     # Typed, so a string sent as the extension list is refused instead of read letter by letter.
     name: str
     extensions: list[str] = []
     destination: str | None = None
 
-class ConfigUpdateRequest(BaseModel):
+class ConfigUpdateRequest(Strict):
     categories: list[CategoryIn] = []
 
 
@@ -570,15 +699,20 @@ async def cancel_job(req: CancelRequest) -> dict[str, bool]:
     return {"cancelled": _jobs.cancel(req.id)}
 
 
-@app.get("/api/config")
+# The settings, the counts of a scan and the sets of copies are keyed by names a person or a disk
+# chose. response_model is off for them, because pydantic refuses half a character in a key (AsciiJSONResponse).
+@app.get("/api/config", response_model=None)
 def get_config() -> dict[str, Any]:
     with _state_lock:
+        if _settings_unread:
+            _read_settings()  # the program that held the file may be done with it
+            _save_first_rules()  # as the start would have, had it found no file or a damaged one
         return _config_reply()
 
 
-@app.put("/api/config")
+@app.put("/api/config", response_model=None)
 def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
-    global _app_config
+    global _settings_warning, _defaults_were_shown
     categories: list[dict[str, Any]] = [
         {'name': c.name, 'extensions': c.extensions, 'destination': c.destination}
         for c in req.categories
@@ -601,14 +735,28 @@ def update_config(req: ConfigUpdateRequest) -> dict[str, Any]:
     for category, (path, _) in zip(categories, destinations):
         category['destination'] = path
     with _state_lock:
+        config = _app_config
         if categories:
             try:
-                _app_config = cfg.update_config_from_categories(categories, _app_config)
+                config = cfg.update_config_from_categories(categories, config)
             except ValueError as e:
                 # A name it refuses, or one name twice.
                 raise ApiError(400, 'bad_category_name', str(e))
-            _categories_changed()
-        cfg.save_config(_config_path, _app_config)
+        kept = _keep_rules_not_shown(config)
+        try:
+            _use_settings(config)
+        except ApiError:
+            if kept is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(kept)  # the file still holds the same
+            raise
+        if kept is not None:
+            _defaults_were_shown = False  # the reply shows the rules that hold now
+            logger.warning(f"The rules saved before are kept as {kept}")
+            _settings_warning = _file_warning('settings_kept', (
+                "The settings file could not be read at first, so these rules may have been made "
+                "from the default rules. The file with the rules saved before is kept as "
+                f"{os.path.basename(kept)} in the same folder."))
         return _config_reply()
 
 
@@ -618,7 +766,7 @@ def get_recent_folders() -> dict[str, list[str]]:
         return {"folders": _recent_folders}
 
 
-@app.post("/api/scan")
+@app.post("/api/scan", response_model=None)
 def scan_directory(req: ScanRequest) -> dict[str, Any]:
     global _recent_folders
     folder = _validate_folder(req.folder)
@@ -879,7 +1027,7 @@ def clear_history() -> dict[str, int]:
         return {"forgotten": forgotten, "kept": len(runs) - forgotten + len(broken)}
 
 
-@app.post("/api/duplicates")
+@app.post("/api/duplicates", response_model=None)
 def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
     folder = _validate_folder(req.folder)
     with _jobs.run('duplicates', PLAN_WAIT_SECONDS) as job:
@@ -887,9 +1035,8 @@ def find_duplicates(req: DuplicatesRequest) -> dict[str, Any]:
         return {**duplicates.detect_duplicates(found.files, job), "left_alone": found.summary()}
 
 
-@app.post("/api/categories")
+@app.post("/api/categories", response_model=None)
 def add_category(req: AddCategoryRequest) -> dict[str, Any]:
-    global _app_config
     key = cfg.category_key(req.name)
     with _state_lock:
         old = cfg.has_old_defaults(_app_config)
@@ -901,25 +1048,23 @@ def add_category(req: AddCategoryRequest) -> dict[str, Any]:
     if error:
         raise ApiError(400, 'bad_destination', error)
     with _state_lock:
-        _app_config, error = cfg.add_category(_app_config, req.name, req.extensions, destination)
+        config, error = cfg.add_category(copy.deepcopy(_app_config), req.name, req.extensions,
+                                         destination)
         if error:
             # Every refusal here is of the name: blank, unusable, the catch-all's, or taken.
             raise ApiError(400, 'bad_category_name', error)
-        _categories_changed()
-        cfg.save_config(_config_path, _app_config)
+        _use_settings(config)
         return _config_reply()
 
 
-@app.delete("/api/categories/{name}")
+@app.delete("/api/categories/{name}", response_model=None)
 def delete_category(name: str) -> dict[str, Any]:
-    global _app_config
     with _state_lock:
-        _app_config, error = cfg.delete_category(_app_config, name)
+        config, error = cfg.delete_category(copy.deepcopy(_app_config), name)
         if error:
             # The only refusal: the catch-all category stays.
             raise ApiError(400, 'catch_all_category', error)
-        _categories_changed()
-        cfg.save_config(_config_path, _app_config)
+        _use_settings(config)
         return _config_reply()
 
 
@@ -929,21 +1074,22 @@ def export_log(req: ExportLogRequest) -> dict[str, str]:
     if running in ('organize', 'undo'):
         raise JobBusy(running)  # that job has the undo record until it ends
     with _undo_record(JOB_WAIT_SECONDS, _NOT_EXPORTED) as runs:
-        if req.run_id is not None:
-            runs = [_run_named(runs, req.run_id)]
-        log_data = next((rows for rows in map(journal.log_rows, runs) if rows), None)
+        run = (_run_named(runs, req.run_id) if req.run_id is not None
+               else next((r for r in runs if r.tally.total), None))
+        log_data = journal.log_rows(run) if run is not None else []
     if not log_data:
         raise ApiError(400, 'nothing_to_export', "No log data to export")
 
     save_path = _validate_save_path(req.save_path)
     try:
         output = io.StringIO()
-        if log_data:
-            writer = csv.DictWriter(output, fieldnames=log_data[0].keys())
-            writer.writeheader()
-            writer.writerows(log_data)
-        with open(save_path, 'w', newline='') as f:
-            f.write(output.getvalue())
+        writer = csv.DictWriter(output, fieldnames=log_data[0].keys())
+        writer.writeheader()
+        writer.writerows(log_data)
+        # With the mark that Excel needs to read UTF-8. Half a character in a file name, which no
+        # encoding can write, becomes its number.
+        cfg.write_whole(save_path, output.getvalue(), encoding='utf-8-sig',
+                        errors='backslashreplace', newline='')
         return {"saved": save_path}
     except PermissionError as e:
         raise ApiError(403, 'export_failed', f"Permission denied writing to: {save_path}",
@@ -971,10 +1117,15 @@ if __name__ == "__main__":
     parser.add_argument("--dev", action="store_true",
                         help=f"let any program on this computer call the API when {TOKEN_VARIABLE} "
                              "is not set. A backend run from the source does so without this")
+    parser.add_argument("--parent-pid", type=int, default=None,
+                        help="end when the process with this number is gone, once the file in "
+                             "hand has moved. The desktop shell passes its own")
     args = parser.parse_args()
     if getattr(sys, 'frozen', False) and not args.config_dir:
         # Without it, settings would be written inside the program folder.
         parser.error("--config-dir is required in the packaged backend")
+    if args.parent_pid is not None and args.parent_pid < 1:
+        parser.error("--parent-pid must be the number of a process")
     if _token is None:
         if getattr(sys, 'frozen', False) and not args.dev:
             parser.error(f"{TOKEN_VARIABLE} is required in the packaged backend")
@@ -986,10 +1137,15 @@ if __name__ == "__main__":
         os.makedirs(CONFIG_DIR, exist_ok=True)
         _config_path = os.path.join(CONFIG_DIR, 'frostsweep_config.json')
         _recent_path = os.path.join(CONFIG_DIR, 'recent_folders.json')
-        _app_config = cfg.load_config(_config_path, _used_before())
         _recent_folders = cfg.load_recent_folders(_recent_path)
+    _read_settings(SETTINGS_WAIT_SECONDS)
     _save_first_rules()
     server = _Server(uvicorn.Config(app, host="127.0.0.1", port=args.port))
+    if args.parent_pid is not None:
+        def stop_server() -> None:
+            server.should_exit = True
+        threading.Thread(target=parent.end_with, daemon=True,
+                         args=(parent.Parent(args.parent_pid), _jobs, stop_server)).start()
     with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C, in development
         server.run()
     if not server.started:

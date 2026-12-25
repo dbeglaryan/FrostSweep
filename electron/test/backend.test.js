@@ -64,6 +64,12 @@ test('starts backend/main.py and passes the user data folder', async () => {
   assert.equal((await get(api)).configDir, path.join(root, 'userData'));
 });
 
+test('the backend is told which process to end with', async () => {
+  setup(HEALTHY);
+  const { argv } = await get(await backend.startPython(noCrash));
+  assert.equal(argv[argv.indexOf('--parent-pid') + 1], String(process.pid));
+});
+
 test('a missing interpreter is reported at once', async () => {
   setup(HEALTHY);
   process.env.FROSTSWEEP_PYTHON = 'no-such-python';

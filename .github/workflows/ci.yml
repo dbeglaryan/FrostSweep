@@ -87,8 +87,8 @@ jobs:
   desktop:
     if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
-    # PyInstaller, electron-builder and two starts of the packaged app, each allowed three minutes
-    # to quit.
+    # PyInstaller, electron-builder and three starts of the packaged app, two of them allowed three
+    # minutes to quit.
     timeout-minutes: 40
     strategy:
       fail-fast: false

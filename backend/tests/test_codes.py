@@ -37,7 +37,7 @@ ERROR_CODES = {
     'wrong_host', 'wrong_origin', 'wrong_token', 'busy', 'stopped',
     'plan_out_of_date', 'categories_changed', 'run_missing', 'unknown_items', 'journal_write_failed',
     'nothing_to_export', 'export_folder_missing', 'export_file_type', 'export_failed',
-    'invalid_request', 'not_found', 'method_not_allowed', 'internal_error', 'http_error',
+    'settings_not_saved', 'invalid_request', 'not_found', 'method_not_allowed', 'internal_error', 'http_error',
 }
 WRITE_CAUSES = {'no_space', 'no_permission', 'other'}
 
@@ -783,7 +783,8 @@ def test_an_export_that_cannot_be_written_says_why(app, monkeypatch, kind, numbe
 
     def refuse(path, *args, **kwargs):
         raise kind(number, os.strerror(number), path)
-    monkeypatch.setattr(app_module, 'open', refuse, raising=False)  # the export's own open
+    # The export is written by the part that writes the settings.
+    monkeypatch.setattr(app_module.cfg, 'open', refuse, raising=False)
     r = client.post('/api/export-log', json={'save_path': str(src / 'log.csv')})
     assert refused(r, status, 'export_failed')['cause'] == cause
     assert not (src / 'log.csv').exists()

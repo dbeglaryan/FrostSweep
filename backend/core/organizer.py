@@ -954,7 +954,7 @@ def execute_plan(
             late.append(_late_skip(item, way))
             # Without the target: the look for a scratch copy beside it would go through the
             # link too. There is none, because this file never started to move.
-            run.finish(n, 'failed', sync=True)
+            run.finish(n, 'failed', sync=True, why=_SAYS[way])
             return False
         try:
             why = _why_not_now(item)
@@ -971,13 +971,13 @@ def execute_plan(
         except Exception as e:
             logger.error(f"Error moving {item.source}: {e}")
             errors.append({'file': os.path.basename(item.source), 'error': explain(e)})
-            run.finish(n, 'failed', item.target)
+            run.finish(n, 'failed', item.target, why=explain(e))
             return False
         if why is not None:
             late.append(_late_skip(item, why))
             # On disk at once: lost to a power cut, this line would leave the item planned,
             # and recovery could take a file at its name for one the run moved.
-            run.finish(n, 'failed', item.target, sync=True)
+            run.finish(n, 'failed', item.target, sync=True, why=_SAYS[why])
             return False
         run.finish(n, 'moved', time=now, **journal.changed_id(run.items[n], item.target))
         return True
@@ -1017,12 +1017,13 @@ def execute_plan(
             return
         # Back at its own name it never moved, as far as the run's record goes. Under another
         # name, because its own was taken meanwhile, it is where Undo would have put it.
+        because = f"{PUT_BACK} ({os.path.basename(failed.source)})"
         if back == item.source:
-            run.finish(n, 'failed', back, sync=True)
+            run.finish(n, 'failed', back, sync=True, why=because)
         else:
-            run.finish(n, 'undone', back, sync=True, during=True,
+            run.finish(n, 'undone', back, sync=True, during=True, why=because,
                        **journal.changed_id(run.items[n], back))
-        late.append(PlanSkip(item.source, f"{PUT_BACK} ({os.path.basename(failed.source)})",
+        late.append(PlanSkip(item.source, because,
                              back if back != item.source else None, code='put_back'))
 
     try:
@@ -1030,7 +1031,7 @@ def execute_plan(
             if job.stopping():
                 stopped = True
                 rest = [n for later in units[at:] for n in later]
-                run.never_started(rest)
+                run.never_started(rest, _SAYS['stopped'])
                 late += [_late_skip(todo[n], 'stopped') for n in rest]
                 break
             members = [todo[n] for n in unit]
@@ -1039,10 +1040,11 @@ def execute_plan(
                 # cannot all move does not start.
                 whys = [check(item) for item in members]
                 if any(whys):
-                    for n in unit:
+                    rows = _stay_together(members, whys)
+                    for n, row in zip(unit, rows):
                         tick(n)
-                        run.finish(n, 'failed', sync=True)
-                    late += _stay_together(members, whys)
+                        run.finish(n, 'failed', sync=True, why=row.reason)
+                    late += rows
                     continue
             done: list[tuple[int, PlanItem, str]] = []
             for k, n in enumerate(unit):
@@ -1056,8 +1058,9 @@ def execute_plan(
                     put_back(m, item, todo[n], when)
                 for m in unit[k + 1:]:
                     tick(m)
-                    run.finish(m, 'failed', sync=True)
-                    late.append(_kept_row(todo[m].source, members[0].source))
+                    row = _kept_row(todo[m].source, members[0].source)
+                    run.finish(m, 'failed', sync=True, why=row.reason)
+                    late.append(row)
                 break
             else:
                 moved += [(item, when) for _, item, when in done]

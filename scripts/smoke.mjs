@@ -1,4 +1,4 @@
-// Launch a packaged FrostSweep twice with a throwaway profile and check that it really works:
+// Launch a packaged FrostSweep three times with a throwaway profile and check that it really works:
 //   node scripts/smoke.mjs [path to the program]
 // It talks to the real window over Chromium's debugging port, so the app needs no test code.
 // It never chooses a folder, so nothing is looked through or moved, and no user file is touched.
@@ -67,7 +67,8 @@ async function connect(debugPort) {
   };
 }
 
-async function withApp(check) {
+// With killed, the app ends as in a crash, without a chance to stop its backend.
+async function withApp(check, { killed = false } = {}) {
   const debugPort = await freePort();
   const app = spawn(appPath, [
     `--remote-debugging-port=${debugPort}`,
@@ -83,13 +84,18 @@ async function withApp(check) {
   try {
     const evaluate = await Promise.race([connect(debugPort), exited]);
     const { url } = await Promise.race([check(evaluate), exited]);
-    // Close the window the way a user does, then the backend must be gone.
-    evaluate('window.close()').catch(() => {});
-    // Generous: on a busy Windows PC even an empty Electron app took over 30 seconds to leave memory.
-    if (process.platform !== 'darwin') await until('the app to quit', () => app.exitCode !== null, 180000);
+    if (killed) {
+      app.kill('SIGKILL');
+      await gone;
+    } else {
+      // Close the window the way a user does, then the backend must be gone.
+      evaluate('window.close()').catch(() => {});
+      // Generous: on a busy Windows PC even an empty Electron app took over 30 seconds to leave memory.
+      if (process.platform !== 'darwin') await until('the app to quit', () => app.exitCode !== null, 180000);
+    }
     await until('the backend to stop', () => fetch(`${url}/api/health`).then(() => false, () => true), 10000);
   } finally {
-    if (app.pid && app.exitCode === null) {
+    if (app.pid && app.exitCode === null && app.signalCode === null) {
       app.kill();
       await gone;
     }
@@ -197,7 +203,8 @@ try {
     assert.match(await evaluate('document.body.innerText'), /smoke.test/i, 'the category was lost after a restart');
     return api;
   });
-  console.log('SMOKE OK: the app starts, reaches its backend, refuses calls without the secret, keeps settings and stops cleanly');
+  await withApp(checkUi, { killed: true });
+  console.log('SMOKE OK: the app starts, reaches its backend, refuses calls without the secret, keeps settings, stops cleanly and leaves no backend behind when it is killed');
 } catch (err) {
   console.error(`SMOKE FAILED: ${err.message}`);
   process.exitCode = 1;

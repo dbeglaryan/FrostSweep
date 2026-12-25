@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import errno
 import json
 import logging
 import os
 import re
+import shutil
+import time
+import uuid
+from datetime import datetime
 from typing import Any
 
 from .safety import is_protected, link_below, reserved_part
@@ -250,30 +256,141 @@ def load_config(config_path: str, used_before: bool = False) -> ConfigDict:
     usable file it then keeps the old default rules, which it sorted with: a switch would send
     the same kind of file to a second folder. A new install gets the new ones.
     """
-    config = get_default_config(old=used_before)
     try:
-        if os.path.exists(config_path):
+        saved = read_config(config_path)
+    except (OSError, DamagedConfig) as e:
+        logger.error(f"Failed to load config: {e}")
+        saved = None
+    return config_to_use(saved, used_before)
+
+
+class DamagedConfig(Exception):
+    """The settings file can be read, and holds no settings."""
+
+
+def read_config(config_path: str, wait: float = 0) -> ConfigDict | None:
+    """What the settings file holds, or None when there is no file, or one without any rules.
+
+    Raises DamagedConfig when what it holds are no settings, such as half a file, and OSError
+    when it cannot be read. Another program can hold the file for a moment, such as a backup, so
+    this tries again for up to wait seconds first.
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
             with open(config_path, 'r') as f:
                 loaded = json.load(f)
-            if isinstance(loaded, dict) and any(isinstance(v, list) for v in loaded.values()):
-                config = dict(loaded)
-                if not isinstance(config.get('other_files'), list):
-                    config['other_files'] = []
-            else:
-                logger.error("The settings file holds no categories, so the defaults are used.")
-    except Exception as e:
-        logger.error(f"Failed to load config: {e}")
+            break
+        except FileNotFoundError:
+            return None
+        except (ValueError, RecursionError) as e:
+            raise DamagedConfig(str(e)) from e
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+    if loaded == {}:
+        return None  # someone emptied it to get the defaults
+    if not isinstance(loaded, dict) or not any(isinstance(v, list) for v in loaded.values()):
+        raise DamagedConfig("it holds no categories")
+    return loaded
+
+
+def config_to_use(saved: ConfigDict | None, used_before: bool = False) -> ConfigDict:
+    """The settings to work with: the saved ones as read_config gives them, or the defaults."""
+    if saved is None:
+        config = get_default_config(old=used_before)
+    else:
+        config = dict(saved)
+        if not isinstance(config.get('other_files'), list):
+            config['other_files'] = []
     # Also gives every category without a destination its default folder.
     repair_destinations(config)
     return config
 
 
-def save_config(config_path: str, config: ConfigDict) -> None:
+def keep_damaged(config_path: str) -> str:
+    """Give the damaged settings file another name, beside its own, so that no save replaces it.
+    Returns the new path. Raises OSError when it cannot be renamed."""
+    kept = _name_beside(config_path, 'damaged')
+    os.rename(config_path, kept)
+    return kept
+
+
+def keep_copy(config_path: str) -> str | None:
+    """Copy the settings file beside its own, before rules replace it that were not made from what
+    it holds. Returns the path of the copy, or None when there is no file. Raises OSError when it
+    cannot be copied, and then leaves no half of a copy. Only this user may read the copy."""
     try:
-        with open(config_path, 'w') as f:
-            json.dump(config, f, indent=4)
-    except Exception as e:
-        logger.error(f"Failed to save config: {e}")
+        with open(config_path, 'rb') as f:
+            held = f.read()
+    except FileNotFoundError:
+        return None
+    kept = _name_beside(config_path, 'before')
+    with open(kept, 'xb', opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+        try:
+            f.write(held)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            with contextlib.suppress(OSError):
+                os.unlink(kept)
+            raise
+    return kept
+
+
+def _name_beside(config_path: str, why: str) -> str:
+    """A name that nothing has yet, beside the settings file, with the date and time."""
+    named = f"{config_path}.{why}-{datetime.now():%Y%m%d-%H%M%S}"
+    free, n = named, 1
+    while os.path.lexists(free):
+        n += 1
+        free = f"{named}-{n}"
+    return free
+
+
+def save_config(config_path: str, config: ConfigDict) -> None:
+    """Raises OSError when the settings cannot be saved. The file is then as it was."""
+    write_whole(config_path, json.dumps(config, indent=4))
+
+
+def write_whole(path: str, text: str, encoding: str = 'utf-8', errors: str = 'strict',
+                newline: str | None = None) -> None:
+    """Write a file so that it holds either all of text or what it held before, also after a full
+    disk or a power cut: the text goes to a file beside it first, which then takes its name.
+    encoding, errors and newline are those of open()."""
+    path = os.path.realpath(path)  # a link the user made to the file stays a link
+    exists = os.path.exists(path)
+    if exists and not os.access(path, os.W_OK):
+        # macOS and Linux would replace a file that the user made read-only.
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+    part = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with open(part, 'x', encoding=encoding, errors=errors, newline=newline) as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if exists:
+            shutil.copymode(path, part)
+        _take_name(part, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+        raise
+
+
+def _take_name(part: str, path: str) -> None:
+    """os.replace, tried for half a second. Windows refuses it while another program, such as a
+    virus scanner, has the file open, which is over in a moment."""
+    for left in range(5, -1, -1):
+        try:
+            os.replace(part, path)
+            return
+        except PermissionError:
+            if os.name != 'nt' or not left:
+                raise
+            time.sleep(0.1)
 
 
 def get_categories(config: ConfigDict) -> list[str]:
@@ -399,7 +516,7 @@ def load_recent_folders(path: str) -> list[str]:
                 if isinstance(data, list):
                     return data[:5]
         return []
-    except (json.JSONDecodeError, OSError) as e:
+    except (ValueError, OSError) as e:  # ValueError: not JSON, or not even text
         logger.warning(f"Failed to load recent folders: {e}")
         return []
 
@@ -413,8 +530,7 @@ def save_recent_folder(
     folders.insert(0, folder)
     folders = folders[:5]
     try:
-        with open(path, 'w') as f:
-            json.dump(folders, f)
+        write_whole(path, json.dumps(folders))
     except Exception as e:
         logger.warning(f"Failed to save recent folders: {e}")
     return folders
