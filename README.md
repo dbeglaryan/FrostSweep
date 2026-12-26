@@ -10,14 +10,14 @@
 <p align="center">
   <a href="https://github.com/dbeglaryan/FrostSweep/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dbeglaryan/FrostSweep/ci.yml?branch=main&style=flat&label=CI&labelColor=0C5C75" alt="CI build"></a>
   <a href="https://github.com/dbeglaryan/FrostSweep/releases/latest"><img src="https://img.shields.io/github/v/release/dbeglaryan/FrostSweep?style=flat&label=release&color=0C5C75" alt="Latest release"></a>
-  <a href="#download"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0C5C75?style=flat" alt="Windows, macOS and Linux"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0C5C75?style=flat" alt="Windows, macOS and Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0C5C75?style=flat" alt="MIT licence"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/dbeglaryan/FrostSweep/releases/latest">Download</a> &nbsp;·&nbsp;
   <a href="#what-it-does">What it does</a> &nbsp;·&nbsp;
-  <a href="#download">Install</a> &nbsp;·&nbsp;
+  <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="docs/USAGE.md">Usage guide</a>
 </p>
 
@@ -54,7 +54,7 @@ Each run ends with a receipt. **Undo all** puts the files back, also after a res
 
 ### Find where a file went
 
-Type any part of its old name. You see where the file is now, and you can put back just that one.
+Type any part of its old name. You see where the file is now, and you can put just that one back.
 
 <p align="center">
   <picture>
@@ -87,9 +87,11 @@ A rule says which file types go to which folder. Start with the seven that are t
 
 **It also leaves the right things alone.** Projects, programs, shortcuts, hidden files, unfinished downloads and files that are only in the cloud stay where they are. Live Photos, and films with their subtitles, stay together. The [usage guide](docs/USAGE.md) covers every option and [keyboard shortcut](docs/USAGE.md#keyboard).
 
-## Download
+<a name="download"></a>
 
-Get the newest version from [Releases](https://github.com/dbeglaryan/FrostSweep/releases/latest). Nothing else needs to be installed.
+## Install
+
+Get the newest version from [Releases](https://github.com/dbeglaryan/FrostSweep/releases/latest). You do not need Python or anything else, except one library on some Linux systems.
 
 | System | File | First start |
 |---|---|---|
@@ -97,13 +99,13 @@ Get the newest version from [Releases](https://github.com/dbeglaryan/FrostSweep/
 | macOS 13 or later, Apple silicon (M1 and newer) | `FrostSweep-2.1.0-arm64.dmg` | Drag FrostSweep to Applications and open it. When macOS blocks it, go to **System Settings > Privacy & Security** and choose **Open Anyway** |
 | Linux, 64-bit | `FrostSweep-2.1.0.AppImage` | Allow it to run as a program (`chmod +x`), then open it. If nothing opens, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later) |
 
-The warnings appear because the files are not signed with a paid certificate. `SHA256SUMS.txt` on the same page holds the checksum of each file, so you can check that yours is the one GitHub built. For an Intel Mac, [build it from the code](#building-for-distribution).
+The warnings appear because the files are not signed with a paid certificate. `SHA256SUMS.txt` on the same page holds the checksum of each file, so you can check that yours is the one GitHub built. For an Intel Mac, build it from the code: see [For developers](#for-developers).
 
 ## Good to know
 
 - **Try it on a copy of a folder first.** FrostSweep moves real files.
 - **It runs on your computer only.** There is no account, and your files are never uploaded.
-- **Synced folders:** a file that leaves a OneDrive, Dropbox or iCloud Drive folder also leaves the cloud and your other devices. The plan warns you when it knows the folder is synced. It [cannot find every service](#synced-folders).
+- **Synced folders:** a file that leaves a OneDrive, Dropbox or iCloud Drive folder also leaves the cloud and your other devices. The plan warns you when it knows the folder is synced. It does not know every service: it misses Google Drive and Box on Windows, for example.
 - **Undo has limits.** It cannot bring back a file that you deleted or moved yourself. If you clear the history, those runs can no longer be undone.
 - **Not every project or program is recognised.** Read [what is left alone, and what is not covered](docs/USAGE.md#what-frostsweep-leaves-alone).
 - **Tested by hand on Windows only.** Automatic tests also run on macOS and Linux. Network drives and screen readers have not been tried yet.
@@ -651,7 +653,7 @@ Ideas and fixes are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md), or [open a
 
 Please report a security problem in private, as [SECURITY.md](SECURITY.md) explains.
 
-## License
+## Licence
 
 MIT, see [LICENSE](LICENSE).
 
